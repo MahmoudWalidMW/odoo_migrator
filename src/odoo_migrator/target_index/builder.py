@@ -1,0 +1,396 @@
+"""Target source index builder and query interface."""
+
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from odoo_migrator.target_index.cache import (
+    compute_tree_fingerprint,
+    is_cache_valid,
+    load_index_cache,
+    save_index_cache,
+)
+from odoo_migrator.target_index.manifest_indexer import index_target_modules
+from odoo_migrator.target_index.models import (
+    InheritanceCertainty,
+    SourceOrigin,
+    TargetAssetInfo,
+    TargetFieldInfo,
+    TargetIndexData,
+    TargetIndexMetadata,
+    TargetMethodInfo,
+    TargetModelInfo,
+    TargetModuleInfo,
+    TargetViewInfo,
+    TargetXmlIdInfo,
+)
+from odoo_migrator.target_index.python_indexer import index_python_file
+from odoo_migrator.target_index.xml_indexer import index_xml_file
+
+
+class TargetSourceIndex:
+    """High-level query API over indexed target Odoo source code."""
+
+    def __init__(self, data: TargetIndexData):
+        self.data = data
+
+    @property
+    def metadata(self) -> TargetIndexMetadata:
+        return self.data.metadata
+
+    @property
+    def modules(self) -> dict[str, TargetModuleInfo]:
+        """Canonical module mapping."""
+        return self.data.modules
+
+    @property
+    def all_module_providers(self) -> dict[str, list[TargetModuleInfo]]:
+        """All module providers across roots, preserving duplicate definitions."""
+        return self.data.all_module_providers
+
+    @property
+    def models(self) -> dict[str, list[TargetModelInfo]]:
+        return self.data.models
+
+    @property
+    def xmlids(self) -> dict[str, TargetXmlIdInfo]:
+        return self.data.xmlids
+
+    @property
+    def views(self) -> dict[str, TargetViewInfo]:
+        return self.data.views
+
+    @property
+    def diagnostics(self) -> list[dict[str, Any]]:
+        return self.data.diagnostics
+
+    # --- Query API ---
+
+    def has_module(self, module_name: str) -> bool:
+        return module_name in self.data.all_module_providers or module_name in self.data.modules
+
+    def module_providers(self, module_name: str) -> list[TargetModuleInfo]:
+        """Return all provider definitions for a module name (preserving duplicates)."""
+        if module_name in self.data.all_module_providers:
+            return list(self.data.all_module_providers[module_name])
+        if module_name in self.data.modules:
+            return [self.data.modules[module_name]]
+        return []
+
+    def get_module(self, module_name: str) -> TargetModuleInfo | None:
+        """Return the canonical module definition according to configured source priority."""
+        return self.data.modules.get(module_name)
+
+    def module_dependencies(self, module_name: str) -> list[str]:
+        return list(self.data.module_dependencies.get(module_name, []))
+
+    def has_model(self, model_name: str) -> bool:
+        return model_name in self.data.models
+
+    def model_providers(self, model_name: str) -> list[TargetModelInfo]:
+        """Return all declarations / extensions defining or inheriting this model across all providers."""
+        return list(self.data.models.get(model_name, []))
+
+    def _collect_ancestor_models(
+        self, model_name: str, visited: set[str] | None = None
+    ) -> tuple[list[str], bool]:
+        """
+        Recursively collect static ancestor models via _inherit and _inherits.
+        Returns (list_of_ancestors, is_complete).
+        """
+        if visited is None:
+            visited = set()
+
+        if model_name in visited:
+            return [], True
+        visited.add(model_name)
+
+        if model_name not in self.data.models:
+            return [], False
+
+        ancestors: list[str] = []
+        is_complete = True
+
+        for model_def in self.data.models[model_name]:
+            for parent in model_def.inherits_raw:
+                if parent == "<unknown>":
+                    is_complete = False
+                    continue
+                if parent != model_name:
+                    ancestors.append(parent)
+                    sub_ancestors, sub_complete = self._collect_ancestor_models(parent, visited)
+                    ancestors.extend(sub_ancestors)
+                    if not sub_complete:
+                        is_complete = False
+
+            for delegate_parent in model_def.delegates.keys():
+                ancestors.append(delegate_parent)
+                sub_ancestors, sub_complete = self._collect_ancestor_models(delegate_parent, visited)
+                ancestors.extend(sub_ancestors)
+                if not sub_complete:
+                    is_complete = False
+
+        return list(dict.fromkeys(ancestors)), is_complete
+
+    def field_definitions(self, model_name: str, field_name: str) -> list[TargetFieldInfo]:
+        """Return all definitions of a field for a model across direct and inherited models."""
+        # Direct
+        direct = self.data.fields.get(model_name, {}).get(field_name, [])
+        if direct:
+            return list(direct)
+
+        # Inherited
+        ancestors, _ = self._collect_ancestor_models(model_name)
+        inherited_defs: list[TargetFieldInfo] = []
+        for anc in ancestors:
+            anc_defs = self.data.fields.get(anc, {}).get(field_name, [])
+            for d in anc_defs:
+                inherited_defs.append(
+                    TargetFieldInfo(
+                        name=d.name,
+                        field_type=d.field_type,
+                        model_name=model_name,
+                        class_name=d.class_name,
+                        location=d.location,
+                        comodel=d.comodel,
+                        related=d.related,
+                        string=d.string,
+                        required=d.required,
+                        readonly=d.readonly,
+                        kwargs=d.kwargs,
+                        certainty=InheritanceCertainty.STATICALLY_INHERITED,
+                    )
+                )
+        return inherited_defs
+
+    def model_has_field(
+        self, model_name: str, field_name: str
+    ) -> tuple[bool, InheritanceCertainty, list[TargetFieldInfo]]:
+        """
+        Check if a model has a field.
+        Returns: (exists, certainty, definitions)
+        Certainty distinguishes DIRECTLY_DECLARED, STATICALLY_INHERITED, UNKNOWN.
+        """
+        if model_name not in self.data.models:
+            return False, InheritanceCertainty.UNKNOWN, []
+
+        direct = self.data.fields.get(model_name, {}).get(field_name, [])
+        if direct:
+            return True, InheritanceCertainty.DIRECTLY_DECLARED, list(direct)
+
+        ancestors, is_complete = self._collect_ancestor_models(model_name)
+        inherited_defs = self.field_definitions(model_name, field_name)
+        if inherited_defs:
+            return True, InheritanceCertainty.STATICALLY_INHERITED, inherited_defs
+
+        if not is_complete:
+            return False, InheritanceCertainty.UNKNOWN, []
+
+        return False, InheritanceCertainty.DIRECTLY_DECLARED, []
+
+    def method_definitions(self, model_name: str, method_name: str) -> list[TargetMethodInfo]:
+        """Return all declarations of a method across direct and inherited models."""
+        direct = self.data.methods.get(model_name, {}).get(method_name, [])
+        if direct:
+            return list(direct)
+
+        ancestors, _ = self._collect_ancestor_models(model_name)
+        inherited_defs: list[TargetMethodInfo] = []
+        for anc in ancestors:
+            anc_defs = self.data.methods.get(anc, {}).get(method_name, [])
+            for m in anc_defs:
+                inherited_defs.append(
+                    TargetMethodInfo(
+                        name=m.name,
+                        model_name=model_name,
+                        class_name=m.class_name,
+                        location=m.location,
+                        parameters=m.parameters,
+                        decorators=m.decorators,
+                        is_async=m.is_async,
+                        certainty=InheritanceCertainty.STATICALLY_INHERITED,
+                    )
+                )
+        return inherited_defs
+
+    def method_signatures(self, model_name: str, method_name: str) -> list[list[str]]:
+        """Return parameter lists for all discovered declarations of this method."""
+        defs = self.method_definitions(model_name, method_name)
+        return [d.parameters for d in defs]
+
+    def model_has_method(
+        self, model_name: str, method_name: str
+    ) -> tuple[bool, InheritanceCertainty, list[TargetMethodInfo]]:
+        """Check if a model has a method. Returns (exists, certainty, definitions)."""
+        if model_name not in self.data.models:
+            return False, InheritanceCertainty.UNKNOWN, []
+
+        direct = self.data.methods.get(model_name, {}).get(method_name, [])
+        if direct:
+            return True, InheritanceCertainty.DIRECTLY_DECLARED, list(direct)
+
+        ancestors, is_complete = self._collect_ancestor_models(model_name)
+        inherited_defs = self.method_definitions(model_name, method_name)
+        if inherited_defs:
+            return True, InheritanceCertainty.STATICALLY_INHERITED, inherited_defs
+
+        if not is_complete:
+            return False, InheritanceCertainty.UNKNOWN, []
+
+        return False, InheritanceCertainty.DIRECTLY_DECLARED, []
+
+    def has_xmlid(self, xmlid: str) -> bool:
+        return xmlid in self.data.xmlids
+
+    def get_xmlid(self, xmlid: str) -> TargetXmlIdInfo | None:
+        return self.data.xmlids.get(xmlid)
+
+    def get_view(self, xmlid: str) -> TargetViewInfo | None:
+        return self.data.views.get(xmlid)
+
+    def get_view_parent(self, xmlid: str) -> TargetViewInfo | None:
+        """Return the direct target parent view for an inherited view."""
+        view = self.get_view(xmlid)
+        if not view or not view.inherit_id:
+            return None
+        return self.get_view(view.inherit_id)
+
+    def get_view_arch(self, xmlid: str) -> str | None:
+        view = self.get_view(xmlid)
+        if view:
+            return view.arch
+        return None
+
+    def get_assets_for_bundle(self, bundle_name: str) -> list[TargetAssetInfo]:
+        return [a for a in self.data.assets if a.bundle == bundle_name]
+
+
+def build_target_index(
+    community_root: Path | str,
+    enterprise_root: Path | str | None = None,
+    cache_path: Path | str | None = None,
+    source_priority: list[SourceOrigin] | None = None,
+    force_rebuild: bool = False,
+) -> TargetSourceIndex:
+    """
+    Build or load from cache the TargetSourceIndex for local Odoo 19 source trees.
+    Scans every module provider across Community and Enterprise roots.
+    """
+    c_path = Path(community_root).resolve()
+    e_path = Path(enterprise_root).resolve() if enterprise_root else None
+
+    c_fp, c_strat = compute_tree_fingerprint(c_path)
+    e_fp, e_strat = (compute_tree_fingerprint(e_path) if e_path else ("", "none"))
+
+    # Try cache
+    if cache_path and not force_rebuild:
+        cached = load_index_cache(cache_path)
+        if cached and is_cache_valid(cached, c_fp, e_fp if e_path else None):
+            return TargetSourceIndex(cached)
+
+    # Rebuild index
+    (
+        canonical_modules,
+        all_module_providers,
+        assets,
+        module_deps,
+        diagnostics,
+    ) = index_target_modules(c_path, e_path, source_priority=source_priority)
+
+    models: dict[str, list[TargetModelInfo]] = {}
+    fields: dict[str, dict[str, list[TargetFieldInfo]]] = {}
+    methods: dict[str, dict[str, list[TargetMethodInfo]]] = {}
+    xmlids: dict[str, TargetXmlIdInfo] = {}
+    views: dict[str, TargetViewInfo] = {}
+
+    # Scan files for EVERY module provider across roots
+    for mod_name, providers in all_module_providers.items():
+        for mod_info in providers:
+            origin = mod_info.origin
+            root_dir = c_path if origin == SourceOrigin.COMMUNITY else e_path
+            if not root_dir or not root_dir.exists():
+                continue
+
+            manifest_file = root_dir / mod_info.manifest_path
+            module_dir = manifest_file.parent
+
+            # Scan Python files in module
+            try:
+                for py_file in module_dir.rglob("*.py"):
+                    rel_parts = py_file.relative_to(module_dir).parts
+                    if any(p in ("tests", "test", "__pycache__") for p in rel_parts):
+                        continue
+                    if py_file.name.startswith("test_") or py_file.name == "tests.py":
+                        continue
+
+                    rel_to_root = str(py_file.relative_to(root_dir)).replace("\\", "/")
+                    index_python_file(
+                        file_path=py_file,
+                        rel_path=rel_to_root,
+                        module_name=mod_name,
+                        origin=origin,
+                        models=models,
+                        fields=fields,
+                        methods=methods,
+                        diagnostics=diagnostics,
+                    )
+            except OSError as e:
+                diagnostics.append({
+                    "code": "TARGET_MODULE_READ_ERROR",
+                    "module": mod_name,
+                    "message": f"Failed reading python files: {e}",
+                })
+
+            # Scan XML files in module
+            try:
+                for xml_file in module_dir.rglob("*.xml"):
+                    rel_parts = xml_file.relative_to(module_dir).parts
+                    if any(p in ("tests", "test", "demo", "__pycache__", ".git") for p in rel_parts):
+                        continue
+
+                    rel_to_root = str(xml_file.relative_to(root_dir)).replace("\\", "/")
+                    index_xml_file(
+                        file_path=xml_file,
+                        rel_path=rel_to_root,
+                        module_name=mod_name,
+                        origin=origin,
+                        xmlids=xmlids,
+                        views=views,
+                        diagnostics=diagnostics,
+                    )
+            except OSError as e:
+                diagnostics.append({
+                    "code": "TARGET_MODULE_READ_ERROR",
+                    "module": mod_name,
+                    "message": f"Failed reading xml files: {e}",
+                })
+
+    meta = TargetIndexMetadata(
+        schema_version=1,
+        target_version=19,
+        community_root=str(c_path),
+        community_fingerprint=c_fp,
+        enterprise_root=str(e_path) if e_path else None,
+        enterprise_fingerprint=e_fp if e_path else None,
+        built_at=datetime.now(timezone.utc).isoformat(),
+        fingerprint_strategy=c_strat,
+    )
+
+    data = TargetIndexData(
+        metadata=meta,
+        modules=canonical_modules,
+        all_module_providers=all_module_providers,
+        models=models,
+        fields=fields,
+        methods=methods,
+        xmlids=xmlids,
+        views=views,
+        assets=assets,
+        module_dependencies=module_deps,
+        diagnostics=diagnostics,
+    )
+
+    if cache_path:
+        save_index_cache(data, cache_path)
+
+    return TargetSourceIndex(data)

@@ -1,0 +1,265 @@
+"""Unit tests for TargetSourceIndex builder, query API, and caching."""
+
+from pathlib import Path
+from odoo_migrator.target_index.builder import build_target_index
+from odoo_migrator.target_index.models import InheritanceCertainty, SourceOrigin
+
+
+def create_fixture_target_tree(tmp_path: Path) -> tuple[Path, Path]:
+    c_root = tmp_path / "odoo19_community"
+    c_root.mkdir()
+    e_root = tmp_path / "odoo19_enterprise"
+    e_root.mkdir()
+
+    # Community Module: base
+    base_dir = c_root / "odoo" / "addons" / "base"
+    base_dir.mkdir(parents=True)
+    (base_dir / "__manifest__.py").write_text("""{
+        'name': 'Base',
+        'depends': [],
+        'assets': {'web.assets_backend': ['base/static/src/base.js']}
+    }""")
+    (base_dir / "models").mkdir()
+    (base_dir / "models" / "res_partner.py").write_text("""
+from odoo import models, fields
+
+class ResPartner(models.Model):
+    _name = 'res.partner'
+    name = fields.Char('Name', required=True)
+    email = fields.Char('Email')
+
+    def check_vat(self, vat_number):
+        pass
+""")
+    (base_dir / "views").mkdir()
+    (base_dir / "views" / "partner_views.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_form" model="ir.ui.view">
+        <field name="name">res.partner.form</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <form string="Partner"><field name="name"/></form>
+        </field>
+    </record>
+</odoo>""")
+
+    # Community Module: mail
+    mail_dir = c_root / "addons" / "mail"
+    mail_dir.mkdir(parents=True)
+    (mail_dir / "__manifest__.py").write_text("""{
+        'name': 'Mail',
+        'depends': ['base']
+    }""")
+    (mail_dir / "models").mkdir()
+    (mail_dir / "models" / "mail_thread.py").write_text("""
+from odoo import models, fields
+
+class MailThread(models.AbstractModel):
+    _name = 'mail.thread'
+    message_ids = fields.One2many('mail.message', 'res_id', 'Messages')
+
+    def message_post(self, body='', **kwargs):
+        pass
+""")
+    # Inherit in mail
+    (mail_dir / "models" / "res_partner.py").write_text("""
+from odoo import models, fields
+
+class ResPartnerMail(models.Model):
+    _inherit = ['res.partner', 'mail.thread']
+
+    channel_ids = fields.Many2many('mail.channel')
+""")
+
+    # Model with dynamic/unresolved parent
+    (mail_dir / "models" / "dynamic_model.py").write_text("""
+from odoo import models, fields
+
+class DynamicModel(models.Model):
+    _name = 'dynamic.model'
+    _inherit = ['some.external.unindexed.model']
+
+    title = fields.Char('Title')
+""")
+
+    # Enterprise Module: account_reports
+    acct_dir = e_root / "account_reports"
+    acct_dir.mkdir()
+    (acct_dir / "__manifest__.py").write_text("""{
+        'name': 'Accounting Reports',
+        'depends': ['base', 'mail']
+    }""")
+    (acct_dir / "views").mkdir()
+    (acct_dir / "views" / "report_views.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_form_inherit" model="ir.ui.view">
+        <field name="name">res.partner.form.inherit</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="base.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='name']" position="after">
+                <field name="email"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>""")
+
+    return c_root, e_root
+
+
+def test_build_and_query_target_index(tmp_path: Path):
+    c_root, e_root = create_fixture_target_tree(tmp_path)
+    cache_file = tmp_path / "cache.json"
+
+    index = build_target_index(
+        community_root=c_root,
+        enterprise_root=e_root,
+        cache_path=cache_file,
+    )
+
+    # 1. Modules & dependencies
+    assert index.has_module("base")
+    assert index.has_module("mail")
+    assert index.has_module("account_reports")
+    assert index.modules["account_reports"].origin == SourceOrigin.ENTERPRISE
+    assert index.module_dependencies("account_reports") == ["base", "mail"]
+
+    # 2. Models
+    assert index.has_model("res.partner")
+    assert index.has_model("mail.thread")
+    assert not index.has_model("non.existent.model")
+
+    providers = index.model_providers("res.partner")
+    assert len(providers) >= 2  # base + mail extensions
+
+    # 3. Fields & inheritance certainty
+    # Direct field
+    has_name, cert_name, defs_name = index.model_has_field("res.partner", "name")
+    assert has_name is True
+    assert cert_name == InheritanceCertainty.DIRECTLY_DECLARED
+    assert len(defs_name) == 1
+    assert defs_name[0].location.module == "base"
+
+    # Extension field
+    has_chan, cert_chan, _ = index.model_has_field("res.partner", "channel_ids")
+    assert has_chan is True
+    assert cert_chan == InheritanceCertainty.DIRECTLY_DECLARED
+
+    # Inherited field via mail.thread
+    has_msg, cert_msg, defs_msg = index.model_has_field("res.partner", "message_ids")
+    assert has_msg is True
+    assert cert_msg == InheritanceCertainty.STATICALLY_INHERITED
+    assert len(defs_msg) == 1
+    assert defs_msg[0].model_name == "res.partner"
+
+    # Confirmed absent field (all parents resolved)
+    has_fake, cert_fake, _ = index.model_has_field("res.partner", "non_existent_field")
+    assert has_fake is False
+    assert cert_fake == InheritanceCertainty.DIRECTLY_DECLARED
+
+    # 4. Incomplete inheritance safety:
+    # Model inherits from unindexed model -> absence must be UNKNOWN, not confirmed absent!
+    has_unres, cert_unres, _ = index.model_has_field("dynamic.model", "some_missing_field")
+    assert has_unres is False
+    assert cert_unres == InheritanceCertainty.UNKNOWN
+
+    has_unres_m, cert_unres_m, _ = index.model_has_method("dynamic.model", "some_missing_method")
+    assert has_unres_m is False
+    assert cert_unres_m == InheritanceCertainty.UNKNOWN
+
+    # 5. Methods & Signatures
+    has_vat, cert_vat, defs_vat = index.model_has_method("res.partner", "check_vat")
+    assert has_vat is True
+    assert cert_vat == InheritanceCertainty.DIRECTLY_DECLARED
+    assert index.method_signatures("res.partner", "check_vat") == [["self", "vat_number"]]
+
+    has_post, cert_post, _ = index.model_has_method("res.partner", "message_post")
+    assert has_post is True
+    assert cert_post == InheritanceCertainty.STATICALLY_INHERITED
+
+    # 6. XML IDs & View lookup
+    assert index.has_xmlid("base.view_partner_form")
+    assert index.has_xmlid("account_reports.view_partner_form_inherit")
+
+    v_parent = index.get_view("base.view_partner_form")
+    assert v_parent is not None
+    assert v_parent.model == "res.partner"
+    assert "<form" in index.get_view_arch("base.view_partner_form")
+
+    v_child = index.get_view("account_reports.view_partner_form_inherit")
+    assert v_child is not None
+    assert v_child.inherit_id == "base.view_partner_form"
+
+    v_resolved_parent = index.get_view_parent("account_reports.view_partner_form_inherit")
+    assert v_resolved_parent is not None
+    assert v_resolved_parent.xmlid == "base.view_partner_form"
+
+    # 7. Cache loading test
+    assert cache_file.exists()
+    cached_index = build_target_index(
+        community_root=c_root,
+        enterprise_root=e_root,
+        cache_path=cache_file,
+        force_rebuild=False,
+    )
+    assert cached_index.has_model("res.partner")
+    assert cached_index.has_xmlid("base.view_partner_form")
+
+
+def test_duplicate_module_providers_and_models_retained(tmp_path: Path):
+    c_root = tmp_path / "c_root"
+    c_root.mkdir()
+    e_root = tmp_path / "e_root"
+    e_root.mkdir()
+
+    # Community module duplicate
+    c_mod = c_root / "addons" / "common_addon"
+    c_mod.mkdir(parents=True)
+    (c_mod / "__manifest__.py").write_text("{'name': 'Common Community', 'depends': []}")
+    (c_mod / "models").mkdir()
+    (c_mod / "models" / "model.py").write_text("""
+from odoo import models, fields
+class CommonModel(models.Model):
+    _name = 'common.model'
+    c_field = fields.Char('Community Field')
+""")
+
+    # Enterprise module duplicate
+    e_mod = e_root / "common_addon"
+    e_mod.mkdir(parents=True)
+    (e_mod / "__manifest__.py").write_text("{'name': 'Common Enterprise', 'depends': []}")
+    (e_mod / "models").mkdir()
+    (e_mod / "models" / "model.py").write_text("""
+from odoo import models, fields
+class CommonModel(models.Model):
+    _name = 'common.model'
+    e_field = fields.Char('Enterprise Field')
+""")
+
+    # Build index with explicit source priority: Community > Enterprise
+    index = build_target_index(
+        community_root=c_root,
+        enterprise_root=e_root,
+        source_priority=[SourceOrigin.COMMUNITY, SourceOrigin.ENTERPRISE],
+    )
+
+    # 1. Duplicate providers are all preserved
+    providers = index.module_providers("common_addon")
+    assert len(providers) == 2
+    origins = [p.origin for p in providers]
+    assert SourceOrigin.COMMUNITY in origins
+    assert SourceOrigin.ENTERPRISE in origins
+
+    # 2. Canonical selection followed priority policy
+    assert index.get_module("common_addon").origin == SourceOrigin.COMMUNITY
+
+    # 3. Model definitions from BOTH providers are indexed
+    m_providers = index.model_providers("common.model")
+    assert len(m_providers) == 2
+    m_origins = [m.location.origin for m in m_providers]
+    assert SourceOrigin.COMMUNITY in m_origins
+    assert SourceOrigin.ENTERPRISE in m_origins
+
+    # 4. Fields from BOTH providers are accessible
+    assert index.model_has_field("common.model", "c_field")[0] is True
+    assert index.model_has_field("common.model", "e_field")[0] is True

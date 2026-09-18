@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from rich.console import Console
+from rich.panel import Panel
 from rich.table import Table
 
 from odoo_migrator import __version__
@@ -15,6 +16,8 @@ from odoo_migrator.doctor import run_doctor
 from odoo_migrator.domain.report import MigrationReport
 from odoo_migrator.reporting.console import render_console_report
 from odoo_migrator.reporting.json_report import read_json_report, write_json_report
+from odoo_migrator.target_index.builder import build_target_index
+from odoo_migrator.target_index.models import SourceOrigin
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -39,6 +42,39 @@ def create_parser() -> argparse.ArgumentParser:
         "-c",
         default=None,
         help="Path to configuration file",
+    )
+
+    # index
+    index_parser = subparsers.add_parser(
+        "index",
+        help="Build or update local Odoo 19 target source index.",
+    )
+    index_parser.add_argument(
+        "--config",
+        "-c",
+        default=None,
+        help="Path to configuration file",
+    )
+    index_parser.add_argument(
+        "--community-path",
+        dest="community_path",
+        help="Path to Odoo 19 Community source tree",
+    )
+    index_parser.add_argument(
+        "--enterprise-path",
+        dest="enterprise_path",
+        help="Path to Odoo 19 Enterprise source tree",
+    )
+    index_parser.add_argument(
+        "--cache",
+        dest="cache_path",
+        default=".odoo-migrator/cache/target-v19-index.json",
+        help="Path to target index cache file",
+    )
+    index_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force full index rebuild, bypassing cache",
     )
 
     # scan
@@ -125,6 +161,81 @@ def handle_doctor(args: argparse.Namespace) -> int:
     return 0 if report.is_healthy else 1
 
 
+def handle_index(args: argparse.Namespace) -> int:
+    console = Console()
+    try:
+        cfg = load_config(args.config)
+        cfg = merge_cli_overrides(cfg, args)
+    except ConfigError as e:
+        console.print(f"[red]Configuration error:[/red] {e}")
+        return 1
+
+    community_path = args.community_path or cfg.target.community_path
+    enterprise_path = args.enterprise_path or cfg.target.enterprise_path
+
+    if not community_path:
+        console.print("[red]Error: Target community path not configured.[/red]")
+        console.print("Specify in odoo-migrator.toml under [target] community_path or use --community-path.")
+        return 1
+
+    c_path = Path(community_path).resolve()
+    if not c_path.exists() or not c_path.is_dir():
+        console.print(f"[red]Error: Target community path does not exist:[/red] {community_path}")
+        return 1
+
+    e_path = Path(enterprise_path).resolve() if enterprise_path else None
+    if e_path and (not e_path.exists() or not e_path.is_dir()):
+        console.print(f"[yellow]Warning: Target enterprise path does not exist, skipping enterprise:[/yellow] {enterprise_path}")
+        e_path = None
+
+    cache_file = Path(args.cache_path)
+
+    console.print(f"[bold cyan]Indexing Odoo 19 Target Source...[/bold cyan]")
+    console.print(f"  Community:  {c_path}")
+    if e_path:
+        console.print(f"  Enterprise: {e_path}")
+    console.print(f"  Cache file: {cache_file}")
+
+    target_index = build_target_index(
+        community_root=c_path,
+        enterprise_root=e_path,
+        cache_path=cache_file,
+        force_rebuild=args.force,
+    )
+
+    # Compute summary counts
+    c_modules = sum(1 for m in target_index.modules.values() if m.origin == SourceOrigin.COMMUNITY)
+    e_modules = sum(1 for m in target_index.modules.values() if m.origin == SourceOrigin.ENTERPRISE)
+    models_count = len(target_index.models)
+    fields_count = sum(len(fdict) for fdict in target_index.data.fields.values())
+    methods_count = sum(len(mdict) for mdict in target_index.data.methods.values())
+    xmlids_count = len(target_index.xmlids)
+    views_count = len(target_index.views)
+    assets_count = len(target_index.data.assets)
+
+    table = Table(title="Target Source Index Summary", show_header=True, header_style="bold green")
+    table.add_column("Category", style="cyan")
+    table.add_column("Count", justify="right", style="bold")
+
+    table.add_row("Target Odoo Version", "19")
+    table.add_row("Community modules indexed", str(c_modules))
+    table.add_row("Enterprise modules indexed", str(e_modules))
+    table.add_row("Models", str(models_count))
+    table.add_row("Fields", str(fields_count))
+    table.add_row("Methods", str(methods_count))
+    table.add_row("XML IDs", str(xmlids_count))
+    table.add_row("Views", str(views_count))
+    table.add_row("Assets", str(assets_count))
+    table.add_row("Cache", str(cache_file))
+
+    console.print(table)
+
+    if target_index.diagnostics:
+        console.print(f"[yellow]Diagnostics recorded:[/yellow] {len(target_index.diagnostics)}")
+
+    return 0
+
+
 def handle_scan(args: argparse.Namespace) -> int:
     console = Console()
     try:
@@ -134,7 +245,6 @@ def handle_scan(args: argparse.Namespace) -> int:
         console.print(f"[red]Configuration error:[/red] {e}")
         return 1
 
-    # Discover addons
     discovery = discover_addons(cfg.project.addons_paths)
 
     report = MigrationReport(
@@ -142,21 +252,17 @@ def handle_scan(args: argparse.Namespace) -> int:
         to_version=cfg.migration.to_version,
     )
 
-    # Convert discovery diagnostics into report diagnostics
     for diag in discovery.diagnostics:
         report.diagnostics.append(diag.to_dict())
 
-    # Read manifests of discovered modules
     for mod_name, mod in discovery.modules.items():
         parsed = parse_manifest(mod.manifest_path)
         for diag in parsed.diagnostics:
             report.diagnostics.append(diag.to_dict())
 
-    # Write report
     report_path = Path(cfg.output.json_report)
     write_json_report(report, report_path)
 
-    # Render console output
     console_text = render_console_report(report, console)
     console.print(console_text)
     console.print(f"[dim]Report saved to: {report_path}[/dim]")
@@ -215,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "doctor":
         return handle_doctor(args)
+    if args.command == "index":
+        return handle_index(args)
     if args.command == "scan":
         return handle_scan(args)
     if args.command == "report":
