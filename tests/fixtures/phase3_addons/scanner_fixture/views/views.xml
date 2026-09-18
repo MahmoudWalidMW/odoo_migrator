@@ -1,0 +1,11 @@
+<odoo>
+  <!-- <field name="fake"/> -->
+  <record id="view_one" model="ir.ui.view">
+    <field name="name">scanner.one</field><field name="model">scanner.model</field>
+    <field name="inherit_id" ref="base.view_partner_form"/>
+    <field name="arch" type="xml"><xpath expr="//field[@name='name']" position="after"><field name="x" attrs="{}" states="draft" invisible="flag" readonly="0" required="1" groups="base.group_user" domain="[]" context="{}"/></xpath></field>
+  </record>
+  <record id="view_two" model="ir.ui.view"><field name="model">scanner.child</field><field name="inherit_id" ref="base.view_partner_form"/><field name="arch" type="xml"><field name="name" position="before"/></field></record>
+  <template id="template"><t t-if="x" t-foreach="items" t-field="item.name"/></template>
+  <form/><list/><search/>
+</odoo>

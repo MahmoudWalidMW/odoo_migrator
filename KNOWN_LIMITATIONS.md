@@ -11,3 +11,5 @@ This document tracks known architectural and functional limitations in `odoo-mig
 - **Static Source Indexing Only**: The target index uses static Python AST and strict XML parsing. It does not emulate the full Odoo ORM registry, dynamic metaclasses, runtime view composition, or runtime monkeypatching.
 - **Direct View Lookup vs. Runtime-Composed Views**: Views are indexed with their direct `inherit_id` and raw architecture. Full multi-tier XPath composition across arbitrarily deep inheritance graphs is not evaluated at index time.
 - **Incomplete Inheritance Safety**: If an ancestor model or delegation target cannot be statically resolved, field and method absence queries return `InheritanceCertainty.UNKNOWN` rather than falsely asserting absence.
+## Phase 3 Scanner Limitations
+- **Static observations only**: Dynamic Python values, runtime registry behavior, composed inherited views, and JavaScript grammar beyond the conservative syntax patterns remain unresolved rather than guessed.

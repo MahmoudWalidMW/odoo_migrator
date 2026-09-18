@@ -17,7 +17,8 @@ class ParsedManifest:
     depends: list[str] = field(default_factory=list)
     data: list[str] = field(default_factory=list)
     demo: list[str] = field(default_factory=list)
-    assets: dict[str, list[str]] = field(default_factory=dict)
+    assets: dict[str, list[Any]] = field(default_factory=dict)
+    raw_data: dict[str, Any] = field(default_factory=dict)
     installable: bool = True
     application: bool = False
     license: str = ""
@@ -173,6 +174,7 @@ def parse_manifest(manifest_path: str | Path) -> ParsedManifest:
 
     try:
         raw = extract_manifest_dict(content, path)
+        result.raw_data = raw
     except Exception as e:
         result.is_valid = False
         result.diagnostics.append(
@@ -201,10 +203,10 @@ def parse_manifest(manifest_path: str | Path) -> ParsedManifest:
         result.demo = [str(x) for x in raw["demo"]]
 
     if "assets" in raw and isinstance(raw["assets"], dict):
-        assets_clean: dict[str, list[str]] = {}
+        assets_clean: dict[str, list[Any]] = {}
         for bundle, files in raw["assets"].items():
             if isinstance(files, (list, tuple)):
-                assets_clean[str(bundle)] = [str(f) for f in files]
+                assets_clean[str(bundle)] = list(files)
         result.assets = assets_clean
 
     if "external_dependencies" in raw and isinstance(raw["external_dependencies"], dict):

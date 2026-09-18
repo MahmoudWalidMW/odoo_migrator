@@ -1,0 +1,99 @@
+import ast
+from pathlib import Path
+from .models import Observation, ResolutionCertainty, SourceSpan, normalized
+
+
+def _literal(node):
+    try: return ast.literal_eval(node)
+    except (ValueError, TypeError): return None
+
+
+def _name(node):
+    if isinstance(node, ast.Name): return node.id
+    if isinstance(node, ast.Attribute): return f"{_name(node.value)}.{node.attr}"
+    return None
+
+
+RELATIONAL_FIELDS = {"Many2one", "One2many", "Many2many"}
+
+
+def _domain(value):
+    """Recognize only literal Odoo-domain grammar, never dictionaries."""
+    if not isinstance(value, list) or not value:
+        return False
+    index = 0
+    while index < len(value) and isinstance(value[index], str) and value[index] in {"|", "&", "!"}:
+        index += 1
+    return index < len(value) and all(isinstance(item, tuple) and len(item) == 3 and isinstance(item[0], str) for item in value[index:])
+
+
+class PythonScanner(ast.NodeVisitor):
+    def __init__(self, module: str, file: str, scope: str = "runtime"):
+        self.module, self.file, self.scope, self.observations = module, file.replace("\\", "/"), scope, []
+        self.class_name = None
+
+    def add(self, kind, node, data=None, context=None, certainty=ResolutionCertainty.KNOWN):
+        self.observations.append(Observation(kind, self.module, self.file, self.scope, data or {}, SourceSpan(node.lineno, node.col_offset, getattr(node, "end_lineno", None), getattr(node, "end_col_offset", None)), context or {}, certainty, "python_ast"))
+
+    @classmethod
+    def scan_text(cls, text: str, module: str, file: str, scope="runtime"):
+        scanner = cls(module, file, scope)
+        try: scanner.visit(ast.parse(text, filename=file))
+        except SyntaxError as error:
+            scanner.observations.append(Observation("SOURCE_PARSE_ERROR", module, file.replace("\\", "/"), scope, {"message": error.msg}, SourceSpan(error.lineno or 1, error.offset or 0), {}, ResolutionCertainty.UNKNOWN, "python_ast"))
+        return normalized(scanner.observations)
+
+    @classmethod
+    def scan_file(cls, path: Path, module: str, scope="runtime", root: Path | None = None):
+        file = path.relative_to(root).as_posix() if root else path.name
+        return cls.scan_text(path.read_text(encoding="utf-8"), module, file, scope)
+
+    def visit_Import(self, node):
+        for alias in node.names: self.add("IMPORT", node, {"module": alias.name, "asname": alias.asname})
+    def visit_ImportFrom(self, node):
+        for alias in node.names: self.add("FROM_IMPORT", node, {"module": node.module, "name": alias.name, "asname": alias.asname, "level": node.level})
+    def visit_ClassDef(self, node):
+        self.add("CLASS", node, {"name": node.name, "bases": [_name(x) for x in node.bases], "decorators": [_name(x) for x in node.decorator_list]})
+        previous, self.class_name = self.class_name, node.name; self.generic_visit(node); self.class_name = previous
+    def visit_FunctionDef(self, node):
+        args = [arg.arg for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
+        self.add("FUNCTION", node, {"name": node.name, "parameters": args, "vararg": node.args.vararg.arg if node.args.vararg else None, "kwarg": node.args.kwarg.arg if node.args.kwarg else None, "decorators": [_name(x) for x in node.decorator_list]}, {"class": self.class_name} if self.class_name else {})
+        self.generic_visit(node)
+    visit_AsyncFunctionDef = visit_FunctionDef
+    def visit_Assign(self, node):
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id in {"_name", "_inherit", "_inherits"}:
+                value = _literal(node.value); self.add("MODEL_DECLARATION", node, {"attribute": target.id, "value": value}, certainty=ResolutionCertainty.KNOWN if value is not None else ResolutionCertainty.UNKNOWN)
+            if isinstance(target, ast.Name) and isinstance(node.value, ast.Call) and (_name(node.value.func) or "").startswith("fields."):
+                kwargs = {k.arg: _literal(k.value) for k in node.value.keywords if k.arg}
+                positional = [_literal(x) for x in node.value.args]
+                field_type = _name(node.value.func).split(".")[-1]
+                comodel = None
+                certainty = ResolutionCertainty.KNOWN
+                if field_type in RELATIONAL_FIELDS:
+                    comodel = kwargs.get("comodel_name")
+                    if comodel is None and node.value.args:
+                        comodel = positional[0]
+                    if comodel is None or not isinstance(comodel, str):
+                        certainty = ResolutionCertainty.UNKNOWN
+                self.add("FIELD", node, {"name": target.id, "type": field_type, "arguments": positional, "keywords": kwargs, "comodel": comodel, "related": kwargs.get("related")}, certainty=certainty)
+        self.generic_visit(node)
+    def visit_Call(self, node):
+        name = _name(node.func); data = {"callee": name, "arguments": [_literal(x) for x in node.args], "keywords": {x.arg: _literal(x.value) for x in node.keywords if x.arg}}
+        self.add("CALL", node, data)
+        self.generic_visit(node)
+    def visit_Attribute(self, node):
+        if isinstance(node.ctx, ast.Load): self.add("ATTRIBUTE_ACCESS", node, {"attribute": node.attr, "base": _name(node.value)}, {"resolved_model": "unknown"}, ResolutionCertainty.UNKNOWN)
+        self.generic_visit(node)
+    def visit_Subscript(self, node):
+        key = _literal(node.slice)
+        if isinstance(node.value, ast.Attribute) and node.value.attr == "env" and isinstance(key, str): self.add("ENV_MODEL_LOOKUP", node, {"model": key})
+        elif isinstance(node.value, ast.Name) and node.value.id == "env" and isinstance(key, str): self.add("ENV_MODEL_LOOKUP", node, {"model": key})
+        self.generic_visit(node)
+    def visit_Dict(self, node):
+        keys = [_literal(key) for key in node.keys]; self.add("DICTIONARY", node, {"keys": keys})
+        self.generic_visit(node)
+    def visit_List(self, node):
+        value = _literal(node)
+        if _domain(value): self.add("DOMAIN", node, {"value": value})
+        self.generic_visit(node)
