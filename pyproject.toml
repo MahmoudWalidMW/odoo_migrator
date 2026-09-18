@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "odoo-migrator"
+version = "0.1.0"
+description = "Deterministic offline migration assistant for Odoo custom addons."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    { name = "Odoo Migrator Team" }
+]
+dependencies = [
+    "rich>=13.0.0",
+    "lxml>=5.0.0",
+    "libcst>=1.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+odoo-migrator = "odoo_migrator.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
