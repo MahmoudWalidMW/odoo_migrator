@@ -1,5 +1,6 @@
 import ast
 from pathlib import Path
+from typing import Any
 from .models import Observation, ResolutionCertainty, SourceSpan, normalized
 
 
@@ -30,7 +31,54 @@ def _domain(value):
 class PythonScanner(ast.NodeVisitor):
     def __init__(self, module: str, file: str, scope: str = "runtime"):
         self.module, self.file, self.scope, self.observations = module, file.replace("\\", "/"), scope, []
-        self.class_name = None
+        self.class_context_stack: list[dict[str, Any]] = []
+
+    @property
+    def current_context(self) -> dict[str, Any]:
+        return dict(self.class_context_stack[-1]) if self.class_context_stack else {}
+
+    def _inspect_class_model(self, node: ast.ClassDef) -> tuple[str | None, ResolutionCertainty]:
+        """
+        Pre-inspect class body statements to statically determine owning Odoo model identity.
+        Deterministic and independent of assignment order inside the class.
+        """
+        raw_name: str | None = None
+        raw_inherit: Any = None
+        has_dynamic_name = False
+        has_dynamic_inherit = False
+
+        for stmt in node.body:
+            if isinstance(stmt, ast.Assign):
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        if target.id == "_name":
+                            val = _literal(stmt.value)
+                            if isinstance(val, str) and val.strip():
+                                raw_name = val.strip()
+                            else:
+                                has_dynamic_name = True
+                        elif target.id == "_inherit":
+                            val = _literal(stmt.value)
+                            if isinstance(val, str) and val.strip():
+                                raw_inherit = val.strip()
+                            elif isinstance(val, list):
+                                raw_inherit = val
+                            else:
+                                has_dynamic_inherit = True
+
+        if raw_name:
+            return raw_name, ResolutionCertainty.KNOWN
+        if has_dynamic_name:
+            return None, ResolutionCertainty.UNKNOWN
+        if isinstance(raw_inherit, str):
+            return raw_inherit, ResolutionCertainty.KNOWN
+        if isinstance(raw_inherit, list):
+            if len(raw_inherit) == 1 and isinstance(raw_inherit[0], str) and raw_inherit[0].strip():
+                return raw_inherit[0].strip(), ResolutionCertainty.KNOWN
+            return None, ResolutionCertainty.UNKNOWN
+        if has_dynamic_inherit:
+            return None, ResolutionCertainty.UNKNOWN
+        return None, ResolutionCertainty.UNKNOWN
 
     def add(self, kind, node, data=None, context=None, certainty=ResolutionCertainty.KNOWN):
         self.observations.append(Observation(kind, self.module, self.file, self.scope, data or {}, SourceSpan(node.lineno, node.col_offset, getattr(node, "end_lineno", None), getattr(node, "end_col_offset", None)), context or {}, certainty, "python_ast"))
@@ -53,17 +101,26 @@ class PythonScanner(ast.NodeVisitor):
     def visit_ImportFrom(self, node):
         for alias in node.names: self.add("FROM_IMPORT", node, {"module": node.module, "name": alias.name, "asname": alias.asname, "level": node.level})
     def visit_ClassDef(self, node):
-        self.add("CLASS", node, {"name": node.name, "bases": [_name(x) for x in node.bases], "decorators": [_name(x) for x in node.decorator_list]})
-        previous, self.class_name = self.class_name, node.name; self.generic_visit(node); self.class_name = previous
+        model_name, model_certainty = self._inspect_class_model(node)
+        class_ctx = {
+            "class": node.name,
+            "model_name": model_name,
+            "model_certainty": model_certainty.value,
+        }
+        self.class_context_stack.append(class_ctx)
+        self.add("CLASS", node, {"name": node.name, "bases": [_name(x) for x in node.bases], "decorators": [_name(x) for x in node.decorator_list]}, context=class_ctx)
+        self.generic_visit(node)
+        self.class_context_stack.pop()
+
     def visit_FunctionDef(self, node):
         args = [arg.arg for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
-        self.add("FUNCTION", node, {"name": node.name, "parameters": args, "vararg": node.args.vararg.arg if node.args.vararg else None, "kwarg": node.args.kwarg.arg if node.args.kwarg else None, "decorators": [_name(x) for x in node.decorator_list]}, {"class": self.class_name} if self.class_name else {})
+        self.add("FUNCTION", node, {"name": node.name, "parameters": args, "vararg": node.args.vararg.arg if node.args.vararg else None, "kwarg": node.args.kwarg.arg if node.args.kwarg else None, "decorators": [_name(x) for x in node.decorator_list]}, context=self.current_context)
         self.generic_visit(node)
     visit_AsyncFunctionDef = visit_FunctionDef
     def visit_Assign(self, node):
         for target in node.targets:
             if isinstance(target, ast.Name) and target.id in {"_name", "_inherit", "_inherits"}:
-                value = _literal(node.value); self.add("MODEL_DECLARATION", node, {"attribute": target.id, "value": value}, certainty=ResolutionCertainty.KNOWN if value is not None else ResolutionCertainty.UNKNOWN)
+                value = _literal(node.value); self.add("MODEL_DECLARATION", node, {"attribute": target.id, "value": value}, context=self.current_context, certainty=ResolutionCertainty.KNOWN if value is not None else ResolutionCertainty.UNKNOWN)
             if isinstance(target, ast.Name) and isinstance(node.value, ast.Call) and (_name(node.value.func) or "").startswith("fields."):
                 kwargs = {k.arg: _literal(k.value) for k in node.value.keywords if k.arg}
                 positional = [_literal(x) for x in node.value.args]
@@ -76,7 +133,7 @@ class PythonScanner(ast.NodeVisitor):
                         comodel = positional[0]
                     if comodel is None or not isinstance(comodel, str):
                         certainty = ResolutionCertainty.UNKNOWN
-                self.add("FIELD", node, {"name": target.id, "type": field_type, "arguments": positional, "keywords": kwargs, "comodel": comodel, "related": kwargs.get("related")}, certainty=certainty)
+                self.add("FIELD", node, {"name": target.id, "type": field_type, "arguments": positional, "keywords": kwargs, "comodel": comodel, "related": kwargs.get("related")}, context=self.current_context, certainty=certainty)
         self.generic_visit(node)
     def visit_Call(self, node):
         name = _name(node.func); data = {"callee": name, "arguments": [_literal(x) for x in node.args], "keywords": {x.arg: _literal(x.value) for x in node.keywords if x.arg}}

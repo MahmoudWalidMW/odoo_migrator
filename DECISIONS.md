@@ -41,3 +41,66 @@
 - **Context**: Scanning needs canonical source classification but must not make target-version conclusions.
 - **Decision**: Scanner orchestration uses Phase 1 discovery, safe manifests, and scope classification once per module. Phase 2 `TargetSourceIndex` remains a separate input to the future rule engine.
 - **Consequences**: Scanner observations stay structural and deterministic without rebuilding or querying target source during source traversal.
+
+### DEC-006: Rule Engine Target Evidence and Conservative Scope Calibration
+- **Date**: 2026-09-19
+- **Context**: Non-runtime (test/demo/vendor/description) and UNKNOWN scope observations could erroneously produce confirmed runtime blockers or high-confidence runtime findings.
+- **Decision**: ScopePolicy calibrates findings:
+  1. UNKNOWN scope observations cannot remain `Confidence.HIGH` runtime findings (downgraded to `Confidence.LOW`) and cannot produce confirmed runtime blockers (impact calibrated to `COMPATIBILITY`).
+  2. Test/demo/vendor/description observations preserve factual evidence confidence where appropriate, but never imply runtime significance.
+- **Consequences**: Conservative, noise-free rule execution that prevents false blocker alerts on uncertain or non-runtime code.
+
+### DEC-007: Target Index Coverage Provenance and Absence Certainty
+- **Date**: 2026-09-19
+- **Context**: Proving that a model, field, or method was removed in the target Odoo version requires an asymmetry: presence can be proven on partial indices, but absence requires global completeness. Community-only roots cannot confirm global absence because removed features may have moved to Enterprise or vice versa.
+- **Decision**:
+  1. Typed `IndexCoverage` (`COMPLETE_FOR_QUERY`, `INCOMPLETE`, `UNKNOWN`) gates absence claims.
+  2. `build_target_index` enforces that `is_complete_target=True` can only be set if BOTH Community and Enterprise roots exist on disk. Community-only indices force `is_complete_target=False`.
+  3. Caches preserve `is_complete_target`, with backward compatibility defaulting old caches to `is_complete_target=False`.
+  4. Absence resolvers return `UNKNOWN` whenever coverage is not `COMPLETE_FOR_QUERY` or syntax/read diagnostics exist.
+- **Consequences**: Eliminates false positives from partial index runs while maintaining deterministic presence resolution.
+
+### DEC-008: Incident Promotion Gate Enforces Candidate Generic Lifecycle
+- **Date**: 2026-09-19
+- **Context**: Custom project-specific migration incidents must not accidentally bypass review and be promoted directly into generic migration rules.
+- **Decision**: `IncidentRecord.promote(rule_id)` strictly requires that `lifecycle == IncidentLifecycle.CANDIDATE_GENERIC`. Promotion directly from `PROJECT_SPECIFIC` raises `ValueError`. The transition must be explicitly initiated via `mark_candidate_generic()`.
+- **Consequences**: Enforces a deliberate two-stage review before any project-specific pattern is promoted to a generic migration rule.
+
+### DEC-009: Deterministic Evidence Resolution Precedence and Conflict Handling
+- **Date**: 2026-09-19
+- **Context**: Scanners populate structured observation data and context (e.g. `model_name`, `class_context_stack`, `view_xmlid`). Evidence resolvers must deterministically extract identity without heuristic ambiguity.
+- **Decision**:
+  1. Resolvers consume identity with strict precedence: Evaluator Context > Observation Data > Observation Context.
+  2. If observation context specifies `model_certainty == "unknown"` (e.g., dynamic `_inherit`), absence and presence resolvers return `EvidenceState.UNKNOWN`.
+  3. If conflicting non-empty identities exist between data and context, resolvers return `EvidenceState.UNKNOWN` with an explicit conflict diagnostic.
+- **Consequences**: Real scanner observations integrate seamlessly and deterministically with the rule engine without silent misclassifications.
+
+### DEC-010: Phase 4 Starter Migration Rules Derived Directly from Verified Plan and Target Evidence
+- **Date**: 2026-09-19
+- **Context**: Phase 4 requires a small, verified starter set of migration rules across Python, XML, Manifest, and JS without porting legacy script rules or inventing speculative replacements.
+- **Decision**:
+  1. Exactly 11 starter rules derived from Step 4 initial categories and verified against local Odoo 19 reference source:
+     - `PY16-DECO-API-ONE-001`, `PY16-DECO-API-MULTI-001` (@api.one / @api.multi removal)
+     - `PY19-HTTP-ROUTE-JSON-001` (@route(type='json') deprecation in 19.0)
+     - `PY19-IMPORT-OSV-001` (odoo.osv import deprecation in 19.0)
+     - `PY16-FIELD-PARAM-SELECT-001` (fields.* select= renamed to index=)
+     - `XML18-VIEW-TREE-LIST-001` (<tree> root to <list> in view architecture)
+     - `XML19-VIEW-ATTRS-001` (legacy attrs on fields to inline domain expressions)
+     - `XML19-VIEW-STATES-001` (legacy states on fields to inline domain expressions)
+     - `MAN19-DEP-MISSING-001` (manifest missing target dependency, gated by IndexCoverage completeness)
+     - `JS19-LEGACY-DEFINE-001`, `JS19-LEGACY-REQUIRE-001` (legacy module system review, scoped away from vendor/description)
+  2. Every rule is backed by dedicated positive, negative (minimum 2 for auto-candidates), and ambiguous fixtures on disk.
+  3. Prohibited generic mappings (procurement.group, hr.contract, stock valuation, mobile/groups/users/taxes) are strictly avoided.
+  4. Implemented `odoo-migrator explain RULE_ID` displaying full deterministic rule metadata.
+- **Consequences**: Zero false positives on negative fixtures, strong certainty on findings, and full compliance with Phase 4 gate.
+
+### DEC-011: Phase 4 Plan Reconciliation — Historical Pack Assignments, Multi-Item Manifest Dependencies, Non-Field XML Elements, and Target Version Rule
+- **Date**: 2026-09-19
+- **Context**: Strict audit against written specifications in `06_PHASE_4_RULE_ENGINE_AND_RULE_PACKS.md` revealed historical version misalignments, missing non-field XML element coverage, and a need for discrete multi-item dependency findings.
+- **Decision**:
+  1. Historical Pack & Rule ID Alignment: Odoo 17 transitions (`attrs`, `states`, `odoo.define`, `require`) assigned to `16_to_17` pack (`XML17-VIEW-ATTRS-001`, `XML17-VIEW-STATES-001`, `JS17-LEGACY-DEFINE-001`, `JS17-LEGACY-REQUIRE-001`); Odoo 18 `<tree>`->`<list>` assigned to `17_to_18` (`XML18-VIEW-TREE-LIST-001`).
+  2. Multi-Item Dependency Finding Separation: Single `MANIFEST_DEPENDS` observation containing multiple missing modules emits discrete `Finding` instances with unique fingerprints (`MANIFEST_DEPENDS:1:<module>`) avoiding locator collisions via `RuleEvaluationResult.items`.
+  3. Non-Field XML Element Coverage: `XmlScanner` emits `XML_ELEMENT` for non-field elements (e.g. `<button>`, `<group>`, `<page>`) bearing legacy `attrs`/`states`, evaluated by `_eval_legacy_attrs` and `_eval_legacy_states`.
+  4. Typed Target Module Absence Contract: Added `TARGET_MODULE_PRESENT` and `TARGET_MODULE_ABSENT_CERTAIN` evidence requirements and resolvers, ensuring manifest dependencies check module existence rather than ORM models.
+  5. Manifest Version Prefix Rule: Added `MAN19-VERSION-PREFIX-001` checking manifest version prefix against target version prefix (`19.0.`) as compatibility review.
+- **Consequences**: 12 verified starter rules across Python, XML, Manifest, and JS adhering to exact plan specifications and passing full test suite.

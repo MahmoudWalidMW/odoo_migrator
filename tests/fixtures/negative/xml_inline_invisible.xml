@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_form_inline" model="ir.ui.view">
+        <field name="name">res.partner.form.inline</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <field name="name" invisible="is_company"/>
+                    <field name="ref" readonly="state != 'draft'"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+</odoo>

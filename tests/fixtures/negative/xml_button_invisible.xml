@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_order_form_button_modern" model="ir.ui.view">
+        <field name="name">sale.order.form.button.modern</field>
+        <field name="model">sale.order</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_confirm" type="object" string="Confirm" invisible="state != 'draft'"/>
+                </header>
+            </form>
+        </field>
+    </record>
+</odoo>

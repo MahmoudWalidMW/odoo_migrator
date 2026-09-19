@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <template id="qweb_sample_template">
+        <div>
+            <t t-if="'tree' in mode">
+                <span class="badge">Tree Mode</span>
+            </t>
+        </div>
+    </template>
+</odoo>

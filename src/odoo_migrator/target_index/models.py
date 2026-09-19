@@ -18,6 +18,13 @@ class InheritanceCertainty(StrEnum):
     UNKNOWN = "unknown"
 
 
+class IndexCoverage(StrEnum):
+    """Coverage completeness of the target source index for absence claims."""
+    COMPLETE_FOR_QUERY = "complete_for_query"
+    INCOMPLETE = "incomplete"
+    UNKNOWN = "unknown"
+
+
 @dataclass
 class TargetLocation:
     """Source file location for an indexed item."""
@@ -292,6 +299,7 @@ class TargetIndexMetadata:
     enterprise_fingerprint: str | None = None
     built_at: str = ""
     fingerprint_strategy: str = "git_head"
+    is_complete_target: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -303,6 +311,7 @@ class TargetIndexMetadata:
             "enterprise_fingerprint": self.enterprise_fingerprint,
             "built_at": self.built_at,
             "fingerprint_strategy": self.fingerprint_strategy,
+            "is_complete_target": self.is_complete_target,
         }
 
     @classmethod
@@ -316,6 +325,7 @@ class TargetIndexMetadata:
             enterprise_fingerprint=data.get("enterprise_fingerprint"),
             built_at=data.get("built_at", ""),
             fingerprint_strategy=data.get("fingerprint_strategy", "git_head"),
+            is_complete_target=data.get("is_complete_target", False),
         )
 
 

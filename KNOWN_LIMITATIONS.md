@@ -13,3 +13,8 @@ This document tracks known architectural and functional limitations in `odoo-mig
 - **Incomplete Inheritance Safety**: If an ancestor model or delegation target cannot be statically resolved, field and method absence queries return `InheritanceCertainty.UNKNOWN` rather than falsely asserting absence.
 ## Phase 3 Scanner Limitations
 - **Static observations only**: Dynamic Python values, runtime registry behavior, composed inherited views, and JavaScript grammar beyond the conservative syntax patterns remain unresolved rather than guessed.
+
+## Phase 4 Rule Engine Limitations
+- **Absence Certainty Asymmetry**: Target entity presence can be proven on partial indices whenever the target entity is discovered. In contrast, target entity absence requires proven completeness (`IndexCoverage.COMPLETE_FOR_QUERY`), which strictly requires both Community and Enterprise target roots and clean, error-free target indexing. Community-only roots cannot prove global model absence because models may exist in Enterprise modules.
+- **Dynamic Class and Model Declarations**: Python classes whose `_name` or `_inherit` attributes cannot be statically resolved evaluate to `ResolutionCertainty.UNKNOWN`, producing `model_certainty: unknown`. Evidence resolvers will conservatively report `EvidenceState.UNKNOWN` rather than evaluating presence or absence.
+- **Unqualified XMLID Absence**: Unqualified XML IDs (lacking an explicit `module.` prefix) cannot confirm absence across target trees because module ownership cannot be statically bounded without target runtime loading.

@@ -54,3 +54,26 @@ def test_cli_index_command(tmp_path: Path):
     ])
     assert ret == 0
     assert cache_file.exists()
+
+
+def test_cli_explain_valid_rules(capsys):
+    for rule_id in ("PY16-DECO-API-ONE-001", "XML17-VIEW-ATTRS-001", "MAN19-DEP-MISSING-001", "JS17-LEGACY-DEFINE-001"):
+        ret = main(["explain", rule_id])
+        assert ret == 0
+        captured = capsys.readouterr()
+        assert rule_id in captured.out
+        assert "Rule ID" in captured.out
+        assert "Explanation (Why)" in captured.out
+        assert "Impact" in captured.out
+        assert "Confidence" in captured.out
+        assert "Fix Policy" in captured.out
+        assert "Evidence Requirements" in captured.out
+        assert "Positive Fixtures" in captured.out
+        assert "Negative Fixtures" in captured.out
+
+
+def test_cli_explain_unknown_rule(capsys):
+    ret = main(["explain", "NON_EXISTENT_RULE_XYZ"])
+    assert ret == 1
+    captured = capsys.readouterr()
+    assert "Unknown rule ID" in captured.out

@@ -1,14 +1,33 @@
 # Project State
 
-Current phase: 3
+Current phase: 4
 Current step: Complete
 Status: COMPLETED
 
-Previous gate: PHASE_2_PASS
+Previous gate: PHASE_3_PASS
 
 ## Completed steps
 
-### Phase 3: Structural Scanners (IN PROGRESS)
+### Phase 4: Rule Engine and Rule Packs (PASSED)
+- [x] Step 1: Rule registry schema with immutable rule metadata, typed evidence requirements, and lifecycle tracking (`src/odoo_migrator/rules/registry.py`).
+- [x] Step 2: Deterministic pack composition and known-pack validation (`src/odoo_migrator/rules/packs.py`).
+- [x] Step 3: TargetSourceIndex-backed evidence resolvers implementing UNKNOWN != ABSENT inheritance certainty (`src/odoo_migrator/rules/evaluation.py`).
+- [x] Step 4: Strict evaluator binding validation without eval or dynamic imports (`EvaluatorRegistry`).
+- [x] Step 5: Explicit scope policy preventing non-runtime and UNKNOWN observations from silently becoming confirmed runtime blockers (`src/odoo_migrator/rules/scope.py`).
+- [x] Step 6: Typed source evidence mapping (python_ast -> AST, xml_lxml -> XML, manifest -> MANIFEST, javascript_syntax -> ASSET) and target evidence/context preservation in Finding (`src/odoo_migrator/rules/engine.py`).
+- [x] Step 7: Incident domain schema and explicit promotion lifecycle enforcing candidate_generic gate (`src/odoo_migrator/incidents/`).
+- [x] Step 8: Hardened target index absence-certainty model with typed `IndexCoverage` and module diagnostic verification (`src/odoo_migrator/target_index/`).
+- [x] Step 9: Scope-aware confidence calibration (UNKNOWN scope cannot remain HIGH confidence, downgraded to LOW; cannot become confirmed runtime blocker).
+- [x] Step 10: Target source provenance hardening requiring both Community and Enterprise roots for `is_complete_target=True`.
+- [x] Step 11: Deterministic identity extraction helpers (`extract_model_identity`, `extract_field_identity`, etc.) with precedence (evaluator context > data > context) and conflict rejection.
+- [x] Step 12: Real Phase 3 scanner to RuleEngine integration testing.
+- [x] Step 13: Modular test suite split across responsibility boundaries (73 rules unit tests, 149 total test suite passing).
+- [x] Step 14: Starter verified migration rules (12 rules across Python, XML, Manifest, JS) backed by local Odoo 19 target source evidence, reconciled packs and IDs, multi-item dependency findings, and dedicated fixtures (`src/odoo_migrator/rules/starter_rules.py`).
+- [x] Step 15: Implemented `odoo-migrator explain RULE_ID` CLI command displaying full deterministic metadata table.
+- [x] Step 16: Complete fixture suite (positive, negative, ambiguous) and comprehensive regression tests.
+- [x] Step 17: Phase 4 plan reconciliation audit: historical pack assignment (16_to_17, 17_to_18, 18_to_19, target_19), discrete multi-missing manifest dependency findings, non-field XML element attrs/states coverage, typed TARGET_MODULE_ABSENT_CERTAIN evidence requirement, MAN19-VERSION-PREFIX-001 rule, and complete test suite.
+
+### Phase 3: Structural Scanners (PASSED)
 - [x] Step 1: Python AST structural scanner and explicit syntax diagnostics.
 - [x] Step 2: Python syntax-failure behavior.
 - [x] Step 3: Strict XML structural scanner.
@@ -48,12 +67,21 @@ Previous gate: PHASE_2_PASS
 
 ## Current task
 
-Implement Phase 3 structural scanners, beginning with the Python AST scanner.
+Phase 4 complete. Waiting for Phase 5 instructions.
 
-## Files currently being modified
+## Files currently modified
 
 ```text
-`PROJECT_STATE.md`, scanner package, and `tests/unit/test_scanners.py`
+src/odoo_migrator/rules/
+src/odoo_migrator/incidents/
+src/odoo_migrator/cli.py
+src/odoo_migrator/scanners/
+src/odoo_migrator/target_index/
+tests/fixtures/
+tests/unit/rules/
+tests/unit/test_cli.py
+PROJECT_STATE.md
+DECISIONS.md
 ```
 
 ## Current failing tests
@@ -67,6 +95,14 @@ none
 - DEC-001: Clean implementation from scratch.
 - DEC-002: Offline runtime guarantee.
 - DEC-003: Preservation of duplicate module providers across roots, scanning all providers into index, and resolving canonical entries using explicit configured source priority with diagnostic emission.
+- DEC-004: Observations are a separate, deterministic domain.
+- DEC-005: Phase 3 scanners consume Phase 1 context; rules consume target index.
+- DEC-006: Rule engine target evidence and conservative scope calibration (UNKNOWN scope cannot remain HIGH confidence; cannot become runtime blocker).
+- DEC-007: Target index coverage provenance and absence certainty (IndexCoverage model; absence requires both Community + Enterprise roots).
+- DEC-008: Incident promotion gate enforces candidate generic lifecycle.
+- DEC-009: Deterministic evidence resolution precedence (eval context > data > context) and conflict rejection.
+- DEC-010: Phase 4 Starter Migration Rules Derived Directly from Verified Plan and Target Evidence.
+- DEC-011: Phase 4 Plan Reconciliation — Historical Pack Assignments, Multi-Item Manifest Dependencies, Non-Field XML Elements, and Target Version Rule.
 
 ## Blockers
 
@@ -75,28 +111,18 @@ none
 ## Last completed command
 
 ```bash
-.venv/bin/odoo-migrator index --community-path /home/mahmoudwalid/odoo_workspace/odoo_versions/v19/odoo19 --enterprise-path /home/mahmoudwalid/odoo_workspace/odoo_versions/v19/enterprise-19.0
+.venv/bin/pytest
 ```
 
 Result:
 
 ```text
-Target Odoo Version: 19
-Community modules indexed: 662
-Enterprise modules indexed: 787
-Models: 2108
-Fields: 26489
-Methods: 31602
-XML IDs: 63444
-Views: 10120
-Assets: 4107
-Cache: .odoo-migrator/cache/target-v19-index.json
-Diagnostics: 5
+149 passed in 42.81s
 ```
 
 ## Next exact step
 
-Await explicit approval before beginning Phase 4: `/home/mahmoudwalid/odoo_workspace/odoo_migrator_v2_plan/06_PHASE_4_RULE_ENGINE_AND_RULE_PACKS.md`.
+Phase 5 Fixer Foundation and Safe Rewriters.
 
 ## Phase gates
 
@@ -104,4 +130,5 @@ Await explicit approval before beginning Phase 4: `/home/mahmoudwalid/odoo_works
 PHASE_1_PASS
 PHASE_2_PASS
 PHASE_3_PASS
+PHASE_4_PASS
 ```

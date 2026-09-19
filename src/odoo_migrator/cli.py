@@ -201,6 +201,7 @@ def handle_index(args: argparse.Namespace) -> int:
         enterprise_root=e_path,
         cache_path=cache_file,
         force_rebuild=args.force,
+        is_complete_target=True,
     )
 
     # Compute summary counts
@@ -306,8 +307,37 @@ def handle_report(args: argparse.Namespace) -> int:
 
 def handle_explain(args: argparse.Namespace) -> int:
     console = Console()
-    console.print(f"[bold]Rule explanation for:[/bold] {args.rule_id}")
-    console.print("Rules engine scheduled for Phase 4.")
+    from odoo_migrator.rules import get_starter_rule_registry
+
+    registry = get_starter_rule_registry()
+    rule = registry.get(args.rule_id)
+    if not rule:
+        console.print(f"[red]Error: Unknown rule ID: '{args.rule_id}'[/red]")
+        return 1
+
+    table = Table(title=f"Rule: {rule.rule_id}", show_header=True, header_style="bold cyan")
+    table.add_column("Property", style="bold cyan")
+    table.add_column("Value")
+
+    table.add_row("Rule ID", rule.rule_id)
+    table.add_row("Title", rule.title)
+    table.add_row("Lifecycle", rule.lifecycle.value)
+    table.add_row("Transition", f"{rule.from_min}..{rule.from_max} -> {rule.to_min}..{rule.to_max}")
+    table.add_row("Packs", ", ".join(rule.packs))
+    table.add_row("Observation Kinds", ", ".join(rule.observation_kinds))
+    table.add_row("Scopes", ", ".join(s.value for s in rule.scopes))
+    table.add_row("Impact", rule.impact.value)
+    table.add_row("Confidence", rule.confidence.value)
+    table.add_row("Fix Policy", rule.fix_policy.value)
+    table.add_row("Fix Risk", rule.fix_risk.value)
+    table.add_row("Evaluator", rule.evaluator_id)
+    table.add_row("Evidence Requirements", ", ".join(e.value for e in rule.evidence_requirements))
+    table.add_row("Positive Fixtures", "\n".join(rule.positive_fixtures) or "None")
+    table.add_row("Negative Fixtures", "\n".join(rule.negative_fixtures) or "None")
+    table.add_row("Explanation (Why)", rule.explanation)
+    table.add_row("Suggestion", rule.suggestion)
+
+    console.print(table)
     return 0
 
 

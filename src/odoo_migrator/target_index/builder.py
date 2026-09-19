@@ -12,6 +12,7 @@ from odoo_migrator.target_index.cache import (
 )
 from odoo_migrator.target_index.manifest_indexer import index_target_modules
 from odoo_migrator.target_index.models import (
+    IndexCoverage,
     InheritanceCertainty,
     SourceOrigin,
     TargetAssetInfo,
@@ -264,6 +265,41 @@ class TargetSourceIndex:
     def get_assets_for_bundle(self, bundle_name: str) -> list[TargetAssetInfo]:
         return [a for a in self.data.assets if a.bundle == bundle_name]
 
+    def check_model_coverage(self) -> IndexCoverage:
+        """
+        Check if the target index is complete enough for global model absence claims.
+        Only returns COMPLETE_FOR_QUERY if:
+        1. The index is marked as having complete target coverage (is_complete_target).
+        2. No Python syntax or module read errors occurred during indexing.
+        """
+        if not self.metadata.is_complete_target:
+            return IndexCoverage.INCOMPLETE
+
+        for diag in self.data.diagnostics:
+            if diag.get("code") in ("TARGET_PYTHON_SYNTAX_ERROR", "TARGET_MODULE_READ_ERROR"):
+                return IndexCoverage.INCOMPLETE
+
+        return IndexCoverage.COMPLETE_FOR_QUERY
+
+    def check_module_xml_coverage(self, module_name: str) -> IndexCoverage:
+        """
+        Check if the target index is complete for XML claims in module_name.
+        Returns COMPLETE_FOR_QUERY only if:
+        1. The module exists in the target index.
+        2. No XML syntax or read errors occurred when indexing this module.
+        """
+        if not self.has_module(module_name):
+            return IndexCoverage.UNKNOWN
+
+        for diag in self.data.diagnostics:
+            if diag.get("module") == module_name and diag.get("code") in (
+                "TARGET_XML_SYNTAX_ERROR",
+                "TARGET_MODULE_READ_ERROR",
+            ):
+                return IndexCoverage.INCOMPLETE
+
+        return IndexCoverage.COMPLETE_FOR_QUERY
+
 
 def build_target_index(
     community_root: Path | str,
@@ -271,6 +307,7 @@ def build_target_index(
     cache_path: Path | str | None = None,
     source_priority: list[SourceOrigin] | None = None,
     force_rebuild: bool = False,
+    is_complete_target: bool = False,
 ) -> TargetSourceIndex:
     """
     Build or load from cache the TargetSourceIndex for local Odoo 19 source trees.
@@ -279,6 +316,11 @@ def build_target_index(
     c_path = Path(community_root).resolve()
     e_path = Path(enterprise_root).resolve() if enterprise_root else None
 
+    # Provenance hardening: Target index can only be complete if BOTH
+    # Community and Enterprise roots are provided and valid on disk.
+    if is_complete_target and (enterprise_root is None or e_path is None or not e_path.exists() or not c_path.exists()):
+        is_complete_target = False
+
     c_fp, c_strat = compute_tree_fingerprint(c_path)
     e_fp, e_strat = (compute_tree_fingerprint(e_path) if e_path else ("", "none"))
 
@@ -286,6 +328,8 @@ def build_target_index(
     if cache_path and not force_rebuild:
         cached = load_index_cache(cache_path)
         if cached and is_cache_valid(cached, c_fp, e_fp if e_path else None):
+            if cached.metadata.is_complete_target and (e_path is None or not e_path.exists()):
+                cached.metadata.is_complete_target = False
             return TargetSourceIndex(cached)
 
     # Rebuild index
@@ -374,6 +418,7 @@ def build_target_index(
         enterprise_fingerprint=e_fp if e_path else None,
         built_at=datetime.now(timezone.utc).isoformat(),
         fingerprint_strategy=c_strat,
+        is_complete_target=is_complete_target,
     )
 
     data = TargetIndexData(

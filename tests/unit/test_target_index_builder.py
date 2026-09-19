@@ -263,3 +263,68 @@ class CommonModel(models.Model):
     # 4. Fields from BOTH providers are accessible
     assert index.model_has_field("common.model", "c_field")[0] is True
     assert index.model_has_field("common.model", "e_field")[0] is True
+
+
+def test_is_complete_target_provenance_requires_both_roots(tmp_path: Path):
+    c_root, e_root = create_fixture_target_tree(tmp_path)
+
+    # 1. Community-only with is_complete_target=True -> forced to False
+    c_only_index = build_target_index(
+        community_root=c_root,
+        enterprise_root=None,
+        is_complete_target=True,
+    )
+    assert c_only_index.metadata.is_complete_target is False
+
+    # 2. Community + Enterprise with is_complete_target=True -> preserved True
+    complete_index = build_target_index(
+        community_root=c_root,
+        enterprise_root=e_root,
+        is_complete_target=True,
+    )
+    assert complete_index.metadata.is_complete_target is True
+
+
+def test_cache_roundtrip_preserves_completeness_and_defaults_old_cache(tmp_path: Path):
+    c_root, e_root = create_fixture_target_tree(tmp_path)
+    cache_path = tmp_path / "cache_complete.json"
+
+    # Build and cache complete target index
+    index = build_target_index(
+        community_root=c_root,
+        enterprise_root=e_root,
+        cache_path=cache_path,
+        is_complete_target=True,
+    )
+    assert index.metadata.is_complete_target is True
+
+    # 1. Reload from cache preserves is_complete_target=True
+    reloaded = build_target_index(
+        community_root=c_root,
+        enterprise_root=e_root,
+        cache_path=cache_path,
+        force_rebuild=False,
+    )
+    assert reloaded.metadata.is_complete_target is True
+
+    # 2. If reloaded with Community-only roots, forced to False
+    c_only_reloaded = build_target_index(
+        community_root=c_root,
+        enterprise_root=None,
+        cache_path=cache_path,
+        force_rebuild=False,
+    )
+    assert c_only_reloaded.metadata.is_complete_target is False
+
+    # 3. Backward compatibility: Old cache without is_complete_target field in JSON
+    import json
+    raw = json.loads(cache_path.read_text(encoding="utf-8"))
+    if "is_complete_target" in raw["metadata"]:
+        del raw["metadata"]["is_complete_target"]
+    old_cache_path = tmp_path / "old_cache.json"
+    old_cache_path.write_text(json.dumps(raw), encoding="utf-8")
+
+    from odoo_migrator.target_index.cache import load_index_cache
+    old_loaded = load_index_cache(old_cache_path)
+    assert old_loaded is not None
+    assert old_loaded.metadata.is_complete_target is False

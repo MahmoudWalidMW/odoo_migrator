@@ -1,0 +1,449 @@
+"""Tests for Phase 4 starter migration rules, fixtures, version transitions, and evidence contracts."""
+
+from pathlib import Path
+import pytest
+
+from odoo_migrator.domain.enums import Confidence, FixPolicy, FixRisk, Impact, Scope
+from odoo_migrator.rules.engine import RuleEngine
+from odoo_migrator.rules.evaluation import EvaluationState
+from odoo_migrator.rules.packs import KNOWN_PACKS, compose_packs
+from odoo_migrator.rules.registry import EvidenceRequirement, RuleLifecycle
+from odoo_migrator.rules.starter_rules import (
+    STARTER_RULES,
+    build_starter_evaluator_registry,
+    get_starter_rule_registry,
+)
+from odoo_migrator.scanners import JavaScriptScanner, ManifestScanner, PythonScanner, XmlScanner
+from odoo_migrator.target_index.builder import TargetSourceIndex
+from odoo_migrator.target_index.models import (
+    IndexCoverage,
+    SourceOrigin,
+    TargetIndexData,
+    TargetLocation,
+    TargetModuleInfo,
+)
+
+FIXTURES_DIR = Path(__file__).parents[2] / "fixtures"
+
+
+@pytest.fixture
+def starter_registry():
+    return get_starter_rule_registry()
+
+
+@pytest.fixture
+def starter_evaluators():
+    return build_starter_evaluator_registry()
+
+
+@pytest.fixture
+def rule_engine(starter_registry, starter_evaluators):
+    return RuleEngine(starter_registry, evaluators=starter_evaluators)
+
+
+@pytest.fixture
+def complete_target_index():
+    """Build a complete TargetSourceIndex fixture containing standard modules (base, web)."""
+    loc = TargetLocation(SourceOrigin.COMMUNITY, "base", "base/__manifest__.py", 1)
+    modules = {
+        "base": TargetModuleInfo("base", SourceOrigin.COMMUNITY, "base/__manifest__.py"),
+        "web": TargetModuleInfo("web", SourceOrigin.COMMUNITY, "web/__manifest__.py"),
+    }
+    data = TargetIndexData(modules=modules)
+    index = TargetSourceIndex(data)
+    index.metadata.is_complete_target = True
+    return index
+
+
+@pytest.fixture
+def incomplete_target_index():
+    """Build an incomplete TargetSourceIndex (missing Enterprise or partial scan)."""
+    modules = {
+        "base": TargetModuleInfo("base", SourceOrigin.COMMUNITY, "base/__manifest__.py"),
+    }
+    data = TargetIndexData(modules=modules)
+    index = TargetSourceIndex(data)
+    index.metadata.is_complete_target = False
+    return index
+
+
+# ---------------------------------------------------------------------------
+# Registry and Metadata Integrity Tests
+# ---------------------------------------------------------------------------
+
+def test_starter_rules_count_and_promotion(starter_registry):
+    assert len(STARTER_RULES) == 12
+    active_16_19 = starter_registry.active(16, 19)
+    assert len(active_16_19) == 12
+    for rule in active_16_19:
+        assert rule.rule_id
+        assert rule.positive_fixtures
+        assert rule.negative_fixtures
+        for pos_fix in rule.positive_fixtures:
+            assert Path(pos_fix).exists(), f"Missing positive fixture file: {pos_fix}"
+        for neg_fix in rule.negative_fixtures:
+            assert Path(neg_fix).exists(), f"Missing negative fixture file: {neg_fix}"
+
+
+def test_rule_meta_invariants(starter_registry, starter_evaluators):
+    """Verify all promoted rules satisfy meta-invariants required by specification."""
+    seen_ids = set()
+    for rule in starter_registry.all_rules():
+        assert rule.rule_id not in seen_ids, f"Duplicate rule ID: {rule.rule_id}"
+        seen_ids.add(rule.rule_id)
+
+        assert not rule.rule_id.startswith("TEST-"), f"Test prefix in production rule: {rule.rule_id}"
+        assert rule.lifecycle is RuleLifecycle.PROMOTED
+
+        # Pack validity
+        for pack in rule.packs:
+            assert pack in KNOWN_PACKS, f"Rule {rule.rule_id} references unknown pack {pack}"
+
+        # Version bounds
+        assert 16 <= rule.from_min <= rule.from_max <= 19
+        assert 17 <= rule.to_min <= rule.to_max <= 19
+        assert rule.from_min <= rule.to_min
+
+        # Evaluator validity
+        assert starter_evaluators.get(rule.evaluator_id) is not None
+
+        # Evidence requirements
+        assert len(rule.evidence_requirements) > 0
+        assert EvidenceRequirement.SOURCE_OBSERVATION in rule.evidence_requirements
+
+        # Policy and risk
+        assert isinstance(rule.fix_policy, FixPolicy)
+        assert isinstance(rule.fix_risk, FixRisk)
+
+
+def test_version_transition_and_pack_filtering(starter_registry):
+    # Transition 16 -> 19 activates all 12 starter rules
+    active_16_19 = starter_registry.active(16, 19)
+    assert len(active_16_19) == 12
+
+    # Transition 17 -> 19 activates common, 17_to_18, 18_to_19, target_19 (not 16_to_17)
+    active_17_19 = starter_registry.active(17, 19)
+    active_ids_17_19 = {r.rule_id for r in active_17_19}
+    assert "XML17-VIEW-ATTRS-001" not in active_ids_17_19
+    assert "XML17-VIEW-STATES-001" not in active_ids_17_19
+    assert "JS17-LEGACY-DEFINE-001" not in active_ids_17_19
+    assert "JS17-LEGACY-REQUIRE-001" not in active_ids_17_19
+    assert "XML18-VIEW-TREE-LIST-001" in active_ids_17_19
+    assert "PY19-HTTP-ROUTE-JSON-001" in active_ids_17_19
+    assert "MAN19-DEP-MISSING-001" in active_ids_17_19
+    assert len(active_17_19) == 8
+
+    # Transition 18 -> 19 activates common, 18_to_19, target_19
+    active_18_19 = starter_registry.active(18, 19)
+    active_ids_18_19 = {r.rule_id for r in active_18_19}
+    assert "XML17-VIEW-ATTRS-001" not in active_ids_18_19
+    assert "XML18-VIEW-TREE-LIST-001" not in active_ids_18_19
+    assert "PY19-HTTP-ROUTE-JSON-001" in active_ids_18_19
+    assert "PY19-IMPORT-OSV-001" in active_ids_18_19
+    assert "MAN19-DEP-MISSING-001" in active_ids_18_19
+    assert len(active_18_19) == 7
+
+    # Transition 19 -> 19 has no source-migration rules active
+    active_19_19 = starter_registry.active(19, 19)
+    assert len(active_19_19) == 0
+
+
+# ---------------------------------------------------------------------------
+# Python Rule Positive Fixture Tests
+# ---------------------------------------------------------------------------
+
+def test_positive_py_api_one(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "py_api_one.py"
+    obs = PythonScanner.scan_file(fixture_path, "custom_mod", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "PY16-DECO-API-ONE-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.BLOCKER
+    assert matching[0].confidence == Confidence.CONFIRMED
+
+
+def test_positive_py_api_multi(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "py_api_multi.py"
+    obs = PythonScanner.scan_file(fixture_path, "custom_mod", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "PY16-DECO-API-MULTI-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.BLOCKER
+    assert matching[0].confidence == Confidence.CONFIRMED
+
+
+def test_positive_py_route_json(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "py_route_json.py"
+    obs = PythonScanner.scan_file(fixture_path, "custom_mod", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "PY19-HTTP-ROUTE-JSON-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.DEPRECATION
+    assert matching[0].confidence == Confidence.HIGH
+
+
+def test_positive_py_osv_import(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "py_osv_import.py"
+    obs = PythonScanner.scan_file(fixture_path, "custom_mod", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "PY19-IMPORT-OSV-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.DEPRECATION
+    assert matching[0].confidence == Confidence.HIGH
+
+
+def test_positive_py_field_select(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "py_field_select.py"
+    obs = PythonScanner.scan_file(fixture_path, "custom_mod", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "PY16-FIELD-PARAM-SELECT-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.COMPATIBILITY
+    assert matching[0].confidence == Confidence.CONFIRMED
+
+
+# ---------------------------------------------------------------------------
+# XML Rule Positive Fixture Tests
+# ---------------------------------------------------------------------------
+
+def test_positive_xml_tree_view(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "xml_tree_view.xml"
+    content = fixture_path.read_text()
+    obs = XmlScanner.scan_text(content, "custom_mod", "views/partner.xml", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "XML18-VIEW-TREE-LIST-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.COMPATIBILITY
+    assert matching[0].confidence == Confidence.CONFIRMED
+
+
+def test_positive_xml_legacy_attrs_field(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "xml_legacy_attrs.xml"
+    content = fixture_path.read_text()
+    obs = XmlScanner.scan_text(content, "custom_mod", "views/partner.xml", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "XML17-VIEW-ATTRS-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.COMPATIBILITY
+    assert matching[0].confidence == Confidence.HIGH
+
+
+def test_positive_xml_legacy_attrs_button(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "xml_legacy_attrs_button.xml"
+    content = fixture_path.read_text()
+    obs = XmlScanner.scan_text(content, "custom_mod", "views/partner.xml", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "XML17-VIEW-ATTRS-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.COMPATIBILITY
+    assert matching[0].confidence == Confidence.HIGH
+
+
+def test_positive_xml_legacy_states_field(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "xml_legacy_states.xml"
+    content = fixture_path.read_text()
+    obs = XmlScanner.scan_text(content, "custom_mod", "views/partner.xml", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "XML17-VIEW-STATES-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.COMPATIBILITY
+    assert matching[0].confidence == Confidence.HIGH
+
+
+def test_positive_xml_legacy_states_button(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "xml_legacy_states_button.xml"
+    content = fixture_path.read_text()
+    obs = XmlScanner.scan_text(content, "custom_mod", "views/partner.xml", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "XML17-VIEW-STATES-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.COMPATIBILITY
+    assert matching[0].confidence == Confidence.HIGH
+
+
+# ---------------------------------------------------------------------------
+# Manifest Rule Positive Fixture Tests
+# ---------------------------------------------------------------------------
+
+def test_positive_manifest_missing_dependency(rule_engine, complete_target_index):
+    fixture_path = FIXTURES_DIR / "positive" / "manifest_missing_dep.py"
+    data = eval(fixture_path.read_text())
+    obs = ManifestScanner.scan(data, "custom_mod", "__manifest__.py", "runtime")
+    findings = rule_engine.evaluate(obs, complete_target_index, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "MAN19-DEP-MISSING-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.BLOCKER
+    assert matching[0].confidence == Confidence.CONFIRMED
+    assert len(matching[0].evidence) == 2  # source evidence + target evidence
+
+
+def test_positive_manifest_multi_missing_dependencies(rule_engine, complete_target_index):
+    """Manifest with multiple missing dependencies produces distinct findings with no collisions."""
+    fixture_path = FIXTURES_DIR / "positive" / "manifest_multi_missing_dep.py"
+    data = eval(fixture_path.read_text())
+    obs = ManifestScanner.scan(data, "custom_mod", "__manifest__.py", "runtime")
+    findings = rule_engine.evaluate(obs, complete_target_index, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "MAN19-DEP-MISSING-001"]
+    # There are 2 missing dependencies in this fixture: non_existent_addon_alpha and non_existent_addon_beta
+    assert len(matching) == 2
+
+    # Assert distinct fingerprints and unique item metadata
+    fingerprints = {f.fingerprint for f in matching}
+    assert len(fingerprints) == 2
+
+    dep_keys = {f.metadata.get("item") for f in matching}
+    assert dep_keys == {"missing_dep_alpha", "missing_dep_beta"}
+
+    for finding in matching:
+        assert finding.impact == Impact.BLOCKER
+        assert finding.confidence == Confidence.CONFIRMED
+        assert len(finding.evidence) == 2
+
+
+def test_positive_manifest_old_version(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "manifest_old_version.py"
+    data = eval(fixture_path.read_text())
+    obs = ManifestScanner.scan(data, "custom_mod", "__manifest__.py", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "MAN19-VERSION-PREFIX-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.COMPATIBILITY
+    assert matching[0].confidence == Confidence.HIGH
+
+
+# ---------------------------------------------------------------------------
+# JavaScript Rule Positive Fixture Tests
+# ---------------------------------------------------------------------------
+
+def test_positive_js_odoo_define(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "js_odoo_define.js"
+    content = fixture_path.read_text()
+    obs = JavaScriptScanner.scan_text(content, "custom_mod", "static/src/js/widget.js", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "JS17-LEGACY-DEFINE-001"]
+    assert len(matching) == 1
+    assert matching[0].impact == Impact.BEHAVIOR
+    assert matching[0].confidence == Confidence.HIGH
+
+
+def test_positive_js_require(rule_engine):
+    fixture_path = FIXTURES_DIR / "positive" / "js_require.js"
+    content = fixture_path.read_text()
+    obs = JavaScriptScanner.scan_text(content, "custom_mod", "static/src/js/service.js", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    matching = [f for f in findings if f.rule_id == "JS17-LEGACY-REQUIRE-001"]
+    assert len(matching) == 2  # two require() calls in js_require.js
+    assert matching[0].impact == Impact.BEHAVIOR
+    assert matching[0].confidence == Confidence.HIGH
+
+
+# ---------------------------------------------------------------------------
+# Negative Fixture Tests (Zero False Positives)
+# ---------------------------------------------------------------------------
+
+def test_negative_py_fixtures(rule_engine):
+    neg_files = [
+        "py_api_model.py",
+        "py_api_one_comment.py",
+        "py_api_multi_comment.py",
+        "py_route_http.py",
+        "py_route_jsonrpc.py",
+        "py_normal_import.py",
+        "py_osv_in_string.py",
+        "py_field_index.py",
+    ]
+    for filename in neg_files:
+        fixture_path = FIXTURES_DIR / "negative" / filename
+        obs = PythonScanner.scan_file(fixture_path, "custom_mod", "runtime")
+        findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+        assert len(findings) == 0, f"Negative fixture '{filename}' produced false positives: {findings}"
+
+
+def test_negative_xml_fixtures(rule_engine):
+    neg_files = [
+        "xml_list_view.xml",
+        "xml_qweb_tree_literal.xml",
+        "xml_no_attrs.xml",
+        "xml_inline_invisible.xml",
+        "xml_no_states.xml",
+        "xml_invisible_domain.xml",
+        "xml_button_invisible.xml",
+    ]
+    for filename in neg_files:
+        fixture_path = FIXTURES_DIR / "negative" / filename
+        obs = XmlScanner.scan_text(fixture_path.read_text(), "custom_mod", "views/view.xml", "runtime")
+        findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+        assert len(findings) == 0, f"Negative XML fixture '{filename}' produced false positives: {findings}"
+
+
+def test_negative_manifest_fixtures(rule_engine, complete_target_index):
+    for filename in ("manifest_valid_dep.py", "manifest_base_dep.py", "manifest_valid_version.py"):
+        fixture_path = FIXTURES_DIR / "negative" / filename
+        data = eval(fixture_path.read_text())
+        obs = ManifestScanner.scan(data, "custom_mod", "__manifest__.py", "runtime")
+        findings = rule_engine.evaluate(obs, complete_target_index, source_version=16, target_version=19)
+        assert len(findings) == 0, f"Valid manifest '{filename}' produced false findings: {findings}"
+
+
+def test_negative_js_fixtures(rule_engine):
+    for filename in ("js_es_module.js", "js_es_import.js"):
+        fixture_path = FIXTURES_DIR / "negative" / filename
+        obs = JavaScriptScanner.scan_text(fixture_path.read_text(), "custom_mod", "static/src/js/file.js", "runtime")
+        findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+        assert len(findings) == 0, f"Negative JS fixture '{filename}' produced false positives: {findings}"
+
+
+# ---------------------------------------------------------------------------
+# Ambiguous Fixture & Scope Policy Tests
+# ---------------------------------------------------------------------------
+
+def test_ambiguous_manifest_incomplete_target_index(rule_engine, incomplete_target_index):
+    """Incomplete target index must not produce confirmed blocker findings (DEC-007)."""
+    fixture_path = FIXTURES_DIR / "ambiguous" / "manifest_incomplete_target.py"
+    data = eval(fixture_path.read_text())
+    obs = ManifestScanner.scan(data, "custom_mod", "__manifest__.py", "runtime")
+    findings = rule_engine.evaluate(obs, incomplete_target_index, source_version=16, target_version=19)
+    # With incomplete target index, MAN19-DEP-MISSING-001 must NOT produce a confirmed finding
+    matching = [f for f in findings if f.rule_id == "MAN19-DEP-MISSING-001"]
+    assert len(matching) == 0
+
+
+def test_scope_policy_on_vendor_and_unknown(rule_engine):
+    """Vendor/description scopes calibrate to cosmetic; unknown scope never becomes runtime blocker."""
+    # Vendor JS fixture
+    vendor_fixture = FIXTURES_DIR / "negative" / "js_odoo_define_vendor.js"
+    obs_vendor = JavaScriptScanner.scan_text(vendor_fixture.read_text(), "custom_mod", "static/lib/vendor.js", "vendor")
+    findings_vendor = rule_engine.evaluate(obs_vendor, None, source_version=16, target_version=19)
+
+    matching_vendor = [f for f in findings_vendor if f.rule_id == "JS17-LEGACY-DEFINE-001"]
+    assert len(matching_vendor) == 1
+    # ScopePolicy calibrates vendor impact from BEHAVIOR -> COSMETIC
+    assert matching_vendor[0].impact == Impact.COSMETIC
+    assert matching_vendor[0].scope == Scope.VENDOR
+
+    # Unknown scope Python fixture
+    pos_py = FIXTURES_DIR / "positive" / "py_api_one.py"
+    obs_unknown = PythonScanner.scan_file(pos_py, "custom_mod", "unknown")
+    findings_unknown = rule_engine.evaluate(obs_unknown, None, source_version=16, target_version=19)
+
+    matching_unknown = [f for f in findings_unknown if f.rule_id == "PY16-DECO-API-ONE-001"]
+    assert len(matching_unknown) == 1
+    # ScopePolicy calibrates BLOCKER -> COMPATIBILITY, and CONFIRMED -> LOW
+    assert matching_unknown[0].impact == Impact.COMPATIBILITY
+    assert matching_unknown[0].confidence == Confidence.LOW
+    assert matching_unknown[0].scope == Scope.UNKNOWN

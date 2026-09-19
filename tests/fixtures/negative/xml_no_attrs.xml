@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_form_standard" model="ir.ui.view">
+        <field name="name">res.partner.form.standard</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <field name="name"/>
+                    <field name="email"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+</odoo>

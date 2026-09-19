@@ -25,6 +25,7 @@ class XmlScanner:
             if node.tag == "field": add("XML_FIELD",node,{"name":a.get("name"),"position":a.get("position"),"attrs":a.get("attrs"),"states":a.get("states"),"invisible":a.get("invisible"),"readonly":a.get("readonly"),"required":a.get("required"),"groups":a.get("groups"),"domain":a.get("domain"),"context":a.get("context")})
             if node.tag == "xpath": add("XPATH",node,{"selector":a.get("expr"),"position":a.get("position")})
             if node.tag in {"form","list","tree","search"}: add("VIEW_NODE",node,{"tag":node.tag})
+            if node.tag != "field" and ("attrs" in a or "states" in a): add("XML_ELEMENT",node,{"tag":node.tag,"attrs":a.get("attrs"),"states":a.get("states")})
             if node.tag == "template": add("QWEB_TEMPLATE",node,{"id":a.get("id")})
             for key in ("t-if","t-foreach","t-field"):
                 if key in a: add("QWEB_"+key[2:].upper().replace("-","_"),node,{key:a[key]})

@@ -1,0 +1,160 @@
+"""Deterministic rule evaluation engine producing structured findings."""
+
+from typing import Any, Iterable
+
+from odoo_migrator.domain.enums import EvidenceType, Scope
+from odoo_migrator.domain.evidence import Evidence
+from odoo_migrator.domain.finding import Finding, compute_fingerprint
+from odoo_migrator.rules.evaluation import (
+    EvaluationState,
+    EvaluatorRegistry,
+    EvidenceState,
+    RuleEvaluationResult,
+    get_default_evaluator_registry,
+)
+from odoo_migrator.rules.registry import RuleDefinition, RuleRegistry
+from odoo_migrator.rules.scope import ScopePolicy
+from odoo_migrator.scanners.models import Observation
+from odoo_migrator.target_index.builder import TargetSourceIndex
+
+
+def map_source_evidence_type(scanner: str) -> EvidenceType:
+    """Map scanner origin to typed EvidenceType without treating everything as AST."""
+    mapping = {
+        "python_ast": EvidenceType.AST,
+        "xml_lxml": EvidenceType.XML,
+        "manifest": EvidenceType.MANIFEST,
+        "javascript_syntax": EvidenceType.ASSET,
+    }
+    return mapping.get(scanner, EvidenceType.HEURISTIC)
+
+
+class RuleEngine:
+    """Evaluates scanner observations against active promoted rules."""
+
+    def __init__(
+        self,
+        registry: RuleRegistry,
+        evaluators: EvaluatorRegistry | None = None,
+        scope_policy: ScopePolicy | None = None,
+    ) -> None:
+        self.registry = registry
+        self.evaluators = evaluators or get_default_evaluator_registry()
+        self.scope_policy = scope_policy or ScopePolicy()
+
+    def evaluate(
+        self,
+        observations: Iterable[Observation],
+        target_index: TargetSourceIndex | None = None,
+        source_version: int = 16,
+        target_version: int = 19,
+    ) -> list[Finding]:
+        """
+        Evaluate observations against active rules for the given transition.
+        Returns deterministically sorted findings only after evaluator MATCH.
+        """
+        findings: list[Finding] = []
+        obs_list = list(observations)
+        active_rules = self.registry.active(source_version, target_version)
+
+        for rule in active_rules:
+            evaluator = self.evaluators.get(rule.evaluator_id)
+            for observation in obs_list:
+                if observation.kind not in rule.observation_kinds:
+                    continue
+
+                obs_scope = Scope(observation.scope)
+                if not self.scope_policy.is_applicable(rule.scopes, obs_scope):
+                    continue
+
+                eval_context: dict[str, Any] = {
+                    "source_version": source_version,
+                    "target_version": target_version,
+                }
+                result = evaluator(rule, observation, target_index, eval_context)
+
+                # Findings are ONLY created when the evaluator confirms MATCH
+                if result.state is EvaluationState.MATCH:
+                    if result.items:
+                        for item in result.items:
+                            findings.append(self._create_finding(rule, observation, result, item=item))
+                    else:
+                        findings.append(self._create_finding(rule, observation, result))
+
+        return sorted(
+            findings,
+            key=lambda item: (item.file_path, item.start_line, item.rule_id, item.fingerprint),
+        )
+
+    def _create_finding(
+        self,
+        rule: RuleDefinition,
+        observation: Observation,
+        result: RuleEvaluationResult,
+        item: dict[str, Any] | None = None,
+    ) -> Finding:
+        line = observation.span.line if observation.span and observation.span.line else 1
+        item_key = (
+            item.get("key") or item.get("dependency") or item.get("name") or item.get("id")
+            if item
+            else ""
+        )
+        locator = f"{observation.kind}:{line}:{item_key}" if item_key else f"{observation.kind}:{line}"
+        fingerprint = compute_fingerprint(rule.rule_id, observation.file, locator)
+        obs_scope = Scope(observation.scope)
+        calibrated_impact = self.scope_policy.calibrate_impact(rule.impact, obs_scope)
+        calibrated_confidence = self.scope_policy.calibrate_confidence(rule.confidence, obs_scope)
+
+        # Source evidence
+        source_ev_type = map_source_evidence_type(observation.scanner)
+        source_detail = item.get("reason") if item and "reason" in item else f"Source observation matched '{observation.kind}'."
+        source_ev = Evidence(
+            evidence_type=source_ev_type,
+            detail=source_detail,
+            source_location=f"{observation.file}:{line}",
+            metadata={"scanner": observation.scanner, "kind": observation.kind, **(item or {})},
+        )
+        evidence_list: list[Evidence] = [source_ev]
+
+        # Target evidence (for rules requiring target evidence)
+        item_ev = item.get("evidence") if item else None
+        if item_ev:
+            for ev in item_ev:
+                evidence_list.append(ev)
+        else:
+            for res in result.evidence:
+                req_name = res.requirement.value if hasattr(res.requirement, "value") else str(res.requirement)
+                if req_name != "source_observation" and res.state is EvidenceState.SATISFIED:
+                    evidence_list.append(
+                        Evidence(
+                            evidence_type=EvidenceType.TARGET_SOURCE,
+                            detail=res.reason,
+                            metadata=dict(res.details) if res.details else {},
+                        )
+                    )
+
+        target_context = dict(result.target_context)
+        if item:
+            target_context.update({k: v for k, v in item.items() if k not in ("evidence", "reason")})
+
+        message = item.get("message", rule.explanation) if item else rule.explanation
+
+        return Finding(
+            id=fingerprint,
+            rule_id=rule.rule_id,
+            file_path=observation.file,
+            start_line=line,
+            end_line=line,
+            fingerprint=fingerprint,
+            impact=calibrated_impact,
+            confidence=calibrated_confidence,
+            scope=obs_scope,
+            title=rule.title,
+            message=message,
+            suggestion=rule.suggestion,
+            fix_policy=rule.fix_policy,
+            fix_risk=rule.fix_risk,
+            evidence=evidence_list,
+            target_context=target_context,
+            metadata={"evaluation": result.state.value, **({"item": item_key} if item_key else {})},
+        )
