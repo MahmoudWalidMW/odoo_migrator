@@ -23,3 +23,12 @@ class Evidence:
         if self.metadata:
             result["metadata"] = self.metadata
         return result
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Evidence":
+        return cls(
+            evidence_type=EvidenceType(data.get("type", "manual")),
+            detail=data.get("detail", ""),
+            source_location=data.get("source_location"),
+            metadata=dict(data.get("metadata", {})),
+        )

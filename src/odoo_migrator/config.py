@@ -1,6 +1,8 @@
 """Configuration management for odoo-migrator."""
 
 from dataclasses import dataclass, field
+import hashlib
+import json
 from pathlib import Path
 import tomllib
 from typing import Any
@@ -170,3 +172,25 @@ def merge_cli_overrides(config: Config, args: Any) -> Config:
         raise ConfigError("; ".join(errors))
 
     return config
+
+
+def compute_config_fingerprint(config: Config) -> str:
+    """
+    Compute deterministic SHA-256 fingerprint for migration-relevant configuration.
+    Includes versions, scope filters, and normalized addons paths.
+    Excludes presentation/environment fields like output file path, terminal width, or formats.
+    """
+    normalized_paths = [
+        str(Path(p).as_posix()) for p in sorted(config.project.addons_paths)
+    ]
+    data = {
+        "from_version": config.migration.from_version,
+        "to_version": config.migration.to_version,
+        "addons_paths": normalized_paths,
+        "include_tests": config.scan.include_tests,
+        "include_demo": config.scan.include_demo,
+        "include_vendor": config.scan.include_vendor,
+        "include_description_assets": config.scan.include_description_assets,
+    }
+    serialized = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()

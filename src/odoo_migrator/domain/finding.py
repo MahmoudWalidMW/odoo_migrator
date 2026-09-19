@@ -143,3 +143,26 @@ class Finding:
             "target_context": self.target_context,
             "metadata": self.metadata,
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Finding":
+        return cls(
+            id=data.get("id", data.get("fingerprint", "")),
+            rule_id=data.get("rule_id", ""),
+            file_path=normalize_relative_path(data.get("file_path", "")),
+            start_line=int(data.get("start_line", 1)),
+            end_line=int(data.get("end_line", 1)),
+            fingerprint=data.get("fingerprint", ""),
+            impact=Impact(data["impact"]),
+            confidence=Confidence(data["confidence"]),
+            scope=Scope(data["scope"]),
+            title=data.get("title", ""),
+            message=data.get("message", ""),
+            suggestion=data.get("suggestion", ""),
+            fix_policy=FixPolicy(data.get("fix_policy", "none")),
+            fix_risk=FixRisk(data.get("fix_risk", "forbidden")),
+            status=FindingStatus(data.get("status", "detected")),
+            evidence=[Evidence.from_dict(e) for e in data.get("evidence", [])],
+            target_context=dict(data.get("target_context", {})),
+            metadata=dict(data.get("metadata", {})),
+        )

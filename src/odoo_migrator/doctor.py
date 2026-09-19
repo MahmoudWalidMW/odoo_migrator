@@ -1,4 +1,4 @@
-"""Environment, dependency, and configuration health check (doctor)."""
+"""Environment, dependency, target index, and configuration health check (doctor)."""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -7,6 +7,9 @@ import tempfile
 from typing import Any
 
 from odoo_migrator.config import Config, ConfigError, load_config
+from odoo_migrator.rules.packs import KNOWN_PACKS, compose_packs
+from odoo_migrator.rules.starter_rules import get_starter_rule_registry
+from odoo_migrator.target_index.cache import load_index_cache
 
 
 @dataclass
@@ -106,7 +109,7 @@ def check_target_source(cfg: Config) -> DoctorCheck:
         return DoctorCheck(
             name="target_source",
             passed=True,
-            message="No target community path configured (optional for Phase 1)",
+            message="No target community path configured",
         )
     p = Path(cfg.target.community_path)
     if not p.exists() or not p.is_dir():
@@ -142,8 +145,141 @@ def check_report_directory_writable(cfg: Config) -> DoctorCheck:
         )
 
 
+def check_target_index_cache(cfg: Config) -> DoctorCheck:
+    """
+    Verify target source index cache without mutating it.
+    Suggests only real CLI commands (e.g. 'odoo-migrator index' or 'odoo-migrator index --force').
+    """
+    cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
+    if not cache_path.exists():
+        return DoctorCheck(
+            name="target_index_cache",
+            passed=False,
+            message="Target source index cache does not exist.",
+            details="Run 'odoo-migrator index' to build target source cache.",
+        )
+
+    try:
+        data = load_index_cache(cache_path)
+        if data is None:
+            return DoctorCheck(
+                name="target_index_cache",
+                passed=False,
+                message="Target source index cache is unreadable.",
+                details="Run 'odoo-migrator index --force' to rebuild target source cache.",
+            )
+        return DoctorCheck(
+            name="target_index_cache",
+            passed=True,
+            message=f"Target source index cache valid (v{data.metadata.target_version}, strategy: {data.metadata.fingerprint_strategy}).",
+            details=str(cache_path),
+        )
+    except Exception as e:
+        return DoctorCheck(
+            name="target_index_cache",
+            passed=False,
+            message=f"Target source index cache invalid: {e}",
+            details="Run 'odoo-migrator index --force' to rebuild target source cache.",
+        )
+
+
+def check_target_version_match(cfg: Config) -> DoctorCheck:
+    """Check that configured target version matches index cache metadata if cache exists."""
+    cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
+    if not cache_path.exists():
+        return DoctorCheck(
+            name="target_version_match",
+            passed=True,
+            message="Target cache not present; skipping version match check.",
+        )
+
+    try:
+        data = load_index_cache(cache_path)
+        if data and data.metadata.target_version != cfg.migration.to_version:
+            return DoctorCheck(
+                name="target_version_match",
+                passed=False,
+                message=(
+                    f"Configured migration to_version ({cfg.migration.to_version}) does not match "
+                    f"target index version ({data.metadata.target_version})."
+                ),
+                details="Run 'odoo-migrator index --force' to rebuild index for the configured version.",
+            )
+        return DoctorCheck(
+            name="target_version_match",
+            passed=True,
+            message=f"Target index version matches configured to_version ({cfg.migration.to_version}).",
+        )
+    except Exception as e:
+        return DoctorCheck(
+            name="target_version_match",
+            passed=False,
+            message=f"Unable to read target index version: {e}",
+        )
+
+
+def check_rule_packs_available(cfg: Config) -> DoctorCheck:
+    """Verify that all required rule packs for the migration are available."""
+    try:
+        packs = compose_packs(cfg.migration.from_version, cfg.migration.to_version)
+        missing = [p for p in packs if p not in KNOWN_PACKS]
+        if missing:
+            return DoctorCheck(
+                name="rule_packs_available",
+                passed=False,
+                message=f"Missing required rule packs: {', '.join(missing)}",
+            )
+        registry = get_starter_rule_registry()
+        active_rules = registry.active(cfg.migration.from_version, cfg.migration.to_version)
+        return DoctorCheck(
+            name="rule_packs_available",
+            passed=True,
+            message=f"Rule packs verified ({len(packs)} packs, {len(active_rules)} active production rules)",
+        )
+    except Exception as e:
+        return DoctorCheck(
+            name="rule_packs_available",
+            passed=False,
+            message=f"Error checking rule packs: {e}",
+        )
+
+
+def check_fixture_schemas() -> DoctorCheck:
+    """Verify that test fixture metadata schemas are valid."""
+    fixture_dir = Path("tests/fixtures")
+    if not fixture_dir.exists():
+        return DoctorCheck(
+            name="fixture_schemas",
+            passed=True,
+            message="Fixture directory not present in runtime environment.",
+        )
+
+    errors = []
+    manifest_count = 0
+    for p in fixture_dir.rglob("__manifest__.py"):
+        manifest_count += 1
+        try:
+            from odoo_migrator.discovery.manifests import parse_manifest
+            parsed = parse_manifest(p)
+            if not isinstance(parsed.raw_data, dict):
+                errors.append(f"{p}: not a dict")
+        except Exception as e:
+            errors.append(f"{p}: {e}")
+
+    if errors:
+        return DoctorCheck(
+            name="fixture_schemas",
+            passed=False,
+            message=f"Fixture schema errors found in {len(errors)} fixtures: {'; '.join(errors[:3])}",
+        )
+    return DoctorCheck(
+        name="fixture_schemas",
+        passed=True,
+        message=f"All fixture metadata schemas valid ({manifest_count} manifests checked).",
+    )
+
+
 def check_offline_guarantee() -> DoctorCheck:
-    # Ensure no network libraries are imported in sys.modules
     forbidden = ["requests", "httpx", "urllib.request", "openai"]
     imported = [pkg for pkg in forbidden if pkg in sys.modules]
     if imported:
@@ -160,7 +296,7 @@ def check_offline_guarantee() -> DoctorCheck:
 
 
 def run_doctor(config_path: str | Path | None = None) -> DoctorReport:
-    """Run all environment and health checks."""
+    """Run all environment, target index, rule packs, and health checks."""
     report = DoctorReport()
     report.checks.append(check_python_version())
     report.checks.extend(check_dependencies())
@@ -172,6 +308,10 @@ def run_doctor(config_path: str | Path | None = None) -> DoctorReport:
         report.checks.append(check_addons_paths(cfg))
         report.checks.append(check_target_source(cfg))
         report.checks.append(check_report_directory_writable(cfg))
+        report.checks.append(check_target_index_cache(cfg))
+        report.checks.append(check_target_version_match(cfg))
+        report.checks.append(check_rule_packs_available(cfg))
 
+    report.checks.append(check_fixture_schemas())
     report.checks.append(check_offline_guarantee())
     return report

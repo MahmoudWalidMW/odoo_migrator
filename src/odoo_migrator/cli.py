@@ -9,15 +9,57 @@ from rich.panel import Panel
 from rich.table import Table
 
 from odoo_migrator import __version__
+from odoo_migrator.analysis import DuplicateModuleError, run_migration_scan
+from odoo_migrator.baseline import (
+    BaselineIncompatibleError,
+    apply_baseline,
+    create_baseline,
+    load_and_validate_baseline,
+)
 from odoo_migrator.config import ConfigError, load_config, merge_cli_overrides
 from odoo_migrator.discovery.addons import discover_addons
-from odoo_migrator.discovery.manifests import parse_manifest
 from odoo_migrator.doctor import run_doctor
+from odoo_migrator.domain.enums import Confidence, FindingStatus, Impact
 from odoo_migrator.domain.report import MigrationReport
 from odoo_migrator.reporting.console import render_console_report
 from odoo_migrator.reporting.json_report import read_json_report, write_json_report
 from odoo_migrator.target_index.builder import build_target_index
 from odoo_migrator.target_index.models import SourceOrigin
+from odoo_migrator.validation import check_idempotence, validate_project_syntax
+
+
+def compute_scan_exit_code(report: MigrationReport, fail_on: str = "confirmed") -> int:
+    """
+    Evaluate scan exit code against active findings according to the approved contract:
+    - 0: Clean or findings below threshold
+    - 1: Review findings meet or cross configured threshold
+    - 2: Confirmed blocker exists (dominates all thresholds)
+    """
+    active_findings = [f for f in report.findings if f.status != FindingStatus.WAIVED]
+    if not active_findings:
+        return 0
+
+    has_confirmed_blocker = any(
+        f.impact == Impact.BLOCKER and f.confidence == Confidence.CONFIRMED
+        for f in active_findings
+    )
+    if has_confirmed_blocker:
+        return 2
+
+    if fail_on == "confirmed":
+        return 0
+
+    has_high_or_confirmed_review = any(
+        f.confidence in (Confidence.HIGH, Confidence.CONFIRMED)
+        for f in active_findings
+    )
+    if fail_on == "high":
+        return 1 if has_high_or_confirmed_review else 0
+
+    if fail_on == "review":
+        return 1 if active_findings else 0
+
+    return 0
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -35,7 +77,7 @@ def create_parser() -> argparse.ArgumentParser:
     # doctor
     doctor_parser = subparsers.add_parser(
         "doctor",
-        help="Verify environment, dependencies, configuration, and filesystem access.",
+        help="Verify environment, dependencies, configuration, and target cache.",
     )
     doctor_parser.add_argument(
         "--config",
@@ -107,16 +149,40 @@ def create_parser() -> argparse.ArgumentParser:
         help="Path to addons directory (can specify multiple)",
     )
     scan_parser.add_argument(
+        "--format",
+        choices=["human", "json"],
+        default="human",
+        help="Report presentation format (default: human)",
+    )
+    scan_parser.add_argument(
         "--output",
         "-o",
         dest="output_file",
         help="Output path for JSON report",
     )
+    scan_parser.add_argument(
+        "--fail-on",
+        choices=["confirmed", "high", "review"],
+        default="confirmed",
+        help="Threshold for exit code failure (default: confirmed)",
+    )
+    scan_parser.add_argument(
+        "--baseline",
+        "-b",
+        dest="baseline",
+        default=None,
+        help="Path to baseline file containing waived findings",
+    )
+    scan_parser.add_argument(
+        "--show-waived",
+        action="store_true",
+        help="Include waived findings in output display",
+    )
 
     # report
     report_parser = subparsers.add_parser(
         "report",
-        help="Display or export finding report.",
+        help="Display or export saved JSON finding report.",
     )
     report_parser.add_argument(
         "--input",
@@ -129,6 +195,11 @@ def create_parser() -> argparse.ArgumentParser:
         "-c",
         default=None,
         help="Path to configuration file",
+    )
+    report_parser.add_argument(
+        "--show-waived",
+        action="store_true",
+        help="Include waived findings in console display",
     )
 
     # explain
@@ -150,12 +221,36 @@ def create_parser() -> argparse.ArgumentParser:
     fix_mode.add_argument(
         "--safe",
         action="store_true",
-        help="Apply only mechanically safe, allowlisted fixes atomically.",
+        help="Apply safe fixes directly to disk.",
     )
     fix_mode.add_argument(
         "--propose",
         action="store_true",
-        help="Show proposed safe patches without modifying any source files.",
+        help="Generate proposal diffs without modifying files.",
+    )
+    fix_parser.add_argument(
+        "--config",
+        "-c",
+        default=None,
+        help="Path to configuration file",
+    )
+    fix_parser.add_argument(
+        "--addons-path",
+        dest="addons_paths",
+        action="append",
+        help="Path to addons directory (can specify multiple)",
+    )
+    fix_parser.add_argument(
+        "--from",
+        dest="from_version",
+        type=int,
+        help="Source Odoo version (e.g. 16)",
+    )
+    fix_parser.add_argument(
+        "--to",
+        dest="to_version",
+        type=int,
+        help="Target Odoo version (e.g. 19)",
     )
     fix_parser.add_argument(
         "--path",
@@ -166,18 +261,90 @@ def create_parser() -> argparse.ArgumentParser:
     fix_parser.add_argument(
         "--allow-dirty",
         action="store_true",
-        help="Allow running fixes on a dirty Git worktree.",
+        help="Bypass git clean working tree check",
     )
     fix_parser.add_argument(
         "--backup-dir",
+        dest="backup_dir",
         default=None,
-        help="Directory to save original files before applying fixes.",
+        help="Directory to save pre-fix backups",
     )
-    fix_parser.add_argument(
+
+    # validate
+    validate_parser = subparsers.add_parser(
+        "validate",
+        help="Validate project syntax or fix idempotence (read-only).",
+    )
+    validate_parser.add_argument(
         "--config",
         "-c",
         default=None,
         help="Path to configuration file",
+    )
+    validate_parser.add_argument(
+        "--addons-path",
+        dest="addons_paths",
+        action="append",
+        help="Path to addons directory (can specify multiple)",
+    )
+    validate_parser.add_argument(
+        "--idempotence",
+        action="store_true",
+        help="Verify zero safe fixes remain applicable on already-migrated tree",
+    )
+
+    # baseline
+    baseline_parser = subparsers.add_parser(
+        "baseline",
+        help="Manage migration finding baselines and waivers.",
+    )
+    baseline_subparsers = baseline_parser.add_subparsers(dest="baseline_command", required=True)
+    baseline_create_parser = baseline_subparsers.add_parser(
+        "create",
+        help="Create a baseline file from detected findings.",
+    )
+    baseline_create_parser.add_argument(
+        "--config",
+        "-c",
+        default=None,
+        help="Path to configuration file",
+    )
+    baseline_create_parser.add_argument(
+        "--from",
+        dest="from_version",
+        type=int,
+        help="Source Odoo version (e.g. 16)",
+    )
+    baseline_create_parser.add_argument(
+        "--to",
+        dest="to_version",
+        type=int,
+        help="Target Odoo version (e.g. 19)",
+    )
+    baseline_create_parser.add_argument(
+        "--addons-path",
+        dest="addons_paths",
+        action="append",
+        help="Path to addons directory (can specify multiple)",
+    )
+    baseline_create_parser.add_argument(
+        "--output",
+        "-o",
+        dest="output",
+        default=".odoo-migrator/baseline.json",
+        help="Path for output baseline JSON file",
+    )
+    baseline_create_parser.add_argument(
+        "--reason",
+        "-r",
+        dest="reason",
+        default="",
+        help="Mandatory waiver reason for blocker and high-confidence findings",
+    )
+    baseline_create_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite existing baseline file",
     )
 
     return parser
@@ -187,27 +354,33 @@ def handle_doctor(args: argparse.Namespace) -> int:
     console = Console()
     report = run_doctor(args.config)
 
-    table = Table(title="Odoo Migrator Doctor", show_header=True, header_style="bold magenta")
+    table = Table(title="Odoo Migrator Doctor Health Report", show_header=True, header_style="bold blue")
     table.add_column("Check", style="cyan")
-    table.add_column("Status", justify="center")
+    table.add_column("Status", style="bold")
+    table.add_column("Message")
     table.add_column("Details")
 
     for check in report.checks:
-        status = "[green]PASS[/green]" if check.passed else "[red]FAIL[/red]"
-        table.add_row(check.name, status, check.message)
+        status_text = "[green]PASS[/green]" if check.passed else "[red]FAIL[/red]"
+        table.add_row(check.name, status_text, check.message, check.details)
 
     console.print(table)
-    return 0 if report.is_healthy else 1
+
+    if not report.is_healthy:
+        console.print("\n[bold red]Doctor reported issues that need attention.[/bold red]")
+        return 3
+
+    console.print("\n[bold green]Doctor reported all checks passed.[/bold green]")
+    return 0
 
 
 def handle_index(args: argparse.Namespace) -> int:
     console = Console()
     try:
         cfg = load_config(args.config)
-        cfg = merge_cli_overrides(cfg, args)
     except ConfigError as e:
         console.print(f"[red]Configuration error:[/red] {e}")
-        return 1
+        return 3
 
     community_path = args.community_path or cfg.target.community_path
     enterprise_path = args.enterprise_path or cfg.target.enterprise_path
@@ -215,12 +388,12 @@ def handle_index(args: argparse.Namespace) -> int:
     if not community_path:
         console.print("[red]Error: Target community path not configured.[/red]")
         console.print("Specify in odoo-migrator.toml under [target] community_path or use --community-path.")
-        return 1
+        return 3
 
     c_path = Path(community_path).resolve()
     if not c_path.exists() or not c_path.is_dir():
         console.print(f"[red]Error: Target community path does not exist:[/red] {community_path}")
-        return 1
+        return 3
 
     e_path = Path(enterprise_path).resolve() if enterprise_path else None
     if e_path and (not e_path.exists() or not e_path.is_dir()):
@@ -243,7 +416,6 @@ def handle_index(args: argparse.Namespace) -> int:
         is_complete_target=True,
     )
 
-    # Compute summary counts
     c_modules = sum(1 for m in target_index.modules.values() if m.origin == SourceOrigin.COMMUNITY)
     e_modules = sum(1 for m in target_index.modules.values() if m.origin == SourceOrigin.ENTERPRISE)
     models_count = len(target_index.models)
@@ -283,31 +455,55 @@ def handle_scan(args: argparse.Namespace) -> int:
         cfg = merge_cli_overrides(cfg, args)
     except ConfigError as e:
         console.print(f"[red]Configuration error:[/red] {e}")
-        return 1
+        return 3
 
-    discovery = discover_addons(cfg.project.addons_paths)
+    try:
+        report, discovery = run_migration_scan(cfg)
+    except DuplicateModuleError as e:
+        console.print(f"[red]Discovery error:[/red] {e}")
+        return 3
+    except Exception as e:
+        console.print(f"[red]Scan failed:[/red] {e}")
+        return 3
 
-    report = MigrationReport(
-        from_version=cfg.migration.from_version,
-        to_version=cfg.migration.to_version,
-    )
+    # Apply baseline if requested
+    if getattr(args, "baseline", None):
+        baseline_path = Path(args.baseline)
+        try:
+            baseline = load_and_validate_baseline(
+                baseline_path=baseline_path,
+                source_version=cfg.migration.from_version,
+                target_version=cfg.migration.to_version,
+                current_config_fingerprint=report.config_fingerprint,
+                current_rule_set_fingerprint=report.rule_set_fingerprint,
+            )
+            report = apply_baseline(report, baseline, baseline_path=str(baseline_path))
+        except BaselineIncompatibleError as e:
+            console.print(f"[red]Baseline error:[/red] {e}")
+            return 3
 
-    for diag in discovery.diagnostics:
-        report.diagnostics.append(diag.to_dict())
+    output_fmt = getattr(args, "format", "human")
+    output_file = getattr(args, "output_file", None) or getattr(cfg.output, "json_report", None)
 
-    for mod_name, mod in discovery.modules.items():
-        parsed = parse_manifest(mod.manifest_path)
-        for diag in parsed.diagnostics:
-            report.diagnostics.append(diag.to_dict())
+    if output_file:
+        try:
+            write_json_report(report, output_file)
+            if output_fmt != "json":
+                console.print(f"[dim]JSON report saved to: {output_file}[/dim]")
+        except Exception as e:
+            console.print(f"[red]Failed to write report:[/red] {e}")
+            return 3
 
-    report_path = Path(cfg.output.json_report)
-    write_json_report(report, report_path)
+    if output_fmt == "json":
+        if not output_file:
+            print(report.to_json())
+    else:
+        show_waived = getattr(args, "show_waived", False)
+        console_text = render_console_report(report, console, show_waived=show_waived)
+        console.print(console_text)
 
-    console_text = render_console_report(report, console)
-    console.print(console_text)
-    console.print(f"[dim]Report saved to: {report_path}[/dim]")
-
-    return 0
+    fail_on = getattr(args, "fail_on", "confirmed")
+    return compute_scan_exit_code(report, fail_on=fail_on)
 
 
 def handle_report(args: argparse.Namespace) -> int:
@@ -325,21 +521,17 @@ def handle_report(args: argparse.Namespace) -> int:
 
     if not report_file.exists():
         console.print(f"[red]Report file not found: {report_file}[/red]")
-        return 1
+        return 3
 
     try:
         data = read_json_report(report_file)
+        report = MigrationReport.from_dict(data)
     except Exception as e:
-        console.print(f"[red]Failed to read report: {e}[/red]")
-        return 1
+        console.print(f"[red]Failed to read/parse report: {e}[/red]")
+        return 3
 
-    report = MigrationReport(
-        schema_version=data.get("schema_version", 1),
-        tool_version=data.get("tool_version", "0.1.0"),
-        from_version=data.get("migration", {}).get("from", 16),
-        to_version=data.get("migration", {}).get("to", 19),
-    )
-    console_text = render_console_report(report, console)
+    show_waived = getattr(args, "show_waived", False)
+    console_text = render_console_report(report, console, show_waived=show_waived)
     console.print(console_text)
     return 0
 
@@ -380,9 +572,156 @@ def handle_explain(args: argparse.Namespace) -> int:
     return 0
 
 
+def handle_validate(args: argparse.Namespace) -> int:
+    console = Console()
+    try:
+        cfg = load_config(args.config)
+        cfg = merge_cli_overrides(cfg, args)
+    except ConfigError as e:
+        console.print(f"[red]Configuration error:[/red] {e}")
+        return 3
+
+    discovery = discover_addons(cfg.project.addons_paths)
+    if discovery.conflicts:
+        conflicting = sorted(discovery.conflicts.keys())
+        console.print(f"[red]Duplicate module names discovered across addons paths: {', '.join(conflicting)}[/red]")
+        return 3
+
+    is_idempotence = getattr(args, "idempotence", False)
+    if is_idempotence:
+        try:
+            report, disc = run_migration_scan(cfg)
+        except Exception as e:
+            console.print(f"[red]Scan error during idempotence check: {e}[/red]")
+            return 3
+
+        module_roots = {mod.name: mod.path for mod in disc.modules.values()}
+        issues = check_idempotence(
+            findings=report.findings,
+            addons_paths=cfg.project.addons_paths,
+            module_roots=module_roots,
+        )
+        if issues:
+            console.print(f"\n[bold red]Idempotence Validation Failed: {len(issues)} safe patch(es) still applicable:[/bold red]\n")
+            table = Table(show_header=True, header_style="bold red")
+            table.add_column("Rule ID", style="bold")
+            table.add_column("Location")
+            table.add_column("Details")
+            for iss in issues:
+                table.add_row(iss.code, iss.file_path, iss.message)
+            console.print(table)
+            return 4
+
+        console.print("[bold green]Idempotence validation passed: 0 safe patches applicable on migrated tree.[/bold green]")
+        return 0
+
+    # Target index availability and compatibility check (when target source is configured)
+    if cfg.target.community_path:
+        cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
+        if not cache_path.exists():
+            console.print("[red]Target source index cache not found. Run 'odoo-migrator index' first.[/red]")
+            return 3
+        from odoo_migrator.target_index.cache import get_target_index_fingerprint, load_index_cache
+        target_data = load_index_cache(cache_path)
+        if target_data is None:
+            console.print("[red]Target source index cache is unreadable. Run 'odoo-migrator index --force'.[/red]")
+            return 3
+        if target_data.metadata.target_version != cfg.migration.to_version:
+            console.print(
+                f"[red]Target index version ({target_data.metadata.target_version}) does not match "
+                f"configured target version ({cfg.migration.to_version}).[/red]"
+            )
+            return 3
+        _, coverage = get_target_index_fingerprint(target_data)
+        if coverage == "unknown":
+            console.print("[red]Target source index coverage is unknown. Run 'odoo-migrator index --force'.[/red]")
+            return 3
+
+    # Project syntax validation
+    modules = list(discovery.modules.values())
+    validation_report = validate_project_syntax(modules)
+
+    # Git working tree status check (when git available)
+    try:
+        from odoo_migrator.fixers.git import check_git_clean
+        for mod in modules:
+            is_clean, git_msg = check_git_clean(mod.path)
+            if not is_clean:
+                console.print(f"[dim]Note: Git worktree for {mod.name} is dirty ({git_msg})[/dim]")
+                break
+    except Exception:
+        pass
+
+    if not validation_report.passed:
+        console.print(f"\n[bold red]Project Syntax Validation Failed: {len(validation_report.issues)} issue(s):[/bold red]\n")
+        table = Table(show_header=True, header_style="bold red")
+        table.add_column("Category", style="cyan")
+        table.add_column("Severity", style="bold")
+        table.add_column("Location")
+        table.add_column("Message")
+        for iss in validation_report.issues:
+            loc = f"{iss.file_path}:{iss.line}" if iss.line else iss.file_path
+            table.add_row(iss.category.value.upper(), iss.severity.value.upper(), loc, iss.message)
+        console.print(table)
+        return 4
+
+    files_checked = validation_report.summary.get("total_files_checked", 0)
+    console.print(f"[bold green]Project syntax validation passed: {files_checked} files verified across {len(modules)} module(s).[/bold green]")
+    return 0
+
+
+def handle_baseline(args: argparse.Namespace) -> int:
+    console = Console()
+    if getattr(args, "baseline_command", None) != "create":
+        console.print("[red]Unknown baseline command. Supported: 'baseline create'[/red]")
+        return 3
+
+    try:
+        cfg = load_config(args.config)
+        cfg = merge_cli_overrides(cfg, args)
+    except ConfigError as e:
+        console.print(f"[red]Configuration error:[/red] {e}")
+        return 3
+
+    try:
+        report, discovery = run_migration_scan(cfg)
+    except DuplicateModuleError as e:
+        console.print(f"[red]Discovery error:[/red] {e}")
+        return 3
+    except Exception as e:
+        console.print(f"[red]Scan failed:[/red] {e}")
+        return 3
+
+    output_path = getattr(args, "output", ".odoo-migrator/baseline.json")
+    reason = getattr(args, "reason", "")
+    force = getattr(args, "force", False)
+
+    try:
+        baseline = create_baseline(
+            findings=report.findings,
+            output_path=output_path,
+            source_version=cfg.migration.from_version,
+            target_version=cfg.migration.to_version,
+            config_fingerprint=report.config_fingerprint,
+            rule_set_fingerprint=report.rule_set_fingerprint,
+            reason=reason,
+            force=force,
+        )
+        console.print(
+            f"[bold green]Baseline successfully created with {len(baseline.entries)} waiver(s) at: {output_path}[/bold green]"
+        )
+        return 0
+    except (ValueError, FileExistsError) as e:
+        console.print(f"[red]Baseline creation failed:[/red] {e}")
+        return 3
+    except Exception as e:
+        console.print(f"[red]Baseline creation error:[/red] {e}")
+        return 3
+
+
 def handle_fix(args: argparse.Namespace) -> int:
     console = Console()
-    target_path = Path(args.target_path).resolve()
+    target_path = Path(getattr(args, "target_path", ".")).resolve()
     if not target_path.exists():
         console.print(f"[red]Target path does not exist: {target_path}[/red]")
         return 1
@@ -448,7 +787,7 @@ def handle_fix(args: argparse.Namespace) -> int:
     console.print(acc_table)
 
     has_failures = any(res.status in (FixStatus.FAILED_VALIDATION, FixStatus.FAILED_WRITE) for res in results)
-    return 1 if has_failures else 0
+    return 4 if has_failures else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -471,6 +810,10 @@ def main(argv: list[str] | None = None) -> int:
         return handle_explain(args)
     if args.command == "fix":
         return handle_fix(args)
+    if args.command == "validate":
+        return handle_validate(args)
+    if args.command == "baseline":
+        return handle_baseline(args)
 
     return 0
 

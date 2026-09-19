@@ -113,3 +113,43 @@
   2. All other 11 production rules remain `FixPolicy.MANUAL` (or forbidden from auto-fixing).
   3. The initial safe-fix allowlist strictly contains only `XML18-VIEW-TREE-LIST-001`.
 - **Consequences**: Enables safe, mechanical, idempotent AST/tag replacement of view architecture `<tree>` nodes with strict precondition and postcondition validations.
+
+### DEC-013: Phase 6 Report Group Partition and Safety Dominance
+- **Date**: 2026-09-19
+- **Context**: Reporting requires partitioning findings into 9 canonical categories without overlap or double-counting, while strictly ensuring safety dominance.
+- **Decision**:
+  1. Single-assignment classifier (`classify_finding_group`) prioritizes: Test-only, Demo-only, Vendor/Description, Confirmed Blockers, Safe Fixes Available, Behavior/Security Review, Deprecations, High-Confidence Review, Low-Confidence.
+  2. Confirmed Blockers (`impact=BLOCKER`, `confidence=CONFIRMED`) strictly dominates Safe Fixes Available, ensuring no confirmed blocker can ever be masked as an automated safe fix.
+  3. Safe Fixes Available strictly requires `FixPolicy.SAFE_AUTO`, `FixRisk.MECHANICAL`, and `rule_id in SAFE_FIX_ALLOWLIST` (`XML18-VIEW-TREE-LIST-001` only).
+  4. Mathematical invariant guaranteed: sum of the 9 active groups strictly equals `total_active`.
+- **Consequences**: Deterministic, single-assignment classification and unambiguous user reporting.
+
+### DEC-014: Phase 6 Deterministic Fingerprinting Hierarchy
+- **Date**: 2026-09-19
+- **Context**: Baselines, reports, and audits require stable, deterministic fingerprints without environment or path contamination.
+- **Decision**:
+  1. `config_fingerprint`: sha256 of sorted canonical config keys affecting migration logic (`from_version`, `to_version`, `target.version`, `analysis.*`, `rules.*`), excluding local paths, log paths, or report destinations.
+  2. `rule_set_fingerprint`: sha256 of active production rule definitions sorted deterministically by `rule_id`, hashing stable metadata fields (title, versions, packs, scopes, impact, confidence, fix policy, fix risk, evaluator_id). Excludes dynamic runtime calibrations.
+  3. `target_index_fingerprint`: composite `${community_fp}:${enterprise_fp}` or `${community_fp}` accompanied by explicit `target_index_coverage` (`complete`, `community_only`, `unknown`).
+- **Consequences**: High sensitivity to material rule or configuration changes without fragility against paths or runtime calibrations.
+
+### DEC-015: Phase 6 Idempotence Validation Contract
+- **Date**: 2026-09-19
+- **Context**: CI/CD pipeline requires verifying that custom addons are already clean of safe-fixable patterns without mutating files or requiring Git clean status.
+- **Decision**:
+  1. `odoo-migrator validate --idempotence` runs `FixEngine.propose` against custom addons.
+  2. 0 applicable safe patches -> exit code 0 (pass).
+  3. >= 1 applicable safe patch -> exit code 4 (validation failure) with structured issues detailing applicable edits.
+  4. Guarantees ZERO disk writes and does NOT require a clean Git working tree.
+- **Consequences**: Safe, read-only idempotence verification suitable for pre-commit and CI workflows.
+
+### DEC-016: Phase 6 Baseline Domain Architecture and Exit Code Policy
+- **Date**: 2026-09-19
+- **Context**: Need a stable mechanism to waive known legacy debt with accountability and deterministic tool exit codes.
+- **Decision**:
+  1. Mandatory non-empty `reason` required when waiving Blocker or High-confidence findings.
+  2. Conservative compatibility enforcement: rejecting baseline on source/target version mismatch, config fingerprint mismatch, rule set fingerprint mismatch, duplicate entry, or empty reason on blocker. No `--force` bypass exists for loading; zero findings are waived, all detected findings remain active, and scan aborts with exit code 3 (`--force` exists solely on `baseline create` to overwrite existing files on disk).
+  3. Strict duplicate custom module rejection with exit code 3 before scanning begins.
+  4. Centralized exit codes: 0 (clean / below threshold), 1 (review findings meet/exceed threshold), 2 (confirmed blocker exists), 3 (tool/config/index/duplicate error), 4 (validation/idempotence failure).
+  5. Strict `--fail-on` choices: `confirmed` (default: fails only on confirmed blockers -> exit 2), `high` (fails on confirmed blocker -> 2, or high/confirmed non-blockers -> 1), `review` (fails on confirmed blocker -> 2, or any active finding -> 1).
+- **Consequences**: Standardized CI integration, audit-trailed waivers, and predictable exit semantics.

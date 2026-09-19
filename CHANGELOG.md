@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Phase 6: Validation, CLI, Reporting, and Baseline
+- Read-only project syntax validation (`odoo-migrator validate`) verifying Python source (in-memory AST, LibCST, and bytecode compilation in isolated sandbox), strict XML parsing (`recover=False`), and manifest AST.
+- Idempotence validator (`odoo-migrator validate --idempotence`) testing custom addons in proposal mode (exit code 0 if 0 safe fixes applicable, exit code 4 if >= 1 applicable; zero disk writes).
+- Shared canonical migration analysis service (`run_migration_scan`) with strict duplicate custom module rejection (exit code 3).
+- 9-group single-assignment report partition (`classify_finding_group`) strictly enforcing safety dominance (`confirmed_blockers` dominates `safe_fixes_available`).
+- Stable deterministic fingerprint generation: `config_fingerprint` (migration logic keys only), `rule_set_fingerprint` (sorted stable rule definitions), and composite `target_index_fingerprint` with `target_index_coverage` (`complete`, `community_only`, `unknown`).
+- Baseline domain and CLI (`baseline create` / `scan --baseline`) requiring mandatory reasons for blocker/high findings, atomic file writes, and conservative compatibility checks.
+- Doctor read-only expansion verifying target index cache, version match, rule packs, fixture schemas, and suggesting valid CLI commands.
+- Centralized CLI exit code policy (0=clean/below threshold, 1=review findings, 2=confirmed blocker, 3=config/index/duplicate error, 4=validation/idempotence failure) with parameterization (`--fail-on`, `--format`, `--output`, `--show-waived`).
+- Full backward compatibility for schema-v1 reports with additive schema-v2 metadata.
+
+### Added - Phase 5: Safe Fixers
+- Structured patch models (`PatchPlan`, `SourceEdit`) with non-overlapping byte offsets and digest validation.
+- Fixer registry with strict `SAFE_FIX_ALLOWLIST` initially restricted to `XML18-VIEW-TREE-LIST-001`.
+- View architecture rewriter converting `<tree>` to `<list>` while preserving XML structure, attributes, and comments.
+- Proposal mode (`odoo-migrator fix --propose`) producing unified diffs without modifying files.
+- Atomic file modification with directory-local temporary files and pre-fix backup capabilities.
+- Discrete fix accounting tracking detected, proposed, applied, validated, and rejected patches.
+
 ### Added - Phase 2: Local Odoo 19 Target Source Index
 - Target source index data models and schema (`TargetIndexData`, `TargetModuleInfo`, `TargetModelInfo`, `TargetFieldInfo`, `TargetMethodInfo`, `TargetXmlIdInfo`, `TargetViewInfo`, `TargetAssetInfo`).
 - Manifest and asset indexing across Community and Enterprise roots with duplicate detection and precedence.

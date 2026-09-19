@@ -1,12 +1,23 @@
 # Project State
 
-Current phase: 5
+Current phase: 6
 Current step: Complete
 Status: COMPLETED
 
-Previous gate: PHASE_4_PASS
+Previous gate: PHASE_5_PASS
 
 ## Completed steps
+
+### Phase 6: Validation, CLI, and Reporting (PASSED)
+- [x] Step 1: Read-only project syntax validation (`src/odoo_migrator/validation/syntax.py`) for Python (AST + LibCST + bytecode in isolated tempdir), strict XML (`recover=False`), and manifest AST.
+- [x] Step 2: Idempotence validator (`validate --idempotence`) testing custom addons via proposal mode (0 safe fixes applicable -> pass; >=1 -> exit 4; zero disk writes).
+- [x] Step 3: Shared canonical migration scan service (`run_migration_scan`) with strict duplicate custom module rejection (exit 3) and orchestrator/rule-engine execution.
+- [x] Step 4: 9-group single-assignment report partition (`classify_finding_group`) strictly enforcing safety dominance (`confirmed_blockers` dominates `safe_fixes_available`).
+- [x] Step 5: Deterministic fingerprints (`config_fingerprint`, `rule_set_fingerprint`, composite `target_index_fingerprint` with `target_index_coverage`).
+- [x] Step 6: Atomic baseline domain model and service (`baseline create` / `scan --baseline`) requiring mandatory reasons for blocker/high findings and enforcing compatibility checks.
+- [x] Step 7: Doctor read-only expansion verifying target index cache, version match, rule packs, fixture schemas, and suggesting valid CLI commands.
+- [x] Step 8: Unified CLI exit code policy (0=clean/below threshold, 1=review findings, 2=confirmed blocker, 3=config/index/duplicate error, 4=validation/idempotence failure) and parameterization (`--fail-on`, `--format`, `--output`, `--show-waived`).
+- [x] Step 9: Full backward compatibility for schema-v1 reports and 100% test suite passage (268 tests).
 
 ### Phase 5: Safe Fixers (PASSED)
 - [x] Step 1: Structured patch model with `SourceEdit`, non-overlapping slice validations, `compute_source_digest`, in-memory patch trial, and postcondition validators (`src/odoo_migrator/fixers/models.py`).
@@ -80,21 +91,27 @@ Previous gate: PHASE_4_PASS
 
 ## Current task
 
-Phase 5 complete. Ready for Phase 5 verification and audit.
+Phase 6 complete and accepted. Ready for Phase 7.
 
 ## Files currently modified
 
 ```text
-src/odoo_migrator/fixers/
-src/odoo_migrator/cli.py
-src/odoo_migrator/domain/enums.py
-src/odoo_migrator/rules/starter_rules.py
-tests/fixtures/positive/xml_multi_tree_views.xml
-tests/unit/fixers/
-tests/unit/test_cli.py
-PROJECT_STATE.md
+CHANGELOG.md
 DECISIONS.md
 KNOWN_LIMITATIONS.md
+PROJECT_STATE.md
+src/odoo_migrator/cli.py
+src/odoo_migrator/config.py
+src/odoo_migrator/doctor.py
+src/odoo_migrator/domain/evidence.py
+src/odoo_migrator/domain/finding.py
+src/odoo_migrator/domain/report.py
+src/odoo_migrator/reporting/console.py
+src/odoo_migrator/reporting/json_report.py
+src/odoo_migrator/rules/registry.py
+src/odoo_migrator/target_index/cache.py
+tests/unit/test_cache_fingerprint.py
+tests/unit/test_reporting.py
 ```
 
 ## Current failing tests
@@ -116,7 +133,11 @@ none
 - DEC-009: Deterministic evidence resolution precedence (eval context > data > context) and conflict rejection.
 - DEC-010: Phase 4 Starter Migration Rules Derived Directly from Verified Plan and Target Evidence.
 - DEC-011: Phase 4 Plan Reconciliation — Historical Pack Assignments, Multi-Item Manifest Dependencies, Non-Field XML Elements, and Target Version Rule.
-- DEC-012: Phase 5 Initial Safe Fixer Allowlist & FixEngine Transaction Architecture.
+- DEC-012: Promotion of XML18-VIEW-TREE-LIST-001 to SAFE_AUTO Fix Policy for Phase 5.
+- DEC-013: Phase 6 Report Group Partition and Safety Dominance.
+- DEC-014: Phase 6 Deterministic Fingerprinting Hierarchy.
+- DEC-015: Phase 6 Idempotence Validation Contract.
+- DEC-016: Phase 6 Baseline Domain Architecture and Exit Code Policy.
 
 ## Blockers
 
@@ -131,12 +152,12 @@ none
 Result:
 
 ```text
-173 passed in 28.00s
+268 passed in 114.74s
 ```
 
 ## Next exact step
 
-Wait for user review of Phase 5. Do not start Phase 6.
+Await user instructions for Phase 7. Do not start Phase 7.
 
 ## Phase gates
 
@@ -146,4 +167,5 @@ PHASE_2_PASS
 PHASE_3_PASS
 PHASE_4_PASS
 PHASE_5_PASS
+PHASE_6_PASS
 ```

@@ -107,3 +107,48 @@ def test_fingerprint_changes_on_file_rename(tmp_path: Path):
 
     fp_modified = compute_content_fallback_fingerprint(tree)
     assert fp_initial != fp_modified
+
+
+def test_community_only_target_index_contract(tmp_path: Path):
+    """
+    Contract test proving:
+    - Community-only target index is labeled 'community_only' in fingerprint/coverage.
+    - is_complete_target is strictly False.
+    - Target absence resolvers return UNKNOWN (never confirming target entity absence).
+    """
+    from odoo_migrator.target_index.builder import build_target_index
+    from odoo_migrator.target_index.cache import get_target_index_fingerprint
+    from odoo_migrator.rules.evaluation import EvaluationState, EvidenceState
+    from odoo_migrator.rules.starter_rules import MAN19_MISSING_DEPEND, _eval_manifest_missing_dep
+    from odoo_migrator.scanners.models import Observation
+    from odoo_migrator.target_index.models import IndexCoverage, InheritanceCertainty
+
+    comm_root = tmp_path / "odoo_community"
+    create_sample_tree(comm_root)
+
+    # Build target index with Community root only, even requesting is_complete_target=True
+    index = build_target_index(
+        community_root=comm_root,
+        enterprise_root=None,
+        is_complete_target=True,
+    )
+
+    # 1. Complete target is forced to False because Enterprise is absent
+    assert index.metadata.is_complete_target is False
+
+    # 2. Coverage is 'community_only'
+    fp, coverage = get_target_index_fingerprint(index.data)
+    assert coverage == "community_only"
+    assert fp is not None
+    assert ":" not in fp  # Only community hash, no enterprise component
+
+    # 3. Model absence check cannot confirm absence; returns INCOMPLETE / UNKNOWN
+    assert index.check_model_coverage() == IndexCoverage.INCOMPLETE
+    exists, certainty, _ = index.model_has_field("crm.lead", "any_field")
+    assert exists is False
+    assert certainty == InheritanceCertainty.UNKNOWN
+
+    obs = Observation(scanner="manifest", kind="MANIFEST_DEPENDS", module="custom", file="custom/__manifest__.py", scope="runtime", data={"value": ["crm_enterprise"]})
+    eval_res = _eval_manifest_missing_dep(MAN19_MISSING_DEPEND, obs, target_index=index, context={})
+    assert eval_res.state == EvaluationState.INSUFFICIENT_EVIDENCE
+    assert eval_res.evidence[0].state == EvidenceState.UNKNOWN

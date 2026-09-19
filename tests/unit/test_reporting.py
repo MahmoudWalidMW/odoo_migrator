@@ -55,7 +55,7 @@ def create_sample_findings() -> list[Finding]:
     )
     f_safe_fix = Finding.create(
         id="f-fix",
-        rule_id="XML18-TREE-LIST-001",
+        rule_id="XML18-VIEW-TREE-LIST-001",
         file_path="module_a/views/partner.xml",
         start_line=5,
         end_line=5,
@@ -65,7 +65,7 @@ def create_sample_findings() -> list[Finding]:
         scope=Scope.RUNTIME,
         title="Tree to list",
         message="Rename tree to list",
-        fix_policy=FixPolicy.AUTOMATIC,
+        fix_policy=FixPolicy.SAFE_AUTO,
         fix_risk=FixRisk.MECHANICAL,
     )
     f_test = Finding.create(

@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+import hashlib
+import json
+from typing import Sequence
 
 from odoo_migrator.domain.enums import Confidence, FixPolicy, FixRisk, Impact, Scope
 from odoo_migrator.rules.evaluation import EvaluatorRegistry, get_default_evaluator_registry
@@ -133,3 +136,42 @@ class RuleRegistry:
 
     def all_rules(self) -> list[RuleDefinition]:
         return [self._rules[k] for k in sorted(self._rules.keys())]
+
+
+def compute_rule_set_fingerprint(
+    rules: RuleRegistry | Sequence[RuleDefinition],
+) -> str:
+    """
+    Compute deterministic SHA-256 fingerprint for a set of production rules.
+    Only includes stable RuleDefinition metadata fields that really exist:
+    rule_id, lifecycle, version ranges, packs, observation_kinds, scopes,
+    impact, confidence, fix_policy, fix_risk, evaluator_id, evidence_requirements.
+    All collections are sorted deterministically; JSON serialized with sort_keys=True.
+    """
+    if isinstance(rules, RuleRegistry):
+        rule_list = rules.all_rules()
+    else:
+        rule_list = list(rules)
+
+    rule_items = []
+    for r in sorted(rule_list, key=lambda x: x.rule_id):
+        rule_items.append({
+            "rule_id": r.rule_id,
+            "lifecycle": r.lifecycle.value,
+            "from_min": r.from_min,
+            "from_max": r.from_max,
+            "to_min": r.to_min,
+            "to_max": r.to_max,
+            "packs": sorted(r.packs),
+            "observation_kinds": sorted(r.observation_kinds),
+            "scopes": sorted([s.value for s in r.scopes]),
+            "impact": r.impact.value,
+            "confidence": r.confidence.value,
+            "fix_policy": r.fix_policy.value,
+            "fix_risk": r.fix_risk.value,
+            "evaluator_id": r.evaluator_id,
+            "evidence_requirements": sorted([e.value for e in r.evidence_requirements]),
+        })
+
+    serialized = json.dumps(rule_items, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()

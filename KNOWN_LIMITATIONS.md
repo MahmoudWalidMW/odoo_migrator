@@ -23,3 +23,8 @@ This document tracks known architectural and functional limitations in `odoo-mig
 - **Initial Allowlist Bounded**: Automatic fixes are strictly limited to `XML18-VIEW-TREE-LIST-001` (`<tree>` to `<list>` in view architectures). All other rules remain manual-only or forbidden.
 - **Contextual Proposal Mode**: Structural changes such as inherited XPath selectors are proposal-only (`--propose`); automatic rewriting of complex queries is disallowed.
 - **Git Safety Requirement**: Automatic fixes require a clean git tree unless `--allow-dirty` is explicitly passed. Modifying read-only reference trees is permanently rejected.
+
+## Phase 6 Validation, CLI, and Reporting Limitations
+- **Conservative Baseline Matching**: Baselines enforce exact source/target version, config fingerprint, and rule set fingerprint compatibility. Cross-version baseline reuse is explicitly prohibited without the `--force` flag.
+- **Zero-Write Compilation Sandbox**: Python syntax validation uses in-memory compilation and isolated temporary directories to guarantee zero bytecode (`.pyc`) emission in scanned addon directories.
+- **Single-Assignment Report Partition**: Findings are strictly classified into exactly one of 9 canonical groups by deterministic precedence; multi-category aggregation is forbidden.

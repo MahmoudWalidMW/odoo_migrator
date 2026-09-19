@@ -123,3 +123,28 @@ def is_cache_valid(
         if meta.enterprise_fingerprint != enterprise_fingerprint:
             return False
     return True
+
+
+def get_target_index_fingerprint(
+    target_data_or_meta: Any,
+) -> tuple[str | None, str]:
+    """
+    Derive the canonical target index fingerprint and coverage status.
+    Returns: (canonical_fingerprint, coverage_status)
+    coverage_status is one of: 'complete', 'community_only', 'unknown'.
+    """
+    if target_data_or_meta is None:
+        return None, "unknown"
+
+    meta = getattr(target_data_or_meta, "metadata", target_data_or_meta)
+    c_fp = getattr(meta, "community_fingerprint", None)
+    e_fp = getattr(meta, "enterprise_fingerprint", None)
+    is_complete = getattr(meta, "is_complete_target", False)
+
+    if not c_fp:
+        return None, "unknown"
+
+    if is_complete and e_fp:
+        return f"{c_fp}:{e_fp}", "complete"
+
+    return c_fp, "community_only"
