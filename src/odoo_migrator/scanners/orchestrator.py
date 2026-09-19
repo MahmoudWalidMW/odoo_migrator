@@ -8,9 +8,11 @@ from odoo_migrator.discovery.addons import DiscoveredModule, discover_addons
 from odoo_migrator.discovery.file_scope import classify_file
 from odoo_migrator.discovery.manifests import parse_manifest
 
+from typing import Any
+
 from .javascript import JavaScriptScanner
 from .manifest import ManifestScanner
-from .models import normalized
+from .models import Observation, normalized
 from .python import PythonScanner
 from .xml import XmlScanner
 
@@ -83,14 +85,16 @@ class ScannerOrchestrator:
             diagnostics.extend(parse_diagnostics)
         return normalized(observations), diagnostics
 
-    def scan_discovered_module(self, module: DiscoveredModule):
+    def scan_discovered_module(self, module: DiscoveredModule, absolute_paths: bool = False):
         context = ScanContext.from_module(module, self.counters)
         self.counters["modules"] += 1
-        result = ManifestScanner.scan(context.manifest_data(), context.module)
+        manifest_file_id = str(module.manifest_path.resolve()) if absolute_paths else "__manifest__.py"
+        result = ManifestScanner.scan(context.manifest_data(), context.module, file=manifest_file_id)
         for path in sorted(context.root.rglob("*")):
             if not path.is_file() or path == module.manifest_path:
                 continue
             relative = path.relative_to(context.root).as_posix()
+            file_id = str(path.resolve()) if absolute_paths else relative
             runtime_assets = set(context.asset_files)
             for item in context.asset_declarations:
                 if item.kind != AssetKind.GLOB_PATTERN:
@@ -105,11 +109,97 @@ class ScannerOrchestrator:
             scope = classification.scope.value
             text = path.read_text(encoding="utf-8", errors="replace")
             if path.suffix == ".py":
-                result.extend(PythonScanner.scan_text(text, context.module, relative, scope))
+                result.extend(PythonScanner.scan_text(text, context.module, file_id, scope))
             elif path.suffix == ".xml":
-                result.extend(XmlScanner.scan_text(text, context.module, relative, scope))
+                result.extend(XmlScanner.scan_text(text, context.module, file_id, scope))
             elif path.suffix in {".js", ".ts"}:
-                result.extend(JavaScriptScanner.scan_text(text, context.module, relative, scope, classification.is_runtime_referenced_vendor or relative in runtime_assets))
+                result.extend(JavaScriptScanner.scan_text(text, context.module, file_id, scope, classification.is_runtime_referenced_vendor or relative in runtime_assets))
         return normalized(result), list(context.manifest.diagnostics)
+
+    def scan_path(self, target_path: Path | str, absolute_paths: bool = True) -> tuple[list[Observation], list[Any]]:
+        path = Path(target_path).resolve()
+        if not path.exists():
+            return [], []
+
+        if path.is_file():
+            manifest_path = None
+            for parent in [path.parent, *path.parents]:
+                candidate = parent / "__manifest__.py"
+                if candidate.exists():
+                    manifest_path = candidate
+                    break
+
+            if manifest_path is not None:
+                mod = DiscoveredModule(
+                    name=manifest_path.parent.name,
+                    path=manifest_path.parent,
+                    manifest_path=manifest_path,
+                    addons_path=manifest_path.parent.parent,
+                )
+                context = ScanContext.from_module(mod, self.counters)
+                runtime_assets = set(context.asset_files)
+                for item in context.asset_declarations:
+                    if item.kind == AssetKind.GLOB_PATTERN:
+                        pattern = str(item.value)
+                        prefix = f"{context.module}/"
+                        if pattern.startswith(prefix):
+                            pattern = pattern[len(prefix):]
+                        elif "/" in pattern and not pattern.startswith(("static/", "views/", "models/", "demo/", "data/")):
+                            continue
+                        rel_file = path.relative_to(context.root).as_posix()
+                        if fnmatch.fnmatch(rel_file, pattern):
+                            runtime_assets.add(rel_file)
+                rel_posix = path.relative_to(context.root).as_posix()
+                classification = classify_file(rel_posix, set(context.demo_files), runtime_assets)
+                scope = classification.scope.value
+                module_name = context.module
+                diag = list(context.manifest.diagnostics)
+            else:
+                classification = classify_file(path.name, set(), set())
+                scope = classification.scope.value
+                module_name = path.parent.name
+                diag = []
+
+            file_id = str(path) if absolute_paths else path.name
+            text = path.read_text(encoding="utf-8", errors="replace")
+            ext = path.suffix.lower()
+            obs = []
+            if ext == ".py" and path.name == "__manifest__.py":
+                parsed = parse_manifest(path)
+                obs = ManifestScanner.scan(parsed.raw_dict or parsed.raw_data, module_name, file_id, scope)
+            elif ext == ".py":
+                obs = PythonScanner.scan_text(text, module_name, file_id, scope)
+            elif ext == ".xml":
+                obs = XmlScanner.scan_text(text, module_name, file_id, scope)
+            elif ext in {".js", ".ts"}:
+                obs = JavaScriptScanner.scan_text(text, module_name, file_id, scope)
+            return normalized(obs), diag
+
+        if (path / "__manifest__.py").exists():
+            mod = DiscoveredModule(
+                name=path.name,
+                path=path,
+                manifest_path=path / "__manifest__.py",
+                addons_path=path.parent,
+            )
+            return self.scan_discovered_module(mod, absolute_paths=absolute_paths)
+
+        discovered = discover_addons([path])
+        if discovered.modules:
+            observations, diagnostics = [], list(discovered.diagnostics)
+            for module in sorted(discovered.modules.values(), key=lambda m: m.name):
+                result, parse_diagnostics = self.scan_discovered_module(module, absolute_paths=absolute_paths)
+                observations.extend(result)
+                diagnostics.extend(parse_diagnostics)
+            return normalized(observations), diagnostics
+
+        obs, diag = [], []
+        for file in sorted(path.rglob("*")):
+            if not file.is_file():
+                continue
+            f_obs, f_diag = self.scan_path(file, absolute_paths=absolute_paths)
+            obs.extend(f_obs)
+            diag.extend(f_diag)
+        return normalized(obs), diag
     def __init__(self):
         self.counters = {"manifest_parses": 0, "asset_maps": 0, "modules": 0}

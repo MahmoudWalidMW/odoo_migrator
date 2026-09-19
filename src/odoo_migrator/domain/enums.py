@@ -71,6 +71,7 @@ class FixRisk(StrEnum):
 class FixPolicy(StrEnum):
     """Automation policy for applying a fix."""
     AUTOMATIC = "automatic"
+    SAFE_AUTO = "safe_auto"
     PROPOSE = "propose"
     MANUAL = "manual"
     NONE = "none"

@@ -1,12 +1,25 @@
 # Project State
 
-Current phase: 4
+Current phase: 5
 Current step: Complete
 Status: COMPLETED
 
-Previous gate: PHASE_3_PASS
+Previous gate: PHASE_4_PASS
 
 ## Completed steps
+
+### Phase 5: Safe Fixers (PASSED)
+- [x] Step 1: Structured patch model with `SourceEdit`, non-overlapping slice validations, `compute_source_digest`, in-memory patch trial, and postcondition validators (`src/odoo_migrator/fixers/models.py`).
+- [x] Step 2: Fixer registry and strict eligibility validation enforcing `SAFE_FIX_ALLOWLIST` (`XML18-VIEW-TREE-LIST-001` only) and rejecting semantic, manual, or forbidden rules (`src/odoo_migrator/fixers/registry.py`).
+- [x] Step 3: Source-preserving view architecture `<tree>` -> `<list>` rewriter preserving comments, attribute formatting, and whitespace (`src/odoo_migrator/fixers/rewriters/xml_tree_list.py`).
+- [x] Step 4: Contextual proposal mode (`odoo-migrator fix --propose`) generating structured diffs without writing to disk.
+- [x] Step 5: Explicit rejection of forbidden categories (security, accounting, HR, stock valuation, data migration, semantic logic).
+- [x] Step 6: Atomic transactional file writing (`atomic_write_text` in same filesystem directory, fsync, `os.replace`, permission preservation) and postcondition schema validation (`src/odoo_migrator/fixers/atomic.py`).
+- [x] Step 7: Git clean working tree enforcement (`check_git_clean`), `--allow-dirty` support, optional `--backup-dir`, and permanent read-only reference source tree protection (`src/odoo_migrator/fixers/git.py`).
+- [x] Step 8: Strict idempotence validation (`apply` on already-fixed content returns `SKIPPED_ALREADY_FIXED` with 0 byte mutations).
+- [x] Step 9: Discrete finding-to-fix accounting (`FixAccounting` tracking detected, proposed, applied, validated, rejected patches, and modified files).
+- [x] Step 10: Rescan verification eliminating regex-disappearance heuristics (`_verify_rescan_cleared`).
+- [x] Step 11: Full CLI integration (`odoo-migrator fix --safe/--propose`) with rich status reporting and accounting tables (`src/odoo_migrator/cli.py`).
 
 ### Phase 4: Rule Engine and Rule Packs (PASSED)
 - [x] Step 1: Rule registry schema with immutable rule metadata, typed evidence requirements, and lifecycle tracking (`src/odoo_migrator/rules/registry.py`).
@@ -25,7 +38,7 @@ Previous gate: PHASE_3_PASS
 - [x] Step 14: Starter verified migration rules (12 rules across Python, XML, Manifest, JS) backed by local Odoo 19 target source evidence, reconciled packs and IDs, multi-item dependency findings, and dedicated fixtures (`src/odoo_migrator/rules/starter_rules.py`).
 - [x] Step 15: Implemented `odoo-migrator explain RULE_ID` CLI command displaying full deterministic metadata table.
 - [x] Step 16: Complete fixture suite (positive, negative, ambiguous) and comprehensive regression tests.
-- [x] Step 17: Phase 4 plan reconciliation audit: historical pack assignment (16_to_17, 17_to_18, 18_to_19, target_19), discrete multi-missing manifest dependency findings, non-field XML element attrs/states coverage, typed TARGET_MODULE_ABSENT_CERTAIN evidence requirement, MAN19-VERSION-PREFIX-001 rule, and complete test suite.
+- [x] Step 17: Phase 4 plan reconciliation audit: historical pack assignment (16_to_17, 17_to_18, 18_to_19, target_19), discrete multi-manifest dependency findings, non-field XML element attrs/states coverage, typed TARGET_MODULE_ABSENT_CERTAIN evidence requirement, MAN19-VERSION-PREFIX-001 rule, and complete test suite.
 
 ### Phase 3: Structural Scanners (PASSED)
 - [x] Step 1: Python AST structural scanner and explicit syntax diagnostics.
@@ -67,21 +80,21 @@ Previous gate: PHASE_3_PASS
 
 ## Current task
 
-Phase 4 complete. Waiting for Phase 5 instructions.
+Phase 5 complete. Ready for Phase 5 verification and audit.
 
 ## Files currently modified
 
 ```text
-src/odoo_migrator/rules/
-src/odoo_migrator/incidents/
+src/odoo_migrator/fixers/
 src/odoo_migrator/cli.py
-src/odoo_migrator/scanners/
-src/odoo_migrator/target_index/
-tests/fixtures/
-tests/unit/rules/
+src/odoo_migrator/domain/enums.py
+src/odoo_migrator/rules/starter_rules.py
+tests/fixtures/positive/xml_multi_tree_views.xml
+tests/unit/fixers/
 tests/unit/test_cli.py
 PROJECT_STATE.md
 DECISIONS.md
+KNOWN_LIMITATIONS.md
 ```
 
 ## Current failing tests
@@ -103,6 +116,7 @@ none
 - DEC-009: Deterministic evidence resolution precedence (eval context > data > context) and conflict rejection.
 - DEC-010: Phase 4 Starter Migration Rules Derived Directly from Verified Plan and Target Evidence.
 - DEC-011: Phase 4 Plan Reconciliation — Historical Pack Assignments, Multi-Item Manifest Dependencies, Non-Field XML Elements, and Target Version Rule.
+- DEC-012: Phase 5 Initial Safe Fixer Allowlist & FixEngine Transaction Architecture.
 
 ## Blockers
 
@@ -117,12 +131,12 @@ none
 Result:
 
 ```text
-149 passed in 42.81s
+173 passed in 28.00s
 ```
 
 ## Next exact step
 
-Phase 5 Fixer Foundation and Safe Rewriters.
+Wait for user review of Phase 5. Do not start Phase 6.
 
 ## Phase gates
 
@@ -131,4 +145,5 @@ PHASE_1_PASS
 PHASE_2_PASS
 PHASE_3_PASS
 PHASE_4_PASS
+PHASE_5_PASS
 ```

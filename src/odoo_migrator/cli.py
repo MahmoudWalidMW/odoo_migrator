@@ -141,6 +141,45 @@ def create_parser() -> argparse.ArgumentParser:
         help="Rule identifier to explain",
     )
 
+    # fix
+    fix_parser = subparsers.add_parser(
+        "fix",
+        help="Apply automated safe migration fixes.",
+    )
+    fix_mode = fix_parser.add_mutually_exclusive_group(required=True)
+    fix_mode.add_argument(
+        "--safe",
+        action="store_true",
+        help="Apply only mechanically safe, allowlisted fixes atomically.",
+    )
+    fix_mode.add_argument(
+        "--propose",
+        action="store_true",
+        help="Show proposed safe patches without modifying any source files.",
+    )
+    fix_parser.add_argument(
+        "--path",
+        dest="target_path",
+        default=".",
+        help="Path to module or directory to fix (default: current directory)",
+    )
+    fix_parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="Allow running fixes on a dirty Git worktree.",
+    )
+    fix_parser.add_argument(
+        "--backup-dir",
+        default=None,
+        help="Directory to save original files before applying fixes.",
+    )
+    fix_parser.add_argument(
+        "--config",
+        "-c",
+        default=None,
+        help="Path to configuration file",
+    )
+
     return parser
 
 
@@ -341,6 +380,77 @@ def handle_explain(args: argparse.Namespace) -> int:
     return 0
 
 
+def handle_fix(args: argparse.Namespace) -> int:
+    console = Console()
+    target_path = Path(args.target_path).resolve()
+    if not target_path.exists():
+        console.print(f"[red]Target path does not exist: {target_path}[/red]")
+        return 1
+
+    from odoo_migrator.fixers import FixEngine, FixStatus
+    from odoo_migrator.rules import build_starter_evaluator_registry, get_starter_rule_registry
+    from odoo_migrator.rules.engine import RuleEngine
+    from odoo_migrator.scanners import ScannerOrchestrator
+
+    rules = get_starter_rule_registry()
+    rule_engine = RuleEngine(rules, evaluators=build_starter_evaluator_registry())
+
+    # Canonical Phase 1/3 scanner orchestration
+    orchestrator = ScannerOrchestrator()
+    obs, diagnostics = orchestrator.scan_path(target_path, absolute_paths=True)
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+
+    engine = FixEngine(rule_registry=rules)
+    results, accounting = engine.run(
+        findings,
+        safe=args.safe,
+        propose=args.propose,
+        allow_dirty=args.allow_dirty,
+        backup_dir=args.backup_dir,
+    )
+
+    # Render results table
+    table = Table(title="Odoo Migrator Fix Results", show_header=True, header_style="bold cyan")
+    table.add_column("File", style="cyan")
+    table.add_column("Rule ID", style="bold")
+    table.add_column("Status", justify="center")
+    table.add_column("Reason")
+
+    for res in results:
+        status_color = "green" if res.status == FixStatus.APPLIED else "yellow" if "skipped" in res.status.value else "red"
+        table.add_row(
+            res.file_path,
+            res.rule_id,
+            f"[{status_color}]{res.status.value}[/{status_color}]",
+            res.reason,
+        )
+
+    console.print(table)
+
+    if args.propose:
+        for res in results:
+            if res.diff:
+                console.print(f"\n[bold]Proposed diff for {res.file_path}:[/bold]")
+                console.print(res.diff)
+
+    # Render accounting summary table
+    acc_table = Table(title="Fix Accounting Summary", show_header=True, header_style="bold magenta")
+    acc_table.add_column("Metric", style="bold")
+    acc_table.add_column("Count", justify="right")
+
+    acc_table.add_row("Findings detected", str(accounting.findings_detected))
+    acc_table.add_row("Patches proposed", str(accounting.patches_proposed))
+    acc_table.add_row("Patches applied", str(accounting.patches_applied))
+    acc_table.add_row("Patches validated", str(accounting.patches_validated))
+    acc_table.add_row("Patches rejected", str(accounting.patches_rejected))
+    acc_table.add_row("Files modified", str(accounting.files_modified_count))
+
+    console.print(acc_table)
+
+    has_failures = any(res.status in (FixStatus.FAILED_VALIDATION, FixStatus.FAILED_WRITE) for res in results)
+    return 1 if has_failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = create_parser()
     args = parser.parse_args(argv)
@@ -359,6 +469,8 @@ def main(argv: list[str] | None = None) -> int:
         return handle_report(args)
     if args.command == "explain":
         return handle_explain(args)
+    if args.command == "fix":
+        return handle_fix(args)
 
     return 0
 

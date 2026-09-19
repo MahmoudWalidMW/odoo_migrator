@@ -18,3 +18,8 @@ This document tracks known architectural and functional limitations in `odoo-mig
 - **Absence Certainty Asymmetry**: Target entity presence can be proven on partial indices whenever the target entity is discovered. In contrast, target entity absence requires proven completeness (`IndexCoverage.COMPLETE_FOR_QUERY`), which strictly requires both Community and Enterprise target roots and clean, error-free target indexing. Community-only roots cannot prove global model absence because models may exist in Enterprise modules.
 - **Dynamic Class and Model Declarations**: Python classes whose `_name` or `_inherit` attributes cannot be statically resolved evaluate to `ResolutionCertainty.UNKNOWN`, producing `model_certainty: unknown`. Evidence resolvers will conservatively report `EvidenceState.UNKNOWN` rather than evaluating presence or absence.
 - **Unqualified XMLID Absence**: Unqualified XML IDs (lacking an explicit `module.` prefix) cannot confirm absence across target trees because module ownership cannot be statically bounded without target runtime loading.
+
+## Phase 5 Safe Fixer Limitations
+- **Initial Allowlist Bounded**: Automatic fixes are strictly limited to `XML18-VIEW-TREE-LIST-001` (`<tree>` to `<list>` in view architectures). All other rules remain manual-only or forbidden.
+- **Contextual Proposal Mode**: Structural changes such as inherited XPath selectors are proposal-only (`--propose`); automatic rewriting of complex queries is disallowed.
+- **Git Safety Requirement**: Automatic fixes require a clean git tree unless `--allow-dirty` is explicitly passed. Modifying read-only reference trees is permanently rejected.

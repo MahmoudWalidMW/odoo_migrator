@@ -104,3 +104,12 @@
   4. Typed Target Module Absence Contract: Added `TARGET_MODULE_PRESENT` and `TARGET_MODULE_ABSENT_CERTAIN` evidence requirements and resolvers, ensuring manifest dependencies check module existence rather than ORM models.
   5. Manifest Version Prefix Rule: Added `MAN19-VERSION-PREFIX-001` checking manifest version prefix against target version prefix (`19.0.`) as compatibility review.
 - **Consequences**: 12 verified starter rules across Python, XML, Manifest, and JS adhering to exact plan specifications and passing full test suite.
+
+### DEC-012: Promotion of XML18-VIEW-TREE-LIST-001 to SAFE_AUTO Fix Policy for Phase 5
+- **Date**: 2026-09-19
+- **Context**: Phase 5 Step 3 explicitly mandates safe automatic fixing of legacy XML view `<tree>` to `<list>` within view architectures (`ir.ui.view`).
+- **Decision**:
+  1. Promoted `XML18-VIEW-TREE-LIST-001` metadata `fix_policy` from `FixPolicy.MANUAL` to `FixPolicy.SAFE_AUTO` with risk `FixRisk.MECHANICAL`.
+  2. All other 11 production rules remain `FixPolicy.MANUAL` (or forbidden from auto-fixing).
+  3. The initial safe-fix allowlist strictly contains only `XML18-VIEW-TREE-LIST-001`.
+- **Consequences**: Enables safe, mechanical, idempotent AST/tag replacement of view architecture `<tree>` nodes with strict precondition and postcondition validations.

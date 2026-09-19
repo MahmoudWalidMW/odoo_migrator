@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- View 1 -->
+    <record id="view_partner_tree_1" model="ir.ui.view">
+        <field name="name">res.partner.tree.1</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <tree string="Partners First">
+                <field name="name"/>
+                <field name="email"/>
+            </tree>
+        </field>
+    </record>
+
+    <!-- View 2 -->
+    <record id="view_partner_tree_2" model="ir.ui.view">
+        <field name="name">res.partner.tree.2</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <tree string="Partners Second" editable="bottom">
+                <field name="phone"/>
+            </tree>
+        </field>
+    </record>
+</odoo>
