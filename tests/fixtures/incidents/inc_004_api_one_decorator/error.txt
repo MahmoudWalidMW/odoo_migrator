@@ -1,0 +1,7 @@
+AttributeError: module 'odoo.api' has no attribute 'one'
+Traceback (most recent call last):
+  File "odoo/modules/loading.py", line 480, in load_module_graph
+    load_data(cr, idref, mode, kind='data', package=package)
+  File "custom_record/models/custom_record.py", line 12, in <module>
+    @api.one
+     ^^^^^^^

@@ -1,0 +1,13 @@
+id = "inc_003_missing_dep"
+provenance = "SYNTHETIC_REGRESSION"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "manifest"
+root_cause = "Manifest declares dependency 'account_analytic_default' which was removed or merged in target Odoo 19 core/community."
+verified_on_real_upgrade = false
+expected_findings = ["MAN19-DEP-MISSING-001"]
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "synthetic_reproduction"
+notes = "Synthetic reproduction fixture for MAN19-DEP-MISSING-001 with complete target index."

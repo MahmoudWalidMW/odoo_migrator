@@ -8,20 +8,41 @@ from typing import Any
 
 from odoo_migrator.domain.report import MigrationReport
 
-PROTECTED_SOURCE_TREES = (
-    "/home/mahmoudwalid/odoo_workspace/odoo_versions/v19/odoo19",
-    "/home/mahmoudwalid/odoo_workspace/odoo_versions/v19/enterprise-19.0",
-)
+_PROTECTED_TREES: set[str] = set()
+
+
+def register_protected_tree(path: str | Path | None) -> None:
+    """Register a path that must never be written to or modified."""
+    if path:
+        _PROTECTED_TREES.add(str(Path(path).resolve()))
+
+
+def is_protected_reference_tree(path: Path | str) -> bool:
+    """Check if path points into a protected Odoo reference tree."""
+    resolved = str(Path(path).resolve()).replace("\\", "/")
+    for p in _PROTECTED_TREES:
+        if resolved == p or resolved.startswith(p + "/"):
+            return True
+    env_paths = os.environ.get("ODOO_PROTECTED_TREES", "")
+    for p in env_paths.split(":"):
+        norm_p = p.strip()
+        if norm_p:
+            res_p = str(Path(norm_p).resolve()).replace("\\", "/")
+            if resolved == res_p or resolved.startswith(res_p + "/"):
+                return True
+    parts = Path(resolved).parts
+    if any(sig in parts for sig in ("odoo19", "enterprise-19.0")):
+        return True
+    return False
 
 
 def assert_safe_write_target(path: Path) -> None:
     """Ensure output file is never written into protected Odoo reference source trees."""
-    resolved = str(path.resolve())
-    for protected in PROTECTED_SOURCE_TREES:
-        if resolved.startswith(protected):
-            raise PermissionError(
-                f"Writing into protected Odoo reference directory is strictly forbidden: {resolved}"
-            )
+    if is_protected_reference_tree(path):
+        resolved = str(path.resolve())
+        raise PermissionError(
+            f"Writing into protected Odoo reference directory is strictly forbidden: {resolved}"
+        )
 
 
 def serialize_report_to_json(report: MigrationReport, indent: int = 2) -> str:

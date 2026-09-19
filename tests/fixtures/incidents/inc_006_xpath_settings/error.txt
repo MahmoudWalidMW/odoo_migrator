@@ -1,0 +1,6 @@
+ValueError: Element '//div[@id="res_config_settings"]' cannot be located in parent view 'base.res_config_settings_view_form'
+Traceback (most recent call last):
+  File "odoo/tools/convert.py", line 556, in _tag_record
+    f_val = _eval_xml(self, rec, env)
+  File "odoo/tools/convert.py", line 124, in _eval_xml
+    return etree.fromstring(text)

@@ -6,8 +6,13 @@ import pytest
 from odoo_migrator.target_index.builder import build_target_index
 from odoo_migrator.target_index.models import InheritanceCertainty, SourceOrigin
 
-COMMUNITY_PATH = Path("/home/mahmoudwalid/odoo_workspace/odoo_versions/v19/odoo19")
-ENTERPRISE_PATH = Path("/home/mahmoudwalid/odoo_workspace/odoo_versions/v19/enterprise-19.0")
+import os
+
+_DEFAULT_COMMUNITY = Path.home() / "odoo_workspace" / "odoo_versions" / "v19" / "odoo19"
+_DEFAULT_ENTERPRISE = Path.home() / "odoo_workspace" / "odoo_versions" / "v19" / "enterprise-19.0"
+
+COMMUNITY_PATH = Path(os.environ.get("ODOO_COMMUNITY_PATH", str(_DEFAULT_COMMUNITY)))
+ENTERPRISE_PATH = Path(os.environ.get("ODOO_ENTERPRISE_PATH", str(_DEFAULT_ENTERPRISE)))
 
 
 @pytest.mark.odoo_source

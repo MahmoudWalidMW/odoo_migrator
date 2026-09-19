@@ -1,0 +1,6 @@
+ModuleNotFoundError: No module named 'odoo.osv'
+Traceback (most recent call last):
+  File "odoo/modules/loading.py", line 470, in load_module_graph
+    package = load_openerp_module(package.name)
+  File "legacy_base/models/legacy_model.py", line 1, in <module>
+    from odoo.osv import osv

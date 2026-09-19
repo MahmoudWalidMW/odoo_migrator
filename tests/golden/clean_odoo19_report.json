@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "migration": {
+    "from": 16,
+    "to": 19
+  },
+  "config_fingerprint": "01b25720116b432ebe60869a4f3ad8eef745f0a892cc51e07abf47e91fe32cc0",
+  "target_index_fingerprint": null,
+  "target_index_coverage": "unknown",
+  "rule_set_fingerprint": "8b1ab1c06759cb091332b104f7cbe4ef2b8a881f550d18b08e43f4df95e1db2d",
+  "summary": {
+    "total": 0,
+    "total_detected": 0,
+    "total_active": 0,
+    "total_waived": 0,
+    "confirmed_blockers": 0,
+    "high_confidence_review": 0,
+    "behavior_security_review": 0,
+    "deprecations": 0,
+    "test_only": 0,
+    "demo_only": 0,
+    "vendor_description": 0,
+    "vendor_ignored": 0,
+    "low_confidence": 0,
+    "safe_fixes_available": 0
+  },
+  "diagnostics": [],
+  "findings": [],
+  "fix_results": [],
+  "validation_results": [],
+  "ignored_scopes": []
+}

@@ -11,10 +11,7 @@ from odoo_migrator.domain.finding import Finding
 from odoo_migrator.domain.report import MigrationReport
 from .models import BaselineEntry, BaselineFile
 
-PROTECTED_SOURCE_TREES = (
-    "/home/mahmoudwalid/odoo_workspace/odoo_versions/v19/odoo19",
-    "/home/mahmoudwalid/odoo_workspace/odoo_versions/v19/enterprise-19.0",
-)
+from odoo_migrator.reporting.json_report import is_protected_reference_tree
 
 
 class BaselineIncompatibleError(Exception):
@@ -24,12 +21,11 @@ class BaselineIncompatibleError(Exception):
 
 def assert_safe_baseline_write_target(path: Path) -> None:
     """Ensure baseline file is never written into protected Odoo reference source trees."""
-    resolved = str(path.resolve())
-    for protected in PROTECTED_SOURCE_TREES:
-        if resolved.startswith(protected):
-            raise PermissionError(
-                f"Writing into protected Odoo reference directory is strictly forbidden: {resolved}"
-            )
+    if is_protected_reference_tree(path):
+        resolved = str(path.resolve())
+        raise PermissionError(
+            f"Writing into protected Odoo reference directory is strictly forbidden: {resolved}"
+        )
 
 
 def write_baseline_file(baseline: BaselineFile, output_path: Path | str) -> Path:

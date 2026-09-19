@@ -1,12 +1,31 @@
 # Project State
 
-Current phase: 6
+Current phase: 7
 Current step: Complete
 Status: COMPLETED
 
-Previous gate: PHASE_5_PASS
+Gates:
+- PHASE_1_PASS
+- PHASE_2_PASS
+- PHASE_3_PASS
+- PHASE_4_PASS
+- PHASE_5_PASS
+- PHASE_6_PASS
+- RELEASE_0_1_0_READY
 
 ## Completed steps
+
+### Phase 7: Regression Corpus and Release Preparation (PASSED)
+- [x] Step 1: Typed incident schema and provenance validation (`tests/fixtures/incidents/schema.py`).
+- [x] Step 2: 8 Incident fixtures with truthful provenance, before/after trees, and error documentation (`tests/fixtures/incidents/`).
+- [x] Step 3: 8 Negative corpus fixtures verifying zero false-positive overreach (`tests/fixtures/negative_corpus/`).
+- [x] Step 4: 5 Mutation safety fixtures verifying zero unintended modifications (`tests/fixtures/mutation_safety/`).
+- [x] Step 5: 2 Benchmark addon fixtures (`clean_odoo19_addon`, `migrated_live_addon`) with byte-for-byte deterministic golden reports (`tests/golden/`).
+- [x] Step 6: Safety and crash resistance matrix covering malformed syntax, read-only permissions, protected paths, and stale caches (`tests/unit/test_safety_matrix.py`).
+- [x] Step 7: Clean wheel and sdist packaging with content inclusion/exclusion audits and zero path leaks (`tests/unit/test_packaging.py`).
+- [x] Step 8: Two-tier offline wheel smoke testing: isolated install and functional CLI execution (`tests/integration/test_wheel_smoke.py`).
+- [x] Step 9: Complete offline migration workflow integration test under strict socket-blocked conditions (`tests/integration/test_offline_workflow.py`).
+- [x] Step 10: Complete documentation consolidation across `README.md`, `KNOWN_LIMITATIONS.md`, and `CHANGELOG.md`.
 
 ### Phase 6: Validation, CLI, and Reporting (PASSED)
 - [x] Step 1: Read-only project syntax validation (`src/odoo_migrator/validation/syntax.py`) for Python (AST + LibCST + bytecode in isolated tempdir), strict XML (`recover=False`), and manifest AST.
@@ -91,27 +110,16 @@ Previous gate: PHASE_5_PASS
 
 ## Current task
 
-Phase 6 complete and accepted. Ready for Phase 7.
+Phase 7 complete and verified. Candidate release ready for v0.1.0 (`RELEASE_0_1_0_READY`).
 
 ## Files currently modified
 
 ```text
 CHANGELOG.md
-DECISIONS.md
 KNOWN_LIMITATIONS.md
 PROJECT_STATE.md
-src/odoo_migrator/cli.py
-src/odoo_migrator/config.py
-src/odoo_migrator/doctor.py
-src/odoo_migrator/domain/evidence.py
-src/odoo_migrator/domain/finding.py
-src/odoo_migrator/domain/report.py
-src/odoo_migrator/reporting/console.py
-src/odoo_migrator/reporting/json_report.py
-src/odoo_migrator/rules/registry.py
-src/odoo_migrator/target_index/cache.py
-tests/unit/test_cache_fingerprint.py
-tests/unit/test_reporting.py
+README.md
+pyproject.toml
 ```
 
 ## Current failing tests
@@ -138,6 +146,7 @@ none
 - DEC-014: Phase 6 Deterministic Fingerprinting Hierarchy.
 - DEC-015: Phase 6 Idempotence Validation Contract.
 - DEC-016: Phase 6 Baseline Domain Architecture and Exit Code Policy.
+- DEC-017: Phase 7 Regression Corpus Provenance, Benchmark Golden Baselines, and Isolated Packaging Verification.
 
 ## Blockers
 
@@ -152,12 +161,12 @@ none
 Result:
 
 ```text
-268 passed in 114.74s
+303 passed, 1 warning in 147.54s
 ```
 
 ## Next exact step
 
-Await user instructions for Phase 7. Do not start Phase 7.
+Stop. Await user review. Do NOT commit, push, tag, or publish.
 
 ## Phase gates
 
@@ -168,4 +177,5 @@ PHASE_3_PASS
 PHASE_4_PASS
 PHASE_5_PASS
 PHASE_6_PASS
+RELEASE_0_1_0_READY
 ```

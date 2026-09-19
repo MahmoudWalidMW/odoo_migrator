@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "odoo-migrator"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Deterministic offline migration assistant for Odoo custom addons."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,12 +25,17 @@ dev = [
 [project.scripts]
 odoo-migrator = "odoo_migrator.cli:main"
 
+[tool.setuptools.dynamic]
+version = {attr = "odoo_migrator.__version__"}
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/unit", "tests/integration"]
+norecursedirs = [".*", "fixtures", "dist", "build"]
 python_files = ["test_*.py"]
+pythonpath = ["."]
 markers = [
     "odoo_source: tests that run against real local Odoo target source trees",
 ]

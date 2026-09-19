@@ -24,7 +24,11 @@ This document tracks known architectural and functional limitations in `odoo-mig
 - **Contextual Proposal Mode**: Structural changes such as inherited XPath selectors are proposal-only (`--propose`); automatic rewriting of complex queries is disallowed.
 - **Git Safety Requirement**: Automatic fixes require a clean git tree unless `--allow-dirty` is explicitly passed. Modifying read-only reference trees is permanently rejected.
 
-## Phase 6 Validation, CLI, and Reporting Limitations
-- **Conservative Baseline Matching**: Baselines enforce exact source/target version, config fingerprint, and rule set fingerprint compatibility. Cross-version baseline reuse is explicitly prohibited without the `--force` flag.
+- **Conservative Baseline Matching**: Baselines enforce exact source/target version, config fingerprint, and rule set fingerprint compatibility. Cross-version baseline reuse is explicitly prohibited; version mismatches are non-bypassable fatal errors.
 - **Zero-Write Compilation Sandbox**: Python syntax validation uses in-memory compilation and isolated temporary directories to guarantee zero bytecode (`.pyc`) emission in scanned addon directories.
 - **Single-Assignment Report Partition**: Findings are strictly classified into exactly one of 9 canonical groups by deterministic precedence; multi-category aggregation is forbidden.
+
+## Phase 7 Regression Corpus and Release Limitations
+- **Incident Corpus Scope**: The regression corpus covers minimized historical incidents and synthetic edge cases for the starter rules. It is not an exhaustive test of all possible third-party Odoo community modules.
+- **Packaging Boundaries**: The binary wheel is an offline pure-Python distribution. Runtime dependencies (`lxml`, `libcst`, `rich`) must be present in the target Python environment or installed alongside the package.
+- **Static Mutation Boundaries**: Safe fix application does not resolve complex manual refactorings such as JavaScript OWL transitions or dynamic ORM query restructuring; these require human developer review.

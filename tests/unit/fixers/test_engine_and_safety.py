@@ -137,7 +137,7 @@ def test_git_clean_policy(tmp_path: Path):
 
 
 def test_readonly_reference_tree_protection():
-    ref_path = "/home/mahmoudwalid/odoo_workspace/odoo_versions/v19/odoo19/odoo/addons/base/views/base.xml"
+    ref_path = "/opt/odoo_reference/odoo19/odoo/addons/base/views/base.xml"
     assert _is_readonly_reference_tree(ref_path) is True
     is_safe, reason = check_git_clean(ref_path, allow_dirty=False)
     assert is_safe is False

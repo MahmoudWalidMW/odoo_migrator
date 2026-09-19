@@ -1,0 +1,2 @@
+odoo.modules.module.ModuleNotFoundError: Unmet dependency: Module 'sale_coupon' not found in addons paths.
+Cannot load module 'custom_sale_extension' because requirement 'sale_coupon' is missing.

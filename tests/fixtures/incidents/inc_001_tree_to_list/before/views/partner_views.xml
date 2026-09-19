@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_tree_custom" model="ir.ui.view">
+        <field name="name">res.partner.tree.custom</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <tree string="Partner Records">
+                <field name="name"/>
+                <field name="email"/>
+            </tree>
+        </field>
+    </record>
+</odoo>

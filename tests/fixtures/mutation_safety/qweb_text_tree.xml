@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <template id="custom_report_template">
+        <div>
+            <!-- Literal text 'tree' inside paragraph or span must not be renamed to 'list' -->
+            <p>Decision tree analysis report</p>
+            <span>Hierarchical tree structure</span>
+        </div>
+    </template>
+</odoo>

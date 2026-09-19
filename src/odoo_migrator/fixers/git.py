@@ -6,9 +6,9 @@ import subprocess
 
 
 READONLY_REFERENCE_PATHS: tuple[str, ...] = (
-    "/home/mahmoudwalid/odoo_workspace/odoo_versions",
     "odoo19",
     "enterprise-19.0",
+    "odoo_versions",
 )
 
 
