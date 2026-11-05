@@ -79,7 +79,10 @@ def render_console_report(
         findings_table.add_column("Status")
 
         for idx, f in enumerate(displayed_findings, start=1):
-            loc = f"{f.file_path}:{f.start_line}"
+            if f.module and not f.file_path.startswith(f"{f.module}/"):
+                loc = f"{f.module}/{f.file_path}:{f.start_line}"
+            else:
+                loc = f"{f.file_path}:{f.start_line}"
             rule_info = f"{f.rule_id}\n{f.title}"
             status_str = f.status.value.upper()
             findings_table.add_row(

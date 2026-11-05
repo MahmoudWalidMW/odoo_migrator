@@ -10,7 +10,7 @@ from odoo_migrator.rules.registry import RuleDefinition
 from ..models import FixResult, FixStatus, PatchPlan, SourceEdit, compute_source_digest
 
 _VALID_IDENTIFIER = re.compile(r"^(?:parent\.)?[a-zA-Z_][a-zA-Z0-9_]*$")
-_ALLOWED_ATTR_KEYS = ("invisible", "readonly", "required")
+_ALLOWED_ATTR_KEYS = ("invisible", "readonly", "required", "column_invisible")
 
 
 def _find_attr_span_in_tag(tag_text: str, attr_name: str) -> tuple[int, int] | None:
