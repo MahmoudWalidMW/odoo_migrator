@@ -21,6 +21,9 @@ SAFE_FIX_ALLOWLIST: frozenset[str] = frozenset({
     "XML19-SEARCH-GROUP-001",
     "XML19-KANBAN-BOX-001",
     "PY19-ORM-SQL-CONSTRAINTS-001",
+    "MAN19-DEP-MISSING-001",
+    "XML19-VIEW-XPATH-BROKEN-001",
+    "XML19-VIEW-INHERIT-MISSING-001",
 })
 
 FixerFn = Callable[[Finding, RuleDefinition, str, dict[str, Any]], PatchPlan | FixResult]

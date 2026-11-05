@@ -1,4 +1,4 @@
-"""Strict, source-preserving rewriter for MAN19-VERSION-PREFIX-001."""
+"""Strict, source-preserving rewriters for MAN19-VERSION-PREFIX-001 and MAN19-DEP-MISSING-001."""
 
 import ast
 import re
@@ -7,6 +7,13 @@ from typing import Any
 from odoo_migrator.domain.finding import Finding
 from odoo_migrator.rules.registry import RuleDefinition
 from ..models import FixResult, FixStatus, PatchPlan, SourceEdit, compute_source_digest
+
+# Verified Odoo 19 module merges/renames
+_KNOWN_MODULE_REMAPS: dict[str, str] = {
+    "hr_contract": "hr",
+    "hr_work_entry_contract": "hr_work_entry",
+    "hr_work_entry_contract_enterprise": "hr_work_entry_enterprise",
+}
 
 
 def _ast_pos_to_char_offset(lines: list[str], lineno: int, col_offset: int) -> int:
@@ -173,4 +180,179 @@ def generate_manifest_version_patch(
         expected_postconditions=("manifest_version_has_target_prefix",),
         required_validators=("manifest_literal_eval", "rescan_clears_finding"),
         metadata={"old_version": current_version, "new_version": new_version},
+    )
+
+
+def generate_manifest_dep_remap_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remap or deduplicate known merged/renamed Odoo 19 module dependencies in __manifest__.py."""
+    missing_dep = (finding.metadata or {}).get("dependency") or (finding.metadata or {}).get("key")
+    if not missing_dep:
+        for ev in finding.evidence:
+            if isinstance(ev.metadata, dict) and ev.metadata.get("dependency"):
+                missing_dep = ev.metadata["dependency"]
+                break
+
+    if not missing_dep or missing_dep not in _KNOWN_MODULE_REMAPS:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Dependency '{missing_dep}' has no known automatic Odoo 19 module remapping; requires manual review.",
+            finding_id=finding.id,
+        )
+
+    replacement_dep = _KNOWN_MODULE_REMAPS[missing_dep]
+    target_index = context.get("target_index")
+    if target_index is not None and not target_index.has_module(replacement_dep):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Mapped target module '{replacement_dep}' is not present in the target index.",
+            finding_id=finding.id,
+        )
+
+    try:
+        tree = ast.parse(original_text)
+        manifest_val = ast.literal_eval(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Manifest cannot be parsed as a valid Python literal dict: {exc}",
+            finding_id=finding.id,
+        )
+
+    if not isinstance(manifest_val, dict):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason="Manifest root expression is not a dictionary.",
+            finding_id=finding.id,
+        )
+
+    dict_node: ast.Dict | None = None
+    for node in tree.body:
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Dict):
+            dict_node = node.value
+            break
+
+    if dict_node is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Could not locate top-level dictionary AST node in manifest.",
+            finding_id=finding.id,
+        )
+
+    depends_node: ast.List | ast.Tuple | None = None
+    for key_node, val_node in zip(dict_node.keys, dict_node.values):
+        if isinstance(key_node, ast.Constant) and key_node.value == "depends":
+            if isinstance(val_node, (ast.List, ast.Tuple)):
+                depends_node = val_node
+                break
+
+    if depends_node is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="No list/tuple 'depends' key found in manifest dictionary.",
+            finding_id=finding.id,
+        )
+
+    target_elt: ast.Constant | None = None
+    existing_deps: set[str] = set()
+    for elt in depends_node.elts:
+        if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+            existing_deps.add(elt.value)
+            if elt.value == missing_dep and target_elt is None:
+                target_elt = elt
+
+    if target_elt is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_ALREADY_FIXED,
+            reason=f"Dependency '{missing_dep}' is no longer present in manifest depends.",
+            finding_id=finding.id,
+        )
+
+    if (
+        target_elt.lineno is None
+        or target_elt.col_offset is None
+        or target_elt.end_lineno is None
+        or target_elt.end_col_offset is None
+    ):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Dependency AST node lacks exact source span coordinates.",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    start_char = _ast_pos_to_char_offset(lines, target_elt.lineno, target_elt.col_offset)
+    end_char = _ast_pos_to_char_offset(lines, target_elt.end_lineno, target_elt.end_col_offset)
+    raw_literal = original_text[start_char:end_char]
+    quote_char = raw_literal[0] if raw_literal and raw_literal[0] in ("'", '"') else "'"
+
+    if replacement_dep not in existing_deps:
+        edit = SourceEdit(
+            start_byte=start_char,
+            end_byte=end_char,
+            replacement=f"{quote_char}{replacement_dep}{quote_char}",
+            description=f"Remap dependency '{missing_dep}' to '{replacement_dep}'",
+        )
+    else:
+        # Replacement dependency already exists in 'depends': remove the redundant entry cleanly
+        line_idx = target_elt.lineno - 1
+        line_text = lines[line_idx]
+        line_start = sum(len(l) for l in lines[:line_idx])
+        stripped_line = line_text.strip()
+        if stripped_line in (f"'{missing_dep}',", f'"{missing_dep}",', f"'{missing_dep}'", f'"{missing_dep}"'):
+            edit = SourceEdit(
+                start_byte=line_start,
+                end_byte=line_start + len(line_text),
+                replacement="",
+                description=f"Remove redundant merged dependency '{missing_dep}' ('{replacement_dep}' already present)",
+            )
+        else:
+            rm_end = end_char
+            while rm_end < len(original_text) and original_text[rm_end] in (" ", "\t"):
+                rm_end += 1
+            if rm_end < len(original_text) and original_text[rm_end] == ",":
+                rm_end += 1
+                while rm_end < len(original_text) and original_text[rm_end] in (" ", "\t"):
+                    rm_end += 1
+            else:
+                rm_start = start_char
+                while rm_start > 0 and original_text[rm_start - 1] in (" ", "\t"):
+                    rm_start -= 1
+                if rm_start > 0 and original_text[rm_start - 1] == ",":
+                    start_char = rm_start - 1
+            edit = SourceEdit(
+                start_byte=start_char,
+                end_byte=rm_end,
+                replacement="",
+                description=f"Remove redundant merged dependency '{missing_dep}' ('{replacement_dep}' already present)",
+            )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("manifest_dep_remapped",),
+        required_validators=("manifest_literal_eval", "rescan_clears_finding"),
     )

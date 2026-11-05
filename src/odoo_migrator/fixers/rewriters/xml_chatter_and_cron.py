@@ -1,4 +1,4 @@
-"""Strict, source-preserving rewriters for XML18-VIEW-CHATTER-001, XML19-CRON-NUMBERCALL-001, XML19-SEARCH-GROUP-001, and XML19-KANBAN-BOX-001."""
+"""Strict, source-preserving rewriters for XML18-VIEW-CHATTER-001, XML19-CRON-NUMBERCALL-001, XML19-SEARCH-GROUP-001, XML19-KANBAN-BOX-001, XML19-VIEW-XPATH-BROKEN-001, and XML19-VIEW-INHERIT-MISSING-001."""
 
 import re
 from typing import Any
@@ -10,6 +10,12 @@ from ..models import FixResult, FixStatus, PatchPlan, SourceEdit, compute_source
 from .xml_attrs_states import _find_attr_span_in_tag, _find_opening_tag_span
 
 _STANDARD_CHATTER_FIELDS = {"message_follower_ids", "activity_ids", "message_ids"}
+
+# Known Odoo 16 -> 19 view XML ID renames
+_KNOWN_VIEW_INHERIT_REMAPS: dict[str, str] = {
+    "account_asset.view_account_asset_expense_form": "account_asset.view_account_asset_form",
+    "hr.res_users_view_form_profile": "hr.res_users_view_form_preferences",
+}
 
 
 def _find_matching_div_end(text: str, open_tag_end: int) -> int | None:
@@ -396,5 +402,329 @@ def generate_xml_kanban_box_patch(
         source_digest=compute_source_digest(original_text),
         edits=(edit,),
         expected_postconditions=("kanban_box_renamed_to_card", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def _resolve_parent_view_root(
+    parent_xmlid: str,
+    context: dict[str, Any],
+) -> etree._Element | None:
+    target_index = context.get("target_index")
+    arch_str = ""
+    if target_index is not None:
+        view_info = target_index.get_view(parent_xmlid)
+        if view_info is not None:
+            arch_str = getattr(view_info, "arch", "") or ""
+    if not arch_str:
+        project_views = context.get("project_views") or {}
+        pv = project_views.get(parent_xmlid)
+        if isinstance(pv, dict):
+            arch_str = pv.get("arch", "") or ""
+    if not arch_str:
+        return None
+    try:
+        parser = etree.XMLParser(recover=False)
+        root = etree.fromstring(arch_str.encode("utf-8"), parser=parser)
+        if root.tag in ("data", "xpath"):
+            return None
+        return root
+    except Exception:
+        return None
+
+
+def _candidate_xpath_replacements(expr: str, parent_xmlid: str) -> list[tuple[str, str]]:
+    """Generate ordered candidate XPath expressions and human-readable reasons."""
+    candidates: list[tuple[str, str]] = []
+
+    # 1. Convert /tree or //tree node steps to /list or //list
+    expr_list = re.sub(r"(^|/)tree(?=$|/|\[)", r"\1list", expr)
+    if expr_list != expr:
+        candidates.append((expr_list, "Rename <tree> step to <list> in XPath expression"))
+
+    # 2. stock.view_picking_form: move_ids_without_package was unified into move_ids in Odoo 19
+    if "move_ids_without_package" in expr:
+        expr_moves = expr_list.replace(
+            "@name='move_ids_without_package'",
+            "@name='move_ids'",
+        ).replace(
+            '@name="move_ids_without_package"',
+            '@name="move_ids"',
+        )
+        if expr_moves != expr and expr_moves != expr_list:
+            candidates.append((
+                expr_moves,
+                "Remap field move_ids_without_package to move_ids and <tree> to <list>",
+            ))
+
+    # 3. base.res_config_settings_view_form: //div[hasclass('settings')] -> //form
+    if parent_xmlid == "base.res_config_settings_view_form" and expr.strip() in (
+        "//div[hasclass('settings')]",
+        '//div[hasclass("settings")]',
+    ):
+        candidates.append((
+            "//form",
+            "Remap legacy res.config.settings //div[hasclass('settings')] container to //form",
+        ))
+
+    # 4. Unprefixed action XML ID inside Same-Module action button (e.g. %(account.action_...)d -> %(action_...)d)
+    if "." in parent_xmlid:
+        parent_mod = parent_xmlid.split(".")[0]
+        prefix_token = f"%({parent_mod}."
+        if prefix_token in expr:
+            unprefixed = expr.replace(prefix_token, "%(")
+            candidates.append((
+                unprefixed,
+                f"Normalize same-module action button reference in {parent_xmlid}",
+            ))
+
+    # 5. Direct field path fallback when an intermediate layout group/sheet wrapper changed in Odoo 19
+    field_tail_match = re.match(r"^(?:/.+)/(field\[@name=(?:'[^']+'|\"[^\"]+\")\])$", expr)
+    if field_tail_match and "/tree" not in expr and "/list" not in expr and "/form" not in expr:
+        short_field_expr = f"//{field_tail_match.group(1)}"
+        if short_field_expr != expr:
+            candidates.append((
+                short_field_expr,
+                f"Simplify brittle container path to direct field selector {short_field_expr}",
+            ))
+
+    return candidates
+
+
+def generate_xml_xpath_remap_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Safely rewrite broken XPath expressions when a verified Odoo 19 target replacement matches the parent view."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_xpath = None
+    for elem in root.iter("xpath"):
+        if elem.sourceline == finding.start_line and elem.get("expr"):
+            target_xpath = elem
+            break
+
+    if target_xpath is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <xpath expr='...'> element found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    expr = target_xpath.get("expr", "")
+    parent_xmlid = ""
+    record = next(
+        (p for p in target_xpath.iterancestors() if p.tag == "record" and p.get("model") == "ir.ui.view"),
+        None,
+    )
+    if record is not None:
+        for f_node in record.findall("field"):
+            if f_node.get("name") == "inherit_id":
+                parent_xmlid = f_node.get("ref") or (f_node.text or "").strip()
+                break
+    if not parent_xmlid:
+        for ev in finding.evidence:
+            if isinstance(ev.metadata, dict) and ev.metadata.get("parent_xmlid"):
+                parent_xmlid = str(ev.metadata["parent_xmlid"])
+                break
+
+    mod_name = (finding.metadata or {}).get("module") or ""
+    if parent_xmlid and "." not in parent_xmlid and mod_name:
+        parent_xmlid = f"{mod_name}.{parent_xmlid}"
+
+    parent_root = _resolve_parent_view_root(parent_xmlid, context) if parent_xmlid else None
+    if parent_root is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Parent view '{parent_xmlid}' architecture is unavailable for XPath verification.",
+            finding_id=finding.id,
+        )
+
+    parent_tree = etree.ElementTree(parent_root)
+    verified_expr: str | None = None
+    verified_reason: str = ""
+    for cand_expr, cand_reason in _candidate_xpath_replacements(expr, parent_xmlid):
+        try:
+            matched = parent_tree.xpath(cand_expr)
+            if isinstance(matched, list) and len(matched) >= 1:
+                # For simplified field path fallback, require an unambiguous single match in parent arch
+                if cand_reason.startswith("Simplify brittle container") and len(matched) != 1:
+                    continue
+                verified_expr = cand_expr
+                verified_reason = cand_reason
+                break
+        except Exception:
+            continue
+
+    if verified_expr is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"XPath '{expr}' targets a node removed or restructured in '{parent_xmlid}'; requires manual review.",
+            finding_id=finding.id,
+        )
+
+    tag_span = _find_opening_tag_span(original_text, finding.start_line, "xpath", required_attr="expr")
+    if tag_span is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot locate opening <xpath> tag at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    tag_start, tag_end = tag_span
+    tag_text = original_text[tag_start:tag_end]
+    attr_span = _find_attr_span_in_tag(tag_text, "expr")
+    if attr_span is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Cannot locate expr attribute in <xpath> opening tag.",
+            finding_id=finding.id,
+        )
+
+    raw_attr = tag_text[attr_span[0]:attr_span[1]]
+    eq_idx = raw_attr.find("=")
+    val_part = raw_attr[eq_idx + 1:].strip()
+    quote_char = val_part[0] if val_part and val_part[0] in ("'", '"') else '"'
+    if quote_char == '"' and '"' in verified_expr and "'" not in verified_expr:
+        quote_char = "'"
+    elif quote_char == "'" and "'" in verified_expr and '"' not in verified_expr:
+        quote_char = '"'
+
+    replacement = f"expr={quote_char}{verified_expr}{quote_char}"
+    edit = SourceEdit(
+        start_byte=tag_start + attr_span[0],
+        end_byte=tag_start + attr_span[1],
+        replacement=replacement,
+        description=verified_reason,
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("xpath_remapped_and_verified", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_xml_view_inherit_remap_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remap known renamed Odoo 19 parent view XML IDs in <field name='inherit_id' ref='...'/>."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_field = None
+    for elem in root.iter("field"):
+        if elem.sourceline == finding.start_line and elem.get("name") == "inherit_id":
+            target_field = elem
+            break
+
+    if target_field is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <field name='inherit_id'> found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    old_ref = (target_field.get("ref") or "").strip()
+    if not old_ref or old_ref not in _KNOWN_VIEW_INHERIT_REMAPS:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Missing parent view '{old_ref}' has no known automatic Odoo 19 view remapping.",
+            finding_id=finding.id,
+        )
+
+    new_ref = _KNOWN_VIEW_INHERIT_REMAPS[old_ref]
+    target_index = context.get("target_index")
+    if target_index is not None and not target_index.has_xmlid(new_ref):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Mapped parent view '{new_ref}' is not present in the target index.",
+            finding_id=finding.id,
+        )
+
+    tag_span = _find_opening_tag_span(original_text, finding.start_line, "field", required_attr="ref")
+    if tag_span is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot locate opening <field name='inherit_id'> tag at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    tag_start, tag_end = tag_span
+    tag_text = original_text[tag_start:tag_end]
+    attr_span = _find_attr_span_in_tag(tag_text, "ref")
+    if attr_span is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Cannot locate ref attribute in <field name='inherit_id'> tag.",
+            finding_id=finding.id,
+        )
+
+    raw_attr = tag_text[attr_span[0]:attr_span[1]]
+    quote_char = "'" if "'" in raw_attr and '"' not in raw_attr else '"'
+    replacement = f"ref={quote_char}{new_ref}{quote_char}"
+
+    edit = SourceEdit(
+        start_byte=tag_start + attr_span[0],
+        end_byte=tag_start + attr_span[1],
+        replacement=replacement,
+        description=f"Remap renamed parent view '{old_ref}' to '{new_ref}'",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("view_inherit_id_remapped", "strict_xml_parse_succeeds"),
         required_validators=("xml_strict_parse", "rescan_clears_finding"),
     )

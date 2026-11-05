@@ -24,7 +24,10 @@ from .models import (
     compute_source_digest,
 )
 from .registry import FixerRegistry
-from .rewriters.manifest_version import generate_manifest_version_patch
+from .rewriters.manifest_version import (
+    generate_manifest_dep_remap_patch,
+    generate_manifest_version_patch,
+)
 from .rewriters.py_simple_rewriters import (
     generate_py_field_select_patch,
     generate_py_route_json_patch,
@@ -43,6 +46,8 @@ from .rewriters.xml_chatter_and_cron import (
     generate_xml_cron_numbercall_patch,
     generate_xml_kanban_box_patch,
     generate_xml_search_group_patch,
+    generate_xml_view_inherit_remap_patch,
+    generate_xml_xpath_remap_patch,
 )
 from .rewriters.xml_tree_list import generate_xml_tree_list_patch
 from .atomic import (
@@ -69,6 +74,9 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-SEARCH-GROUP-001", generate_xml_search_group_patch)
     registry.register("XML19-KANBAN-BOX-001", generate_xml_kanban_box_patch)
     registry.register("PY19-ORM-SQL-CONSTRAINTS-001", generate_py_sql_constraints_patch)
+    registry.register("MAN19-DEP-MISSING-001", generate_manifest_dep_remap_patch)
+    registry.register("XML19-VIEW-XPATH-BROKEN-001", generate_xml_xpath_remap_patch)
+    registry.register("XML19-VIEW-INHERIT-MISSING-001", generate_xml_view_inherit_remap_patch)
     return registry
 
 
@@ -83,9 +91,13 @@ class FixEngine:
         self,
         fixer_registry: FixerRegistry | None = None,
         rule_registry: RuleRegistry | None = None,
+        target_index: Any = None,
+        project_context: dict[str, Any] | None = None,
     ) -> None:
         self.fixers = fixer_registry or get_default_fixer_registry()
         self.rules = rule_registry or get_starter_rule_registry()
+        self.target_index = target_index
+        self.project_context = project_context or {}
 
     def propose(
         self,
@@ -140,7 +152,11 @@ class FixEngine:
                 finding_id=finding.id,
             ), None
 
-        plan_or_result = fixer_fn(finding, rule, original_content, {})
+        fixer_ctx = {
+            **self.project_context,
+            "target_index": self.target_index,
+        }
+        plan_or_result = fixer_fn(finding, rule, original_content, fixer_ctx)
         if isinstance(plan_or_result, FixResult):
             return plan_or_result, None
 
@@ -298,6 +314,7 @@ class FixEngine:
 
     def _scan_findings_for_text(self, finding: Finding, text: str) -> list[Finding]:
         scope_str = str(finding.scope.value if hasattr(finding.scope, "value") else finding.scope)
+        mod_name = (finding.metadata or {}).get("module") or "custom"
         file_name = Path(finding.file_path).name
         if file_name in ("__manifest__.py", "__openerp__.py"):
             data = ast.literal_eval(text)
@@ -305,26 +322,32 @@ class FixEngine:
                 raise ValueError("Manifest is not a dict")
             obs_list = ManifestScanner.scan(
                 data,
-                module="custom",
+                module=mod_name,
                 file=finding.file_path,
                 scope=scope_str,
             )
         elif finding.file_path.endswith(".py"):
             obs_list = PythonScanner.scan_text(
                 text,
-                module="custom",
+                module=mod_name,
                 file=finding.file_path,
                 scope=scope_str,
             )
         else:
             obs_list = XmlScanner.scan_text(
                 text,
-                module="custom",
+                module=mod_name,
                 file=finding.file_path,
                 scope=scope_str,
             )
         engine = RuleEngine(self.rules, evaluators=build_starter_evaluator_registry())
-        return engine.evaluate(obs_list, None, source_version=16, target_version=19)
+        return engine.evaluate(
+            obs_list,
+            self.target_index,
+            source_version=16,
+            target_version=19,
+            project_context=self.project_context,
+        )
 
     def _verify_rescan_cleared(
         self,
@@ -335,7 +358,10 @@ class FixEngine:
         """Rescan candidate text to ensure the target finding is resolved and no parse errors arose."""
         try:
             new_findings = self._scan_findings_for_text(finding, candidate_text)
-            if original_content is not None and original_content.count("\n") != candidate_text.count("\n"):
+            if original_content is not None and (
+                original_content.count("\n") != candidate_text.count("\n")
+                or finding.rule_id == "MAN19-DEP-MISSING-001"
+            ):
                 old_findings = self._scan_findings_for_text(finding, original_content)
                 old_rule_count = sum(1 for f in old_findings if f.rule_id == finding.rule_id)
                 new_rule_count = sum(1 for f in new_findings if f.rule_id == finding.rule_id)

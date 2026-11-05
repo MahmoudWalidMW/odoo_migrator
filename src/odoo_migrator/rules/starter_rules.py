@@ -1125,8 +1125,8 @@ MAN19_MISSING_DEPEND = RuleDefinition(
     scopes=(Scope.RUNTIME, Scope.FRESH_INSTALL),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(
         EvidenceRequirement.SOURCE_OBSERVATION,
         EvidenceRequirement.TARGET_MODULE_ABSENT_CERTAIN,
@@ -1248,8 +1248,8 @@ XML19_VIEW_INHERIT_MISSING = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(
         EvidenceRequirement.SOURCE_OBSERVATION,
         EvidenceRequirement.TARGET_XMLID_ABSENT_CERTAIN,
@@ -1280,8 +1280,8 @@ XML19_VIEW_XPATH_BROKEN = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.COMPATIBILITY,
     confidence=Confidence.HIGH,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(
         EvidenceRequirement.SOURCE_OBSERVATION,
         EvidenceRequirement.DIRECT_PARENT_VIEW_AVAILABLE,

@@ -922,7 +922,11 @@ def handle_fix(args: argparse.Namespace) -> int:
         project_context=project_context,
     )
 
-    engine = FixEngine(rule_registry=rules)
+    engine = FixEngine(
+        rule_registry=rules,
+        target_index=resolved_target_index,
+        project_context=project_context,
+    )
     results, accounting = engine.run(
         findings,
         safe=args.safe,

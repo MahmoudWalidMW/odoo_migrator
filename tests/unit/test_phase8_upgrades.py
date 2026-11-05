@@ -445,6 +445,58 @@ def test_all_new_safe_fixers_apply_and_clear_findings(tmp_path: Path, rule_engin
     assert "numbercall" not in fixed_xml
 
 
+def test_target_verified_xpath_and_dependency_remaps(
+    tmp_path: Path,
+    rule_engine: RuleEngine,
+    complete_rich_target_index: TargetSourceIndex,
+):
+    """Verify automatic remapping of merged dependencies, renamed parent views, and broken XPaths."""
+    fix_engine = FixEngine(target_index=complete_rich_target_index)
+
+    # 1. MAN19-DEP-MISSING-001: hr_contract deduplicated when hr is present
+    man_file = tmp_path / "__manifest__.py"
+    man_file.write_text(
+        "{\n    'name': 'HR Test',\n    'version': '19.0.1.0.0',\n    'depends': [\n        'base',\n        'hr_contract',\n    ],\n}\n",
+        encoding="utf-8",
+    )
+    # Add 'hr' to target index modules
+    from odoo_migrator.target_index.models import SourceOrigin, TargetModuleInfo
+    complete_rich_target_index.data.modules["hr"] = TargetModuleInfo(
+        "hr", SourceOrigin.COMMUNITY, "hr/__manifest__.py"
+    )
+    man_obs = ManifestScanner.scan(eval(man_file.read_text()), "custom", str(man_file), "runtime")
+    man_findings = rule_engine.evaluate(man_obs, complete_rich_target_index, 16, 19)
+    assert len(man_findings) == 1
+    res_man = fix_engine.apply(man_findings[0], allow_dirty=True)
+    assert res_man.status == FixStatus.APPLIED
+    assert "'hr'" in man_file.read_text(encoding="utf-8")
+    assert "'hr_contract'" not in man_file.read_text(encoding="utf-8")
+
+    # 2. XML19-VIEW-XPATH-BROKEN-001: simplify brittle container path when field exists in parent view
+    xml_file = tmp_path / "partner_ext.xml"
+    xml_file.write_text(
+        "<odoo>\n"
+        "    <record id='view_partner_ext' model='ir.ui.view'>\n"
+        "        <field name='name'>res.partner.ext</field>\n"
+        "        <field name='model'>res.partner</field>\n"
+        "        <field name='inherit_id' ref='base.view_partner_form'/>\n"
+        "        <field name='arch' type='xml'>\n"
+        "            <xpath expr=\"//group[@id='old_header']/field[@name='email']\" position='after'>\n"
+        "                <field name='phone'/>\n"
+        "            </xpath>\n"
+        "        </field>\n"
+        "    </record>\n"
+        "</odoo>\n",
+        encoding="utf-8",
+    )
+    xml_obs = XmlScanner.scan_text(xml_file.read_text(encoding="utf-8"), "custom", str(xml_file), "runtime")
+    xml_findings = rule_engine.evaluate(xml_obs, complete_rich_target_index, 16, 19)
+    assert len(xml_findings) == 1
+    res_xml = fix_engine.apply(xml_findings[0], allow_dirty=True)
+    assert res_xml.status == FixStatus.APPLIED
+    assert 'expr="//field[@name=\'email\']"' in xml_file.read_text(encoding="utf-8")
+
+
 def test_complex_dynamic_attrs_skipped_ambiguous(tmp_path: Path, rule_engine: RuleEngine):
     """Complex attrs referencing dynamic symbols (e.g. uid or parent.) must return SKIPPED_AMBIGUOUS."""
     fix_engine = FixEngine()
