@@ -74,7 +74,19 @@ def classify_file(
 
     # 5. Vendor files
     is_vendor_dir = any(
-        p in ("vendor", "node_modules", "dist", "build") for p in parts
+        p in (
+            "vendor",
+            "node_modules",
+            "dist",
+            "build",
+            "jquery-validation",
+            "jquery",
+            "bootstrap",
+            "select2",
+            "fontawesome",
+        )
+        or p.startswith(("jquery-", "bootstrap-", "select2-"))
+        for p in parts
     ) or ("static" in parts and "lib" in parts) or ("lib" in parts)
 
     is_minified = file_name.endswith((".min.js", ".min.css"))

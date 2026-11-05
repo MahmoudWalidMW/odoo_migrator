@@ -37,7 +37,7 @@ class XmlScanner:
             if node.tag != "field" and ("attrs" in a or "states" in a): add("XML_ELEMENT",node,{"tag":node.tag,"attrs":a.get("attrs"),"states":a.get("states")})
             if node.tag == "div" and "oe_chatter" in (a.get("class") or "").split():
                 add("VIEW_CHATTER", node, {"class": a.get("class")})
-            if node.tag == "group" and any(p.tag == "search" for p in node.iterancestors()):
+            if node.tag == "group" and ("expand" in a or "string" in a) and any(p.tag == "search" for p in node.iterancestors()):
                 add("SEARCH_GROUP", node, {"expand": a.get("expand"), "string": a.get("string")})
             if a.get("t-name") == "kanban-box":
                 add("KANBAN_TEMPLATE", node, {"tag": node.tag, "t-name": "kanban-box"})

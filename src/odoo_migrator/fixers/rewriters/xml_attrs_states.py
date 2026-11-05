@@ -205,6 +205,8 @@ def _convert_single_leaf(leaf: Any) -> str | None:
     if norm_op not in ("==", "!=", "<", "<=", ">", ">=", "in", "not in"):
         return None
 
+    if norm_op in ("in", "not in") and isinstance(rhs, str):
+        rhs = (rhs,)
     rhs_str = _format_rhs_literal(rhs)
     if rhs_str is None:
         return None
@@ -213,6 +215,43 @@ def _convert_single_leaf(leaf: Any) -> str | None:
 
     xml_op = "&lt;" if norm_op == "<" else "&lt;=" if norm_op == "<=" else norm_op
     return f"{field_name} {xml_op} {rhs_str}"
+
+
+def _parse_prefix_domain(tokens: list[Any], idx: int) -> tuple[str, str, int] | None:
+    """Parse one prefix domain sub-expression starting at idx; returns (expr, top_op, next_idx)."""
+    if idx >= len(tokens):
+        return None
+    tok = tokens[idx]
+    if isinstance(tok, str):
+        if tok == "!":
+            sub = _parse_prefix_domain(tokens, idx + 1)
+            if sub is None:
+                return None
+            sub_expr, sub_op, next_idx = sub
+            if sub_op in ("and", "or"):
+                return f"not ({sub_expr})", "not", next_idx
+            return f"not ({sub_expr})", "not", next_idx
+        if tok in ("&", "|"):
+            left = _parse_prefix_domain(tokens, idx + 1)
+            if left is None:
+                return None
+            left_expr, left_op, idx2 = left
+            right = _parse_prefix_domain(tokens, idx2)
+            if right is None:
+                return None
+            right_expr, right_op, idx3 = right
+            join_word = "or" if tok == "|" else "and"
+            if left_op in ("and", "or") and left_op != join_word:
+                left_expr = f"({left_expr})"
+            if right_op in ("and", "or") and right_op != join_word:
+                right_expr = f"({right_expr})"
+            return f"{left_expr} {join_word} {right_expr}", join_word, idx3
+        return None
+
+    leaf_str = _convert_single_leaf(tok)
+    if leaf_str is None:
+        return None
+    return leaf_str, "leaf", idx + 1
 
 
 def _convert_domain_to_expr(val: Any) -> str | None:
@@ -225,34 +264,23 @@ def _convert_domain_to_expr(val: Any) -> str | None:
     if len(val) == 0:
         return "False"
 
-    operators = [item for item in val if isinstance(item, str)]
-    leaves = [item for item in val if not isinstance(item, str)]
-
-    if not leaves or len(operators) + len(leaves) != len(val):
-        return None
-
-    if any(op not in ("&", "|") for op in operators):
-        return None
-
-    # Only auto-convert uniform '&' (or implicit '&') or uniform '|' with exact prefix count
-    if operators:
-        if len(set(operators)) > 1:
+    parts: list[tuple[str, str]] = []
+    idx = 0
+    while idx < len(val):
+        parsed = _parse_prefix_domain(val, idx)
+        if parsed is None:
             return None
-        if len(operators) != len(leaves) - 1:
-            return None
-        # Ensure all operators precede leaves or are valid uniform binary chain
-        join_op = " or " if operators[0] == "|" else " and "
-    else:
-        join_op = " and "
+        expr_str, top_op, idx = parsed
+        parts.append((expr_str, top_op))
 
-    converted_leaves = []
-    for leaf in leaves:
-        c_leaf = _convert_single_leaf(leaf)
-        if c_leaf is None:
-            return None
-        converted_leaves.append(c_leaf)
+    if len(parts) == 1:
+        return parts[0][0]
 
-    return join_op.join(converted_leaves)
+    formatted_parts = [
+        f"({expr_str})" if top_op == "or" else expr_str
+        for expr_str, top_op in parts
+    ]
+    return " and ".join(formatted_parts)
 
 
 def generate_xml_attrs_patch(
@@ -319,35 +347,6 @@ def generate_xml_attrs_patch(
             finding_id=finding.id,
         )
 
-    inline_parts: list[str] = []
-    for k, v in attrs_dict.items():
-        if k not in _ALLOWED_ATTR_KEYS:
-            return FixResult(
-                rule_id=rule.rule_id,
-                file_path=finding.file_path,
-                status=FixStatus.SKIPPED_AMBIGUOUS,
-                reason=f"Unsupported key '{k}' in attrs dictionary.",
-                finding_id=finding.id,
-            )
-        if target_elem.get(k) is not None:
-            return FixResult(
-                rule_id=rule.rule_id,
-                file_path=finding.file_path,
-                status=FixStatus.SKIPPED_AMBIGUOUS,
-                reason=f"Element already defines inline attribute '{k}' alongside attrs.",
-                finding_id=finding.id,
-            )
-        expr = _convert_domain_to_expr(v)
-        if expr is None:
-            return FixResult(
-                rule_id=rule.rule_id,
-                file_path=finding.file_path,
-                status=FixStatus.SKIPPED_AMBIGUOUS,
-                reason=f"Domain for '{k}' in attrs is too complex for mechanical conversion.",
-                finding_id=finding.id,
-            )
-        inline_parts.append(f'{k}="{expr}"')
-
     tag_span = _find_opening_tag_span(original_text, finding.start_line, target_elem.tag, required_attr="attrs")
     if tag_span is None:
         return FixResult(
@@ -370,20 +369,95 @@ def generate_xml_attrs_patch(
             finding_id=finding.id,
         )
 
-    replacement = " ".join(inline_parts)
-    edit = SourceEdit(
-        start_byte=tag_start + attr_span[0],
-        end_byte=tag_start + attr_span[1],
-        replacement=replacement,
-        description=f"Convert attrs to inline attributes: {replacement}",
-    )
+    inline_parts: list[str] = []
+    merged_edits: list[SourceEdit] = []
+    for k, v in attrs_dict.items():
+        if k not in _ALLOWED_ATTR_KEYS:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason=f"Unsupported key '{k}' in attrs dictionary.",
+                finding_id=finding.id,
+            )
+        expr = _convert_domain_to_expr(v)
+        if expr is None:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason=f"Domain for '{k}' in attrs is too complex for mechanical conversion.",
+                finding_id=finding.id,
+            )
+        existing_val = target_elem.get(k)
+        if existing_val is not None:
+            existing_span = _find_attr_span_in_tag(tag_text, k)
+            if existing_span is None or '"' in existing_val:
+                return FixResult(
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    status=FixStatus.SKIPPED_AMBIGUOUS,
+                    reason=f"Element already defines inline attribute '{k}' alongside attrs.",
+                    finding_id=finding.id,
+                )
+            existing_clean = (
+                existing_val.strip()
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+            )
+            if existing_clean in ("0", "False", "false", ""):
+                combined_expr = expr
+            elif existing_clean in ("1", "True", "true"):
+                combined_expr = "True"
+            else:
+                combined_expr = f"({existing_clean}) or ({expr})"
+            merged_edits.append(
+                SourceEdit(
+                    start_byte=tag_start + existing_span[0],
+                    end_byte=tag_start + existing_span[1],
+                    replacement=f'{k}="{combined_expr}"',
+                    description=f"Merge attrs['{k}'] into existing {k} attribute",
+                )
+            )
+        else:
+            inline_parts.append(f'{k}="{expr}"')
+
+    if inline_parts:
+        replacement = " ".join(inline_parts)
+        edits = tuple(
+            merged_edits
+            + [
+                SourceEdit(
+                    start_byte=tag_start + attr_span[0],
+                    end_byte=tag_start + attr_span[1],
+                    replacement=replacement,
+                    description=f"Convert attrs to inline attributes: {replacement}",
+                )
+            ]
+        )
+    else:
+        rm_start = attr_span[0]
+        while rm_start > 0 and tag_text[rm_start - 1] in (" ", "\t"):
+            rm_start -= 1
+        edits = tuple(
+            merged_edits
+            + [
+                SourceEdit(
+                    start_byte=tag_start + rm_start,
+                    end_byte=tag_start + attr_span[1],
+                    replacement="",
+                    description="Remove merged attrs attribute",
+                )
+            ]
+        )
 
     return PatchPlan(
         finding_id=finding.id,
         rule_id=rule.rule_id,
         file_path=finding.file_path,
         source_digest=compute_source_digest(original_text),
-        edits=(edit,),
+        edits=edits,
         expected_postconditions=("attrs_converted_to_inline", "strict_xml_parse_succeeds"),
         required_validators=("xml_strict_parse", "rescan_clears_finding"),
     )

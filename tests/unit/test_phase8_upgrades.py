@@ -337,13 +337,14 @@ def test_all_new_safe_fixers_apply_and_clear_findings(tmp_path: Path, rule_engin
     assert res_man.status == FixStatus.APPLIED
     assert "'19.0.2.1.0'" in man_file.read_text(encoding="utf-8")
 
-    # 2. PY19-HTTP-ROUTE-JSON-001 & PY16-FIELD-PARAM-SELECT-001 & PY18-ACT-VIEW-MODE-TREE-001
+    # 2. PY19-HTTP-ROUTE-JSON-001 & PY16-FIELD-PARAM-SELECT-001 & PY18-ACT-VIEW-MODE-TREE-001 & PY19-ORM-SQL-CONSTRAINTS-001
     py_file = tmp_path / "models.py"
     py_file.write_text(
         "from odoo import fields, http, models\n\n"
         "class MyModel(models.Model):\n"
         "    _name = 'my.model'\n"
-        "    code = fields.Char(string='Code', select=True)\n\n"
+        "    code = fields.Char(string='Code', select=True)\n"
+        "    _sql_constraints = [('code_uniq', 'unique(code)', 'Code must be unique!')]\n\n"
         "    def action_open(self):\n"
         "        return {'type': 'ir.actions.act_window', 'view_mode': 'tree,form'}\n\n"
         "class MyCtrl(http.Controller):\n"
@@ -359,16 +360,17 @@ def test_all_new_safe_fixers_apply_and_clear_findings(tmp_path: Path, rule_engin
         for o in py_obs
     ]
     py_findings = rule_engine.evaluate(py_obs_abs, None, 16, 19)
-    assert len(py_findings) == 3
+    assert len(py_findings) == 4
     results, acc = fix_engine.run(py_findings, safe=True, allow_dirty=True)
-    assert acc.patches_applied == 3
+    assert acc.patches_applied == 4
     fixed_py = py_file.read_text(encoding="utf-8")
     assert "index=True" in fixed_py
+    assert "_code_uniq = models.Constraint('unique(code)', 'Code must be unique!')" in fixed_py
     assert "'view_mode': 'list,form'" in fixed_py
     assert "type='jsonrpc'" in fixed_py
 
     # 3. XML18-ACT-VIEW-MODE-TREE-001, XML17-VIEW-STATES-001, XML17-VIEW-ATTRS-001,
-    #    XML18-VIEW-CHATTER-001, XML19-CRON-NUMBERCALL-001
+    #    XML18-VIEW-CHATTER-001, XML19-CRON-NUMBERCALL-001, XML19-SEARCH-GROUP-001, XML19-KANBAN-BOX-001
     xml_file = tmp_path / "views.xml"
     xml_file.write_text(
         "<?xml version='1.0' encoding='utf-8'?>\n"
@@ -387,13 +389,37 @@ def test_all_new_safe_fixers_apply_and_clear_findings(tmp_path: Path, rule_engin
         "                    <button name='act_confirm' type='object' states='draft,sent'/>\n"
         "                </header>\n"
         "                <sheet>\n"
-        "                    <field name='phone' attrs=\"{'invisible': [('is_company', '=', False)], 'required': [('state', '=', 'open')]}\"/>\n"
+        "                    <field name='phone' attrs=\"{'invisible': ['|', '&amp;', ('is_company', '=', False), ('state', 'in', ('draft')), ('active', '=', False)], 'required': [('state', '=', 'open')]}\"/>\n"
         "                </sheet>\n"
         "                <div class=\"oe_chatter\">\n"
         "                    <field name=\"message_follower_ids\"/>\n"
         "                    <field name=\"message_ids\"/>\n"
         "                </div>\n"
         "            </form>\n"
+        "        </field>\n"
+        "    </record>\n"
+        "    <record id='view_test_search' model='ir.ui.view'>\n"
+        "        <field name='name'>res.partner.search</field>\n"
+        "        <field name='model'>res.partner</field>\n"
+        "        <field name='arch' type='xml'>\n"
+        "            <search>\n"
+        "                <group expand='0' string='Group By'>\n"
+        "                    <filter name='group_company' context=\"{'group_by': 'company_id'}\"/>\n"
+        "                </group>\n"
+        "            </search>\n"
+        "        </field>\n"
+        "    </record>\n"
+        "    <record id='view_test_kanban' model='ir.ui.view'>\n"
+        "        <field name='name'>res.partner.kanban</field>\n"
+        "        <field name='model'>res.partner</field>\n"
+        "        <field name='arch' type='xml'>\n"
+        "            <kanban>\n"
+        "                <templates>\n"
+        "                    <t t-name=\"kanban-box\">\n"
+        "                        <div><field name=\"name\"/></div>\n"
+        "                    </t>\n"
+        "                </templates>\n"
+        "            </kanban>\n"
         "        </field>\n"
         "    </record>\n"
         "    <record id='cron_test' model='ir.cron'>\n"
@@ -406,14 +432,16 @@ def test_all_new_safe_fixers_apply_and_clear_findings(tmp_path: Path, rule_engin
     )
     xml_obs = XmlScanner.scan_text(xml_file.read_text(encoding="utf-8"), "custom", str(xml_file), "runtime")
     xml_findings = rule_engine.evaluate(xml_obs, None, 16, 19)
-    assert len(xml_findings) == 5
+    assert len(xml_findings) == 7
     xml_results, xml_acc = fix_engine.run(xml_findings, safe=True, allow_dirty=True)
-    assert xml_acc.patches_applied == 5
+    assert xml_acc.patches_applied == 7
     fixed_xml = xml_file.read_text(encoding="utf-8")
     assert "<field name='view_mode'>list,kanban,form</field>" in fixed_xml
     assert "invisible=\"state not in ('draft', 'sent')\"" in fixed_xml
-    assert "invisible=\"is_company == False\" required=\"state == 'open'\"" in fixed_xml
+    assert "invisible=\"(is_company == False and state in ('draft',)) or active == False\" required=\"state == 'open'\"" in fixed_xml
     assert "<chatter/>" in fixed_xml
+    assert "<group>" in fixed_xml and "expand=" not in fixed_xml
+    assert "t-name=\"card\"" in fixed_xml
     assert "numbercall" not in fixed_xml
 
 

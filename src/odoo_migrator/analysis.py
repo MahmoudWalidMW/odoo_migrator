@@ -101,45 +101,32 @@ _INDEX_MEM_CACHE: dict[tuple[str, float, str, str], TargetSourceIndex] = {}
 
 def resolve_configured_target_index(config: Config) -> TargetSourceIndex | None:
     """Resolve TargetSourceIndex from configured paths or local index cache."""
+    if not config.target.community_path:
+        return None
     cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
-    c_str = str(Path(config.target.community_path).resolve()) if config.target.community_path else ""
+    c_str = str(Path(config.target.community_path).resolve())
     e_str = str(Path(config.target.enterprise_path).resolve()) if config.target.enterprise_path else ""
 
-    if config.target.community_path:
-        c_path = Path(config.target.community_path)
-        e_path = Path(config.target.enterprise_path) if config.target.enterprise_path else None
-        if c_path.exists() and c_path.is_dir():
-            valid_e_path = e_path if (e_path and e_path.exists() and e_path.is_dir()) else None
-            mtime = cache_path.stat().st_mtime if cache_path.exists() else 0.0
-            mem_key = (str(cache_path), mtime, c_str, e_str)
-            if mem_key in _INDEX_MEM_CACHE:
-                return _INDEX_MEM_CACHE[mem_key]
-            try:
-                idx = build_target_index(
-                    community_root=c_path,
-                    enterprise_root=valid_e_path,
-                    cache_path=cache_path,
-                    force_rebuild=False,
-                    is_complete_target=valid_e_path is not None,
-                )
-                _INDEX_MEM_CACHE[mem_key] = idx
-                return idx
-            except Exception:
-                pass
-
-    if cache_path.exists():
+    c_path = Path(config.target.community_path)
+    e_path = Path(config.target.enterprise_path) if config.target.enterprise_path else None
+    if c_path.exists() and c_path.is_dir():
+        valid_e_path = e_path if (e_path and e_path.exists() and e_path.is_dir()) else None
+        mtime = cache_path.stat().st_mtime if cache_path.exists() else 0.0
+        mem_key = (str(cache_path), mtime, c_str, e_str)
+        if mem_key in _INDEX_MEM_CACHE:
+            return _INDEX_MEM_CACHE[mem_key]
         try:
-            mtime = cache_path.stat().st_mtime
-            mem_key = (str(cache_path), mtime, "", "")
-            if mem_key in _INDEX_MEM_CACHE:
-                return _INDEX_MEM_CACHE[mem_key]
-            cached_data = load_index_cache(cache_path)
-            if cached_data:
-                idx = TargetSourceIndex(cached_data)
-                _INDEX_MEM_CACHE[mem_key] = idx
-                return idx
+            idx = build_target_index(
+                community_root=c_path,
+                enterprise_root=valid_e_path,
+                cache_path=cache_path,
+                force_rebuild=False,
+                is_complete_target=valid_e_path is not None,
+            )
+            _INDEX_MEM_CACHE[mem_key] = idx
+            return idx
         except Exception:
-            return None
+            pass
     return None
 
 

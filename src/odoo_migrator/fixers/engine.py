@@ -28,6 +28,7 @@ from .rewriters.manifest_version import generate_manifest_version_patch
 from .rewriters.py_simple_rewriters import (
     generate_py_field_select_patch,
     generate_py_route_json_patch,
+    generate_py_sql_constraints_patch,
 )
 from .rewriters.view_mode_tree_list import (
     generate_py_act_view_mode_patch,
@@ -40,6 +41,8 @@ from .rewriters.xml_attrs_states import (
 from .rewriters.xml_chatter_and_cron import (
     generate_xml_chatter_patch,
     generate_xml_cron_numbercall_patch,
+    generate_xml_kanban_box_patch,
+    generate_xml_search_group_patch,
 )
 from .rewriters.xml_tree_list import generate_xml_tree_list_patch
 from .atomic import (
@@ -63,6 +66,9 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML17-VIEW-ATTRS-001", generate_xml_attrs_patch)
     registry.register("XML18-VIEW-CHATTER-001", generate_xml_chatter_patch)
     registry.register("XML19-CRON-NUMBERCALL-001", generate_xml_cron_numbercall_patch)
+    registry.register("XML19-SEARCH-GROUP-001", generate_xml_search_group_patch)
+    registry.register("XML19-KANBAN-BOX-001", generate_xml_kanban_box_patch)
+    registry.register("PY19-ORM-SQL-CONSTRAINTS-001", generate_py_sql_constraints_patch)
     return registry
 
 

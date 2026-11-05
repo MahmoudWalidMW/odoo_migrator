@@ -262,11 +262,11 @@ def test_failure_non_git_refusal_without_allow_dirty(tmp_path: Path, fix_engine:
 
 
 def test_failure_unsupported_rule_rejected(tmp_path: Path, fix_engine: FixEngine):
-    """Non-allowlisted rule (e.g. XML19-SEARCH-GROUP-001) is rejected even if user asks --safe."""
-    file = tmp_path / "view.xml"
-    original = b"<odoo><search><group><filter name='g'/></group></search></odoo>\n"
+    """Non-allowlisted rule (e.g. PY17-ORM-NAME-GET-001) is rejected even if user asks --safe."""
+    file = tmp_path / "model.py"
+    original = b"class Partner:\n    def name_get(self):\n        return []\n"
     file.write_bytes(original)
-    finding = make_finding(str(file), line=1, rule_id="XML19-SEARCH-GROUP-001")
+    finding = make_finding(str(file), line=2, rule_id="PY17-ORM-NAME-GET-001")
 
     result = fix_engine.apply(finding, allow_dirty=True)
     assert result.status in (FixStatus.SKIPPED_UNSAFE, FixStatus.SKIPPED_NOT_ALLOWLISTED)

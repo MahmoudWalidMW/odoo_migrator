@@ -1,4 +1,4 @@
-"""Strict, source-preserving rewriters for XML18-VIEW-CHATTER-001 and XML19-CRON-NUMBERCALL-001."""
+"""Strict, source-preserving rewriters for XML18-VIEW-CHATTER-001, XML19-CRON-NUMBERCALL-001, XML19-SEARCH-GROUP-001, and XML19-KANBAN-BOX-001."""
 
 import re
 from typing import Any
@@ -7,6 +7,7 @@ from lxml import etree
 from odoo_migrator.domain.finding import Finding
 from odoo_migrator.rules.registry import RuleDefinition
 from ..models import FixResult, FixStatus, PatchPlan, SourceEdit, compute_source_digest
+from .xml_attrs_states import _find_attr_span_in_tag, _find_opening_tag_span
 
 _STANDARD_CHATTER_FIELDS = {"message_follower_ids", "activity_ids", "message_ids"}
 
@@ -230,5 +231,170 @@ def generate_xml_cron_numbercall_patch(
         source_digest=compute_source_digest(original_text),
         edits=(edit,),
         expected_postconditions=("cron_numbercall_removed", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_xml_search_group_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remove unsupported expand/string attributes from <group> inside <search> views."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_group = None
+    for elem in root.iter("group"):
+        if (
+            elem.sourceline == finding.start_line
+            and ("expand" in elem.attrib or "string" in elem.attrib)
+            and any(p.tag == "search" for p in elem.iterancestors())
+        ):
+            target_group = elem
+            break
+
+    if target_group is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <group> with expand/string inside <search> found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    tag_span = _find_opening_tag_span(original_text, finding.start_line, "group")
+    if tag_span is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot locate opening <group> tag at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    tag_start, tag_end = tag_span
+    tag_text = original_text[tag_start:tag_end]
+    new_tag = re.sub(
+        r"\s+\b(?:expand|string)\s*=\s*(?:\"[^\"]*\"|'[^']*')",
+        "",
+        tag_text,
+        flags=re.DOTALL,
+    )
+    if new_tag == tag_text:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Cannot locate expand or string attribute in <group> opening tag.",
+            finding_id=finding.id,
+        )
+
+    edit = SourceEdit(
+        start_byte=tag_start,
+        end_byte=tag_end,
+        replacement=new_tag,
+        description="Remove legacy expand/string attributes from <search><group>",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("search_group_attrs_removed", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_xml_kanban_box_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Rename Kanban template t-name='kanban-box' to t-name='card'."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_elem = None
+    for elem in root.iter():
+        if (
+            isinstance(elem.tag, str)
+            and elem.sourceline == finding.start_line
+            and elem.get("t-name") == "kanban-box"
+        ):
+            target_elem = elem
+            break
+
+    if target_elem is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No element with t-name='kanban-box' found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    tag_span = _find_opening_tag_span(original_text, finding.start_line, target_elem.tag, required_attr="t-name")
+    if tag_span is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot locate opening <{target_elem.tag}> tag at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    tag_start, tag_end = tag_span
+    tag_text = original_text[tag_start:tag_end]
+    attr_span = _find_attr_span_in_tag(tag_text, "t-name")
+    if attr_span is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Cannot locate t-name attribute in opening tag.",
+            finding_id=finding.id,
+        )
+
+    raw_attr = tag_text[attr_span[0]:attr_span[1]]
+    quote_char = "'" if "'" in raw_attr and '"' not in raw_attr else '"'
+    replacement = f"t-name={quote_char}card{quote_char}"
+
+    edit = SourceEdit(
+        start_byte=tag_start + attr_span[0],
+        end_byte=tag_start + attr_span[1],
+        replacement=replacement,
+        description="Rename Kanban template t-name='kanban-box' to t-name='card'",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("kanban_box_renamed_to_card", "strict_xml_parse_succeeds"),
         required_validators=("xml_strict_parse", "rescan_clears_finding"),
     )
