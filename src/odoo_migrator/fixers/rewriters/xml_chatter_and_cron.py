@@ -478,9 +478,45 @@ def _candidate_xpath_replacements(expr: str, parent_xmlid: str) -> list[tuple[st
                 f"Normalize same-module action button reference in {parent_xmlid}",
             ))
 
-    # 5. Direct field path fallback when an intermediate layout group/sheet wrapper changed in Odoo 19
+    # 5. Known Odoo 19 standard view field renames (verified against target parent view)
+    _VIEW_FIELD_RENAMES = (
+        ("ref", "memo", "account."),
+        ("group_id", "plan_id", "analytic."),
+    )
+    for old_fname, new_fname, view_prefix in _VIEW_FIELD_RENAMES:
+        if parent_xmlid.startswith(view_prefix) and (
+            f"@name='{old_fname}'" in expr or f'@name="{old_fname}"' in expr
+        ):
+            remapped_f = expr_list.replace(
+                f"@name='{old_fname}'", f"@name='{new_fname}'"
+            ).replace(
+                f'@name="{old_fname}"', f'@name="{new_fname}"'
+            )
+            if remapped_f != expr:
+                candidates.append((
+                    remapped_f,
+                    f"Remap renamed view field '{old_fname}' to '{new_fname}' in {parent_xmlid}",
+                ))
+
+    # 6. Relax direct child /field[@name=...] to descendant //field[@name=...] when wrapped in a <div> in Odoo 19
+    if "/field[@name=" in expr_list and not expr_list.startswith("//field[@name="):
+        relaxed_desc = re.sub(r"(?<!/)/field(\[@name=)", r"//field\1", expr_list)
+        if relaxed_desc != expr_list:
+            candidates.append((
+                relaxed_desc,
+                f"Relax direct child field selector to descendant selector {relaxed_desc}",
+            ))
+
+    # 7. Direct field path fallback when an intermediate layout group/sheet wrapper changed in Odoo 19
     field_tail_match = re.match(r"^(?:/.+)/(field\[@name=(?:'[^']+'|\"[^\"]+\")\])$", expr)
     if field_tail_match and "/tree" not in expr and "/list" not in expr and "/form" not in expr:
+        if "sheet" in expr:
+            sheet_field_expr = f"//sheet//{field_tail_match.group(1)}"
+            if sheet_field_expr != expr:
+                candidates.append((
+                    sheet_field_expr,
+                    f"Simplify brittle container path to sheet-scoped field selector {sheet_field_expr}",
+                ))
         short_field_expr = f"//{field_tail_match.group(1)}"
         if short_field_expr != expr:
             candidates.append((

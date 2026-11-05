@@ -35,6 +35,9 @@ class XmlScanner:
             if node.tag == "xpath": add("XPATH",node,{"selector":a.get("expr"),"position":a.get("position")})
             if node.tag in {"form","list","tree","search"}: add("VIEW_NODE",node,{"tag":node.tag})
             if node.tag != "field" and ("attrs" in a or "states" in a): add("XML_ELEMENT",node,{"tag":node.tag,"attrs":a.get("attrs"),"states":a.get("states")})
+            if node.tag == "attribute" and a.get("name") in ("attrs", "states") and (node.text or "").strip():
+                attr_kind = a.get("name")
+                add("XML_ELEMENT", node, {"tag": "attribute", "attrs": (node.text or "").strip() if attr_kind == "attrs" else None, "states": (node.text or "").strip() if attr_kind == "states" else None})
             if node.tag == "div" and "oe_chatter" in (a.get("class") or "").split():
                 add("VIEW_CHATTER", node, {"class": a.get("class")})
             if node.tag == "group" and ("expand" in a or "string" in a) and any(p.tag == "search" for p in node.iterancestors()):

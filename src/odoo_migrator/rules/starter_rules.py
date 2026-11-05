@@ -313,13 +313,19 @@ def _eval_manifest_missing_dep(
     if not missing_deps:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="All dependencies exist in target index.")
 
+    from odoo_migrator.fixers.rewriters.manifest_version import _KNOWN_MODULE_REMAPS as _MERGED_MODULE_REMAPS
+
     items = []
     for dep in missing_deps:
+        mapped_dep = _MERGED_MODULE_REMAPS.get(dep)
+        can_auto_remap = bool(mapped_dep and target_index.has_module(mapped_dep))
         items.append({
             "key": dep,
             "dependency": dep,
             "reason": f"Manifest depends on absent module '{dep}'.",
             "message": f"Module dependency '{dep}' in __manifest__.py does not exist in target Odoo 19 source index.",
+            "fix_policy": FixPolicy.SAFE_AUTO if can_auto_remap else FixPolicy.MANUAL,
+            "fix_risk": FixRisk.MECHANICAL if can_auto_remap else FixRisk.SEMANTIC,
             "evidence": [
                 Evidence(
                     evidence_type=EvidenceType.TARGET_SOURCE,
@@ -451,6 +457,9 @@ def _eval_view_inherit_missing(
         {**context, "xmlid": parent_xmlid},
     )
     if res.state is EvidenceState.SATISFIED:
+        from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _KNOWN_VIEW_INHERIT_REMAPS
+        mapped_view = _KNOWN_VIEW_INHERIT_REMAPS.get(parent_xmlid)
+        can_auto_remap = bool(mapped_view and target_index is not None and target_index.has_xmlid(mapped_view))
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason=f"Inherited view references missing parent XML ID '{parent_xmlid}'.",
@@ -463,6 +472,10 @@ def _eval_view_inherit_missing(
                 ),
                 res,
             ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO if can_auto_remap else FixPolicy.MANUAL,
+                "fix_risk": FixRisk.MECHANICAL if can_auto_remap else FixRisk.SEMANTIC,
+            },
         )
     if res.state is EvidenceState.UNKNOWN:
         return RuleEvaluationResult(
@@ -555,6 +568,18 @@ def _eval_view_xpath_broken(
         )
 
     if isinstance(matched, list) and len(matched) == 0:
+        from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _candidate_xpath_replacements
+        can_auto_remap = False
+        for cand_expr, cand_reason in _candidate_xpath_replacements(selector, parent_xmlid):
+            try:
+                cand_matched = tree.xpath(cand_expr)
+                if isinstance(cand_matched, list) and len(cand_matched) >= 1:
+                    if cand_reason.startswith("Simplify brittle container") and len(cand_matched) != 1:
+                        continue
+                    can_auto_remap = True
+                    break
+            except Exception:
+                continue
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason=f"XPath '{selector}' matches 0 nodes in direct parent view '{parent_xmlid}'.",
@@ -567,6 +592,10 @@ def _eval_view_xpath_broken(
                 ),
                 res,
             ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO if can_auto_remap else FixPolicy.MANUAL,
+                "fix_risk": FixRisk.MECHANICAL if can_auto_remap else FixRisk.SEMANTIC,
+            },
         )
 
     return RuleEvaluationResult(
@@ -621,6 +650,12 @@ def _eval_model_inherit_missing(
             unknown_res = res
 
     if missing_models:
+        from odoo_migrator.fixers.rewriters.py_simple_rewriters import KNOWN_ODOO19_MODEL_RENAMES
+        can_auto_remap = all(
+            m in KNOWN_ODOO19_MODEL_RENAMES
+            and (target_index is None or target_index.has_model(KNOWN_ODOO19_MODEL_RENAMES[m]))
+            for m in missing_models
+        )
         first_missing = missing_models[0]
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
@@ -639,6 +674,10 @@ def _eval_model_inherit_missing(
                     details={"missing_models": missing_models},
                 ),
             ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO if can_auto_remap else FixPolicy.MANUAL,
+                "fix_risk": FixRisk.MECHANICAL if can_auto_remap else FixRisk.SEMANTIC,
+            },
         )
 
     if unknown_res is not None:
@@ -972,8 +1011,8 @@ PY19_OSV_IMPORT = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.DEPRECATION,
     confidence=Confidence.HIGH,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.CONTEXTUAL,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="osv_import",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -1312,8 +1351,8 @@ PY19_MODEL_INHERIT_MISSING = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(
         EvidenceRequirement.SOURCE_OBSERVATION,
         EvidenceRequirement.TARGET_MODEL_ABSENT_CERTAIN,
@@ -1516,8 +1555,8 @@ PY17_ORM_NAME_GET = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BEHAVIOR,
     confidence=Confidence.HIGH,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="py_name_get",
     lifecycle=RuleLifecycle.PROMOTED,

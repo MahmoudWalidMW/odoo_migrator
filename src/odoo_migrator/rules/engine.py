@@ -84,10 +84,16 @@ class RuleEngine:
                     else:
                         findings.append(self._create_finding(rule, observation, result))
 
-        return sorted(
+        seen_fps: set[str] = set()
+        deduped_findings: list[Finding] = []
+        for f_item in sorted(
             findings,
             key=lambda item: (item.file_path, item.start_line, item.rule_id, item.fingerprint),
-        )
+        ):
+            if f_item.fingerprint not in seen_fps:
+                seen_fps.add(f_item.fingerprint)
+                deduped_findings.append(f_item)
+        return deduped_findings
 
     def _create_finding(
         self,
@@ -111,7 +117,11 @@ class RuleEngine:
         # Source evidence
         source_ev_type = map_source_evidence_type(observation.scanner)
         source_detail = item.get("reason") if item and "reason" in item else f"Source observation matched '{observation.kind}'."
-        item_meta = {k: v for k, v in (item or {}).items() if k not in ("evidence", "reason", "message")}
+        item_meta = {
+            k: v
+            for k, v in (item or {}).items()
+            if k not in ("evidence", "reason", "message", "fix_policy", "fix_risk")
+        }
         source_ev = Evidence(
             evidence_type=source_ev_type,
             detail=source_detail,
@@ -137,9 +147,28 @@ class RuleEngine:
                         )
                     )
 
-        target_context = dict(result.target_context)
+        target_context = {
+            k: v
+            for k, v in dict(result.target_context).items()
+            if k not in ("fix_policy", "fix_risk")
+        }
         if item:
-            target_context.update({k: v for k, v in item.items() if k not in ("evidence", "reason")})
+            target_context.update({
+                k: v
+                for k, v in item.items()
+                if k not in ("evidence", "reason", "fix_policy", "fix_risk")
+            })
+
+        effective_fix_policy = (
+            (item.get("fix_policy") if item else None)
+            or result.target_context.get("fix_policy")
+            or rule.fix_policy
+        )
+        effective_fix_risk = (
+            (item.get("fix_risk") if item else None)
+            or result.target_context.get("fix_risk")
+            or rule.fix_risk
+        )
 
         message = item.get("message", rule.explanation) if item else rule.explanation
 
@@ -156,8 +185,8 @@ class RuleEngine:
             title=rule.title,
             message=message,
             suggestion=rule.suggestion,
-            fix_policy=rule.fix_policy,
-            fix_risk=rule.fix_risk,
+            fix_policy=effective_fix_policy,
+            fix_risk=effective_fix_risk,
             evidence=evidence_list,
             target_context=target_context,
             metadata={

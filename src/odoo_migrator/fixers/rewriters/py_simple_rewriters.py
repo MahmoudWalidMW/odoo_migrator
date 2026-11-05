@@ -367,3 +367,622 @@ def generate_py_sql_constraints_patch(
         expected_postconditions=("sql_constraints_converted_to_constraint_objects",),
         required_validators=("python_ast_parse", "rescan_clears_finding"),
     )
+
+
+KNOWN_ODOO19_MODEL_RENAMES: dict[str, str] = {
+    "stock.quant.package": "stock.package",
+    "procurement.group": "stock.reference",
+    "account.analytic.group": "account.analytic.plan",
+}
+
+
+def generate_py_model_rename_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remap known renamed Odoo 19 models in _inherit or relational field comodel declarations."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_stmt: ast.Assign | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and node.lineno == finding.start_line:
+            target_stmt = node
+            break
+
+    if target_stmt is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No assignment statement found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    target_index = context.get("target_index")
+    edits: list[SourceEdit] = []
+
+    for sub in ast.walk(target_stmt.value):
+        if (
+            isinstance(sub, ast.Constant)
+            and isinstance(sub.value, str)
+            and sub.value in KNOWN_ODOO19_MODEL_RENAMES
+            and sub.lineno is not None
+            and sub.col_offset is not None
+            and sub.end_lineno is not None
+            and sub.end_col_offset is not None
+        ):
+            old_model = sub.value
+            new_model = KNOWN_ODOO19_MODEL_RENAMES[old_model]
+            if target_index is not None and not target_index.has_model(new_model):
+                continue
+            start_char = _ast_pos_to_char_offset(lines, sub.lineno, sub.col_offset)
+            end_char = _ast_pos_to_char_offset(lines, sub.end_lineno, sub.end_col_offset)
+            raw_lit = original_text[start_char:end_char]
+            quote = "'" if raw_lit.startswith("'") else '"'
+            edits.append(
+                SourceEdit(
+                    start_byte=start_char,
+                    end_byte=end_char,
+                    replacement=f"{quote}{new_model}{quote}",
+                    description=f"Remap model '{old_model}' to Odoo 19 '{new_model}'",
+                )
+            )
+
+    if not edits:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Missing model has no known 1-to-1 Odoo 19 model rename; requires manual migration.",
+            finding_id=finding.id,
+        )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("model_reference_remapped",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_py_name_get_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Convert standard name_get(self) methods into _compute_display_name(self)."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_func: ast.FunctionDef | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.lineno == finding.start_line:
+            target_func = node
+            break
+
+    if target_func is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No function definition found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    if target_func.name == "_compute_display_name":
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_ALREADY_FIXED,
+            reason="Method is already named _compute_display_name.",
+            finding_id=finding.id,
+        )
+
+    if target_func.name != "name_get":
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"Expected 'name_get' at line {finding.start_line}, found {target_func.name!r}.",
+            finding_id=finding.id,
+        )
+
+    if (
+        len(target_func.args.args) != 1
+        or target_func.args.args[0].arg != "self"
+        or target_func.args.posonlyargs
+        or target_func.args.kwonlyargs
+        or target_func.args.vararg is not None
+        or target_func.args.kwarg is not None
+    ):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="name_get has non-standard parameters; requires manual migration.",
+            finding_id=finding.id,
+        )
+
+    for sub in ast.walk(target_func):
+        if isinstance(sub, ast.Call):
+            if isinstance(sub.func, ast.Name) and sub.func.id == "super":
+                return FixResult(
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    status=FixStatus.SKIPPED_AMBIGUOUS,
+                    reason="name_get calls super(); requires manual review.",
+                    finding_id=finding.id,
+                )
+            if isinstance(sub.func, ast.Attribute) and sub.func.attr == "name_get":
+                return FixResult(
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    status=FixStatus.SKIPPED_AMBIGUOUS,
+                    reason="name_get delegates to another name_get() call; requires manual review.",
+                    finding_id=finding.id,
+                )
+
+    lines = original_text.splitlines(keepends=True)
+    def_line_start = sum(len(l) for l in lines[: target_func.lineno - 1])
+    def_line = lines[target_func.lineno - 1]
+    name_idx = def_line.find("def name_get")
+    if name_idx == -1:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Cannot locate 'def name_get' header on target line.",
+            finding_id=finding.id,
+        )
+
+    edits: list[SourceEdit] = [
+        SourceEdit(
+            start_byte=def_line_start + name_idx,
+            end_byte=def_line_start + name_idx + len("def name_get"),
+            replacement="def _compute_display_name",
+            description="Rename def name_get to def _compute_display_name",
+        )
+    ]
+
+    body_stmts = list(target_func.body)
+    if (
+        body_stmts
+        and isinstance(body_stmts[0], ast.Expr)
+        and isinstance(body_stmts[0].value, ast.Constant)
+        and isinstance(body_stmts[0].value.value, str)
+    ):
+        body_stmts = body_stmts[1:]
+
+    # Pattern A: return [(rec.id, <expr>) for rec in self]
+    if (
+        len(body_stmts) == 1
+        and isinstance(body_stmts[0], ast.Return)
+        and isinstance(body_stmts[0].value, ast.ListComp)
+    ):
+        ret_stmt = body_stmts[0]
+        comp = ret_stmt.value
+        if (
+            len(comp.generators) == 1
+            and not comp.generators[0].ifs
+            and not comp.generators[0].is_async
+            and isinstance(comp.generators[0].target, ast.Name)
+            and isinstance(comp.generators[0].iter, ast.Name)
+            and comp.generators[0].iter.id == "self"
+            and isinstance(comp.elt, ast.Tuple)
+            and len(comp.elt.elts) == 2
+        ):
+            loop_var = comp.generators[0].target.id
+            elt_id, elt_name = comp.elt.elts
+            if (
+                isinstance(elt_id, ast.Attribute)
+                and isinstance(elt_id.value, ast.Name)
+                and elt_id.value.id == loop_var
+                and elt_id.attr == "id"
+                and ret_stmt.lineno is not None
+                and ret_stmt.col_offset is not None
+                and ret_stmt.end_lineno is not None
+                and ret_stmt.end_col_offset is not None
+            ):
+                elt_src = ast.get_source_segment(original_text, elt_name)
+                if elt_src:
+                    ret_line = lines[ret_stmt.lineno - 1]
+                    stmt_indent = ret_line[: len(ret_line) - len(ret_line.lstrip(" \t"))]
+                    start_c = _ast_pos_to_char_offset(lines, ret_stmt.lineno, ret_stmt.col_offset)
+                    end_c = _ast_pos_to_char_offset(lines, ret_stmt.end_lineno, ret_stmt.end_col_offset)
+                    replacement = (
+                        f"for {loop_var} in self:\n"
+                        f"{stmt_indent}    {loop_var}.display_name = {elt_src}"
+                    )
+                    edits.append(
+                        SourceEdit(
+                            start_byte=start_c,
+                            end_byte=end_c,
+                            replacement=replacement,
+                            description="Convert list comprehension return to display_name assignment loop",
+                        )
+                    )
+                    return PatchPlan(
+                        finding_id=finding.id,
+                        rule_id=rule.rule_id,
+                        file_path=finding.file_path,
+                        source_digest=compute_source_digest(original_text),
+                        edits=tuple(edits),
+                        expected_postconditions=("name_get_converted_to_compute_display_name",),
+                        required_validators=("python_ast_parse", "rescan_clears_finding"),
+                    )
+
+    # Pattern B: res = [] ; for rec in self: ... res.append((rec.id, <expr>)) ; return res
+    if len(body_stmts) == 3:
+        init_stmt, for_stmt, ret_stmt = body_stmts
+        if (
+            isinstance(init_stmt, ast.Assign)
+            and len(init_stmt.targets) == 1
+            and isinstance(init_stmt.targets[0], ast.Name)
+            and isinstance(init_stmt.value, ast.List)
+            and len(init_stmt.value.elts) == 0
+            and isinstance(for_stmt, ast.For)
+            and isinstance(for_stmt.target, ast.Name)
+            and isinstance(for_stmt.iter, ast.Name)
+            and for_stmt.iter.id == "self"
+            and not for_stmt.orelse
+            and isinstance(ret_stmt, ast.Return)
+            and isinstance(ret_stmt.value, ast.Name)
+            and ret_stmt.value.id == init_stmt.targets[0].id
+        ):
+            acc_var = init_stmt.targets[0].id
+            loop_var = for_stmt.target.id
+            append_pairs: list[tuple[ast.Expr, ast.AST]] = []
+            has_inner_return = False
+            acc_name_refs = 0
+
+            for sub in ast.walk(for_stmt):
+                if isinstance(sub, ast.Return):
+                    has_inner_return = True
+                if isinstance(sub, ast.Name) and sub.id == acc_var:
+                    acc_name_refs += 1
+                if (
+                    isinstance(sub, ast.Expr)
+                    and isinstance(sub.value, ast.Call)
+                    and isinstance(sub.value.func, ast.Attribute)
+                    and isinstance(sub.value.func.value, ast.Name)
+                    and sub.value.func.value.id == acc_var
+                    and sub.value.func.attr == "append"
+                    and len(sub.value.args) == 1
+                    and not sub.value.keywords
+                    and isinstance(sub.value.args[0], ast.Tuple)
+                    and len(sub.value.args[0].elts) == 2
+                ):
+                    elt_id, elt_name = sub.value.args[0].elts
+                    if (
+                        isinstance(elt_id, ast.Attribute)
+                        and isinstance(elt_id.value, ast.Name)
+                        and elt_id.value.id == loop_var
+                        and elt_id.attr == "id"
+                    ):
+                        append_pairs.append((sub, elt_name))
+
+            if (
+                not has_inner_return
+                and append_pairs
+                and acc_name_refs == len(append_pairs)
+                and init_stmt.lineno is not None
+                and init_stmt.end_lineno is not None
+                and ret_stmt.lineno is not None
+                and ret_stmt.end_lineno is not None
+            ):
+                init_line_start = sum(len(l) for l in lines[: init_stmt.lineno - 1])
+                init_line_end = sum(len(l) for l in lines[: init_stmt.end_lineno])
+                edits.append(
+                    SourceEdit(
+                        start_byte=init_line_start,
+                        end_byte=init_line_end,
+                        replacement="",
+                        description=f"Remove accumulator initialization '{acc_var} = []'",
+                    )
+                )
+
+                for app_stmt, elt_name in append_pairs:
+                    elt_src = ast.get_source_segment(original_text, elt_name)
+                    if (
+                        not elt_src
+                        or app_stmt.lineno is None
+                        or app_stmt.col_offset is None
+                        or app_stmt.end_lineno is None
+                        or app_stmt.end_col_offset is None
+                    ):
+                        return FixResult(
+                            rule_id=rule.rule_id,
+                            file_path=finding.file_path,
+                            status=FixStatus.SKIPPED_AMBIGUOUS,
+                            reason="Cannot extract source segment for display_name expression.",
+                            finding_id=finding.id,
+                        )
+                    app_start = _ast_pos_to_char_offset(lines, app_stmt.lineno, app_stmt.col_offset)
+                    app_end = _ast_pos_to_char_offset(lines, app_stmt.end_lineno, app_stmt.end_col_offset)
+                    edits.append(
+                        SourceEdit(
+                            start_byte=app_start,
+                            end_byte=app_end,
+                            replacement=f"{loop_var}.display_name = {elt_src}",
+                            description=f"Replace {acc_var}.append((id, val)) with {loop_var}.display_name = val",
+                        )
+                    )
+
+                ret_line_start = sum(len(l) for l in lines[: ret_stmt.lineno - 1])
+                ret_line_end = sum(len(l) for l in lines[: ret_stmt.end_lineno])
+                if ret_line_start > 0 and ret_line_end == len(original_text) and not original_text.endswith("\n"):
+                    ret_line_start -= 1
+                edits.append(
+                    SourceEdit(
+                        start_byte=ret_line_start,
+                        end_byte=ret_line_end,
+                        replacement="",
+                        description=f"Remove accumulator return 'return {acc_var}'",
+                    )
+                )
+
+                return PatchPlan(
+                    finding_id=finding.id,
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    source_digest=compute_source_digest(original_text),
+                    edits=tuple(edits),
+                    expected_postconditions=("name_get_converted_to_compute_display_name",),
+                    required_validators=("python_ast_parse", "rescan_clears_finding"),
+                )
+
+    return FixResult(
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        status=FixStatus.SKIPPED_AMBIGUOUS,
+        reason="name_get body does not match a standard deterministic loop/comprehension pattern; requires manual migration.",
+        finding_id=finding.id,
+    )
+
+
+_DOMAIN_ATTR_MAP: dict[str, str] = {
+    "AND": "Domain.AND",
+    "OR": "Domain.OR",
+    "TRUE_DOMAIN": "Domain.TRUE",
+    "FALSE_DOMAIN": "Domain.FALSE",
+}
+
+
+def generate_py_osv_import_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Migrate deprecated odoo.osv / odoo.osv.expression imports to odoo.fields.Domain."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_import: ast.ImportFrom | ast.Import | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.ImportFrom, ast.Import)) and node.lineno == finding.start_line:
+            target_import = node
+            break
+
+    if target_import is None or target_import.lineno is None or target_import.end_lineno is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No odoo.osv import found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    imp_line_start = sum(len(l) for l in lines[: target_import.lineno - 1])
+    imp_line_end = sum(len(l) for l in lines[: target_import.end_lineno])
+    imp_line_text = lines[target_import.lineno - 1]
+    indent = imp_line_text[: len(imp_line_text) - len(imp_line_text.lstrip(" \t"))]
+
+    # Collect all Name and Attribute nodes outside target_import
+    other_names: list[ast.Name] = []
+    other_attrs: list[ast.Attribute] = []
+    has_domain_imported = False
+    for node in ast.walk(tree):
+        if node is target_import:
+            continue
+        if isinstance(node, ast.ImportFrom):
+            for al in node.names:
+                if (al.asname or al.name) == "Domain":
+                    has_domain_imported = True
+        elif isinstance(node, ast.Name):
+            if not (target_import.lineno <= (node.lineno or 0) <= target_import.end_lineno):
+                other_names.append(node)
+        elif isinstance(node, ast.Attribute):
+            if not (target_import.lineno <= (node.lineno or 0) <= target_import.end_lineno):
+                other_attrs.append(node)
+
+    imported_local_names = [al.asname or al.name for al in target_import.names]
+    used_names = {n.id for n in other_names}
+
+    # Case 1: Unused import (e.g. `from odoo.osv import osv` or unused `OR`)
+    if not any(name in used_names for name in imported_local_names):
+        edit = SourceEdit(
+            start_byte=imp_line_start,
+            end_byte=imp_line_end,
+            replacement="",
+            description="Remove unused deprecated odoo.osv import",
+        )
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=(edit,),
+            expected_postconditions=("osv_import_migrated",),
+            required_validators=("python_ast_parse", "rescan_clears_finding"),
+        )
+
+    # Case 2: `from odoo.osv import expression`
+    if (
+        isinstance(target_import, ast.ImportFrom)
+        and target_import.module == "odoo.osv"
+        and len(target_import.names) == 1
+        and target_import.names[0].name == "expression"
+        and target_import.names[0].asname is None
+    ):
+        expr_name_nodes = [n for n in other_names if n.id == "expression"]
+        expr_attr_nodes = [
+            a for a in other_attrs
+            if isinstance(a.value, ast.Name)
+            and a.value.id == "expression"
+            and isinstance(a.ctx, ast.Load)
+            and a.attr in _DOMAIN_ATTR_MAP
+        ]
+        if len(expr_attr_nodes) == len(expr_name_nodes) and expr_attr_nodes:
+            edits: list[SourceEdit] = [
+                SourceEdit(
+                    start_byte=imp_line_start,
+                    end_byte=imp_line_end,
+                    replacement="" if has_domain_imported else f"{indent}from odoo.fields import Domain\n",
+                    description="Replace 'from odoo.osv import expression' with 'from odoo.fields import Domain'",
+                )
+            ]
+            for attr_node in expr_attr_nodes:
+                if (
+                    attr_node.lineno is None
+                    or attr_node.col_offset is None
+                    or attr_node.end_lineno is None
+                    or attr_node.end_col_offset is None
+                ):
+                    return FixResult(
+                        rule_id=rule.rule_id,
+                        file_path=finding.file_path,
+                        status=FixStatus.SKIPPED_AMBIGUOUS,
+                        reason="Attribute node lacks exact span coordinates.",
+                        finding_id=finding.id,
+                    )
+                s_off = _ast_pos_to_char_offset(lines, attr_node.lineno, attr_node.col_offset)
+                e_off = _ast_pos_to_char_offset(lines, attr_node.end_lineno, attr_node.end_col_offset)
+                edits.append(
+                    SourceEdit(
+                        start_byte=s_off,
+                        end_byte=e_off,
+                        replacement=_DOMAIN_ATTR_MAP[attr_node.attr],
+                        description=f"Replace expression.{attr_node.attr} with {_DOMAIN_ATTR_MAP[attr_node.attr]}",
+                    )
+                )
+            return PatchPlan(
+                finding_id=finding.id,
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                source_digest=compute_source_digest(original_text),
+                edits=tuple(edits),
+                expected_postconditions=("osv_import_migrated",),
+                required_validators=("python_ast_parse", "rescan_clears_finding"),
+            )
+
+    # Case 3: `from odoo.osv.expression import AND, OR, TRUE_DOMAIN, FALSE_DOMAIN, NEGATIVE_TERM_OPERATORS`
+    allowed_symbols = set(_DOMAIN_ATTR_MAP.keys()) | {"NEGATIVE_TERM_OPERATORS"}
+    if (
+        isinstance(target_import, ast.ImportFrom)
+        and target_import.module == "odoo.osv.expression"
+        and all(al.asname is None and al.name in allowed_symbols for al in target_import.names)
+    ):
+        imported_set = {al.name for al in target_import.names}
+        domain_syms = imported_set & set(_DOMAIN_ATTR_MAP.keys())
+        matching_name_nodes = [n for n in other_names if n.id in domain_syms]
+        if any(not isinstance(n.ctx, ast.Load) for n in matching_name_nodes):
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason="Imported odoo.osv.expression symbol is reassigned locally; requires manual review.",
+                finding_id=finding.id,
+            )
+
+        new_imports: list[str] = []
+        if domain_syms and not has_domain_imported:
+            new_imports.append(f"{indent}from odoo.fields import Domain\n")
+        if "NEGATIVE_TERM_OPERATORS" in imported_set and "NEGATIVE_TERM_OPERATORS" in used_names:
+            new_imports.append(
+                f"{indent}from odoo.orm.domains import NEGATIVE_CONDITION_OPERATORS as NEGATIVE_TERM_OPERATORS\n"
+            )
+
+        edits = [
+            SourceEdit(
+                start_byte=imp_line_start,
+                end_byte=imp_line_end,
+                replacement="".join(new_imports),
+                description="Migrate odoo.osv.expression import to odoo.fields.Domain",
+            )
+        ]
+        for n_node in matching_name_nodes:
+            if (
+                n_node.lineno is None
+                or n_node.col_offset is None
+                or n_node.end_lineno is None
+                or n_node.end_col_offset is None
+            ):
+                return FixResult(
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    status=FixStatus.SKIPPED_AMBIGUOUS,
+                    reason="Name node lacks exact span coordinates.",
+                    finding_id=finding.id,
+                )
+            s_off = _ast_pos_to_char_offset(lines, n_node.lineno, n_node.col_offset)
+            e_off = _ast_pos_to_char_offset(lines, n_node.end_lineno, n_node.end_col_offset)
+            edits.append(
+                SourceEdit(
+                    start_byte=s_off,
+                    end_byte=e_off,
+                    replacement=_DOMAIN_ATTR_MAP[n_node.id],
+                    description=f"Replace {n_node.id} with {_DOMAIN_ATTR_MAP[n_node.id]}",
+                )
+            )
+
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=tuple(edits),
+            expected_postconditions=("osv_import_migrated",),
+            required_validators=("python_ast_parse", "rescan_clears_finding"),
+        )
+
+    return FixResult(
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        status=FixStatus.SKIPPED_AMBIGUOUS,
+        reason="odoo.osv import uses non-standard symbols requiring manual migration to odoo.fields.Domain.",
+        finding_id=finding.id,
+    )

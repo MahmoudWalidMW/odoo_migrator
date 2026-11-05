@@ -85,10 +85,16 @@ def generate_xml_states_patch(
         )
 
     target_elem = None
+    is_attribute_node = False
     for elem in root.iter():
-        if isinstance(elem.tag, str) and elem.sourceline == finding.start_line and elem.get("states"):
-            target_elem = elem
-            break
+        if isinstance(elem.tag, str) and elem.sourceline == finding.start_line:
+            if elem.get("states"):
+                target_elem = elem
+                break
+            if elem.tag == "attribute" and elem.get("name") == "states" and (elem.text or "").strip():
+                target_elem = elem
+                is_attribute_node = True
+                break
 
     if target_elem is None:
         return FixResult(
@@ -99,7 +105,7 @@ def generate_xml_states_patch(
             finding_id=finding.id,
         )
 
-    if target_elem.get("invisible") is not None or target_elem.get("attrs") is not None:
+    if not is_attribute_node and (target_elem.get("invisible") is not None or target_elem.get("attrs") is not None):
         return FixResult(
             rule_id=rule.rule_id,
             file_path=finding.file_path,
@@ -108,7 +114,7 @@ def generate_xml_states_patch(
             finding_id=finding.id,
         )
 
-    states_raw = target_elem.get("states", "")
+    states_raw = (target_elem.text or "").strip() if is_attribute_node else target_elem.get("states", "")
     states_list = [s.strip() for s in states_raw.split(",") if s.strip()]
     if not states_list or not all(_VALID_IDENTIFIER.match(s) for s in states_list):
         return FixResult(
@@ -124,6 +130,53 @@ def generate_xml_states_patch(
     else:
         quoted = ", ".join(f"'{s}'" for s in states_list)
         expr = f"state not in ({quoted})"
+
+    if is_attribute_node:
+        parent = target_elem.getparent()
+        if parent is not None and any(
+            sib is not target_elem and sib.tag == "attribute" and sib.get("name") in ("invisible", "attrs")
+            for sib in parent
+        ):
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason="Sibling <attribute name='invisible'> already exists in xpath block.",
+                finding_id=finding.id,
+            )
+        tag_span = _find_opening_tag_span(original_text, finding.start_line, "attribute", required_attr="name")
+        if tag_span is None:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason=f"Cannot locate opening <attribute> tag at line {finding.start_line}.",
+                finding_id=finding.id,
+            )
+        close_idx = original_text.find("</attribute>", tag_span[1])
+        if close_idx == -1:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason="Cannot locate closing </attribute> tag.",
+                finding_id=finding.id,
+            )
+        edit = SourceEdit(
+            start_byte=tag_span[0],
+            end_byte=close_idx + len("</attribute>"),
+            replacement=f'<attribute name="invisible">{expr}</attribute>',
+            description=f"Convert <attribute name='states'> to <attribute name='invisible'>{expr}</attribute>",
+        )
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=(edit,),
+            expected_postconditions=("states_converted_to_invisible", "strict_xml_parse_succeeds"),
+            required_validators=("xml_strict_parse", "rescan_clears_finding"),
+        )
 
     tag_span = _find_opening_tag_span(original_text, finding.start_line, target_elem.tag, required_attr="states")
     if tag_span is None:
@@ -303,10 +356,16 @@ def generate_xml_attrs_patch(
         )
 
     target_elem = None
+    is_attribute_node = False
     for elem in root.iter():
-        if isinstance(elem.tag, str) and elem.sourceline == finding.start_line and elem.get("attrs"):
-            target_elem = elem
-            break
+        if isinstance(elem.tag, str) and elem.sourceline == finding.start_line:
+            if elem.get("attrs"):
+                target_elem = elem
+                break
+            if elem.tag == "attribute" and elem.get("name") == "attrs" and (elem.text or "").strip():
+                target_elem = elem
+                is_attribute_node = True
+                break
 
     if target_elem is None:
         return FixResult(
@@ -317,7 +376,7 @@ def generate_xml_attrs_patch(
             finding_id=finding.id,
         )
 
-    if target_elem.get("states") is not None:
+    if not is_attribute_node and target_elem.get("states") is not None:
         return FixResult(
             rule_id=rule.rule_id,
             file_path=finding.file_path,
@@ -326,7 +385,7 @@ def generate_xml_attrs_patch(
             finding_id=finding.id,
         )
 
-    attrs_raw = target_elem.get("attrs", "").strip()
+    attrs_raw = (target_elem.text or "").strip() if is_attribute_node else target_elem.get("attrs", "").strip()
     try:
         attrs_dict = ast.literal_eval(attrs_raw)
     except Exception:
@@ -345,6 +404,81 @@ def generate_xml_attrs_patch(
             status=FixStatus.SKIPPED_AMBIGUOUS,
             reason="attrs value is not a non-empty dictionary.",
             finding_id=finding.id,
+        )
+
+    if is_attribute_node:
+        parent = target_elem.getparent()
+        attr_tags: list[str] = []
+        for k, v in attrs_dict.items():
+            if k not in _ALLOWED_ATTR_KEYS:
+                return FixResult(
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    status=FixStatus.SKIPPED_AMBIGUOUS,
+                    reason=f"Unsupported key '{k}' in attrs dictionary.",
+                    finding_id=finding.id,
+                )
+            if parent is not None and any(
+                sib is not target_elem and sib.tag == "attribute" and sib.get("name") == k
+                for sib in parent
+            ):
+                return FixResult(
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    status=FixStatus.SKIPPED_AMBIGUOUS,
+                    reason=f"Sibling <attribute name='{k}'> already exists in xpath block.",
+                    finding_id=finding.id,
+                )
+            expr = _convert_domain_to_expr(v)
+            if expr is None:
+                return FixResult(
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    status=FixStatus.SKIPPED_AMBIGUOUS,
+                    reason=f"Domain for '{k}' in attrs is too complex for mechanical conversion.",
+                    finding_id=finding.id,
+                )
+            attr_tags.append(f'<attribute name="{k}">{expr}</attribute>')
+
+        tag_span = _find_opening_tag_span(original_text, finding.start_line, "attribute", required_attr="name")
+        if tag_span is None:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason=f"Cannot locate opening <attribute> tag at line {finding.start_line}.",
+                finding_id=finding.id,
+            )
+        close_idx = original_text.find("</attribute>", tag_span[1])
+        if close_idx == -1:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason="Cannot locate closing </attribute> tag.",
+                finding_id=finding.id,
+            )
+        line_start = original_text.rfind("\n", 0, tag_span[0]) + 1
+        indent = original_text[line_start:tag_span[0]]
+        if not indent.strip():
+            join_sep = f"\n{indent}"
+        else:
+            join_sep = "\n"
+        replacement = join_sep.join(attr_tags)
+        edit = SourceEdit(
+            start_byte=tag_span[0],
+            end_byte=close_idx + len("</attribute>"),
+            replacement=replacement,
+            description="Convert <attribute name='attrs'> into inline attribute elements",
+        )
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=(edit,),
+            expected_postconditions=("attrs_converted_to_inline", "strict_xml_parse_succeeds"),
+            required_validators=("xml_strict_parse", "rescan_clears_finding"),
         )
 
     tag_span = _find_opening_tag_span(original_text, finding.start_line, target_elem.tag, required_attr="attrs")

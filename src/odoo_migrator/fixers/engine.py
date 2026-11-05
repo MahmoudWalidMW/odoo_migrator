@@ -30,6 +30,9 @@ from .rewriters.manifest_version import (
 )
 from .rewriters.py_simple_rewriters import (
     generate_py_field_select_patch,
+    generate_py_model_rename_patch,
+    generate_py_name_get_patch,
+    generate_py_osv_import_patch,
     generate_py_route_json_patch,
     generate_py_sql_constraints_patch,
 )
@@ -77,6 +80,9 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("MAN19-DEP-MISSING-001", generate_manifest_dep_remap_patch)
     registry.register("XML19-VIEW-XPATH-BROKEN-001", generate_xml_xpath_remap_patch)
     registry.register("XML19-VIEW-INHERIT-MISSING-001", generate_xml_view_inherit_remap_patch)
+    registry.register("PY17-ORM-NAME-GET-001", generate_py_name_get_patch)
+    registry.register("PY19-MODEL-INHERIT-MISSING-001", generate_py_model_rename_patch)
+    registry.register("PY19-IMPORT-OSV-001", generate_py_osv_import_patch)
     return registry
 
 
@@ -126,6 +132,21 @@ class FixEngine:
                 file_path=finding.file_path,
                 status=rejection.status,
                 reason=rejection.reason,
+                finding_id=finding.id,
+            ), None
+
+        from odoo_migrator.domain.enums import FixPolicy
+        if finding.fix_policy is not FixPolicy.SAFE_AUTO and rule.rule_id not in (
+            "MAN19-DEP-MISSING-001",
+            "XML19-VIEW-INHERIT-MISSING-001",
+            "XML19-VIEW-XPATH-BROKEN-001",
+            "PY19-MODEL-INHERIT-MISSING-001",
+        ):
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_UNSAFE,
+                reason=f"Finding fix_policy '{finding.fix_policy.value}' does not permit automated fixes.",
                 finding_id=finding.id,
             ), None
 
