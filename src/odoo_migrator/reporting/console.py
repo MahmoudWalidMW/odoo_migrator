@@ -27,35 +27,7 @@ def render_console_report(
     title = f"Odoo Migration Analysis (v{report.from_version} -> v{report.to_version})"
     output_console.print(Panel(f"[bold]{title}[/bold]", expand=False))
 
-    # 2. 9-Group Summary Table
-    summary_table = Table(title="Migration Summary", show_header=True, header_style="bold magenta")
-    summary_table.add_column("Category", style="cyan")
-    summary_table.add_column("Count", justify="right", style="bold")
-
-    summary_table.add_row("CONFIRMED BLOCKERS", str(summary.get("confirmed_blockers", 0)))
-    summary_table.add_row("HIGH-CONFIDENCE REVIEW", str(summary.get("high_confidence_review", 0)))
-    summary_table.add_row("BEHAVIOR / SECURITY REVIEW", str(summary.get("behavior_security_review", 0)))
-    summary_table.add_row("DEPRECATIONS", str(summary.get("deprecations", 0)))
-    summary_table.add_row("TEST-ONLY", str(summary.get("test_only", 0)))
-    summary_table.add_row("DEMO-ONLY", str(summary.get("demo_only", 0)))
-    summary_table.add_row("VENDOR / DESCRIPTION", str(summary.get("vendor_description", 0)))
-    summary_table.add_row("LOW-CONFIDENCE", str(summary.get("low_confidence", 0)))
-    summary_table.add_row("SAFE FIXES AVAILABLE", str(summary.get("safe_fixes_available", 0)))
-    summary_table.add_row("TOTAL ACTIVE FINDINGS", str(summary.get("total_active", 0)), style="bold underline")
-
-    if summary.get("total_waived", 0) > 0:
-        summary_table.add_row("WAIVED FINDINGS", str(summary.get("total_waived", 0)), style="yellow")
-
-    output_console.print(summary_table)
-
-    if report.diagnostics:
-        output_console.print(f"\n[bold yellow]Diagnostics ({len(report.diagnostics)}):[/bold yellow]")
-        for diag in report.diagnostics:
-            code = diag.get("code", "DIAGNOSTIC")
-            msg = diag.get("message", "")
-            output_console.print(f"  - [{code}] {msg}")
-
-    # 3. Findings list
+    # 2. Findings list (rendered first so output stream ends with the summary)
     displayed_findings = [
         f for f in report.findings
         if show_waived or f.status != FindingStatus.WAIVED
@@ -69,11 +41,15 @@ def render_console_report(
     else:
         label = "Active Findings" if not show_waived else "Findings (including waived)"
         output_console.print(f"\n[bold]{label} ({len(displayed_findings)} total):[/bold]\n")
-        findings_table = Table(show_header=True, header_style="bold blue")
-        findings_table.add_column("Rank", justify="right", width=4)
-        findings_table.add_column("Impact", style="bold")
-        findings_table.add_column("Conf.", style="italic")
-        findings_table.add_column("Scope")
+        findings_table = Table(
+            show_header=True,
+            header_style="bold bright_cyan",
+            border_style="dim",
+        )
+        findings_table.add_column("Rank", justify="right", width=4, style="dim")
+        findings_table.add_column("Impact")
+        findings_table.add_column("Conf.")
+        findings_table.add_column("Scope", style="dim")
         findings_table.add_column("Location (Path:Line)")
         findings_table.add_column("Rule ID & Title")
         findings_table.add_column("Status")
@@ -81,15 +57,51 @@ def render_console_report(
         for idx, f in enumerate(displayed_findings, start=1):
             mod_name = f.metadata.get("module") if f.metadata else None
             if mod_name and not f.file_path.startswith(f"{mod_name}/"):
-                loc = f"{mod_name}/{f.file_path}:{f.start_line}"
+                loc = f"[cyan]{mod_name}[/cyan]/[dim]{f.file_path}[/dim]:[yellow]{f.start_line}[/yellow]"
             else:
-                loc = f"{f.file_path}:{f.start_line}"
-            rule_info = f"{f.rule_id}\n{f.title}"
-            status_str = f.status.value.upper()
+                loc = f"[cyan]{f.file_path}[/cyan]:[yellow]{f.start_line}[/yellow]"
+
+            # Format impact with color
+            impact_val = f.impact.value.upper()
+            if impact_val == "BLOCKER":
+                impact_str = f"[bold red]{impact_val}[/bold red]"
+            elif impact_val in ("BEHAVIOR", "SECURITY"):
+                impact_str = f"[bold yellow]{impact_val}[/bold yellow]"
+            elif impact_val == "COMPATIBILITY":
+                impact_str = f"[bold cyan]{impact_val}[/bold cyan]"
+            elif impact_val == "DEPRECATION":
+                impact_str = f"[bold magenta]{impact_val}[/bold magenta]"
+            else:
+                impact_str = f"[bold]{impact_val}[/bold]"
+
+            # Format confidence with color
+            conf_val = f.confidence.value
+            if conf_val == "confirmed":
+                conf_str = f"[bold red]{conf_val}[/bold red]"
+            elif conf_val == "high":
+                conf_str = f"[yellow]{conf_val}[/yellow]"
+            elif conf_val == "medium":
+                conf_str = f"[dim cyan]{conf_val}[/dim cyan]"
+            else:
+                conf_str = f"[dim]{conf_val}[/dim]"
+
+            rule_info = f"[bold bright_white]{f.rule_id}[/bold bright_white]\n[dim]{f.title}[/dim]"
+
+            # Format status with color
+            status_val = f.status.value.upper()
+            if status_val == "DETECTED":
+                status_str = f"[red]{status_val}[/red]"
+            elif status_val == "WAIVED":
+                status_str = f"[yellow]{status_val}[/yellow]"
+            elif status_val in ("FIXED", "APPLIED"):
+                status_str = f"[green]{status_val}[/green]"
+            else:
+                status_str = status_val
+
             findings_table.add_row(
                 str(idx),
-                f.impact.value.upper(),
-                f.confidence.value,
+                impact_str,
+                conf_str,
                 f.scope.value,
                 loc,
                 rule_info,
@@ -97,5 +109,65 @@ def render_console_report(
             )
 
         output_console.print(findings_table)
+
+    if report.diagnostics:
+        output_console.print(f"\n[bold yellow]Diagnostics ({len(report.diagnostics)}):[/bold yellow]")
+        for diag in report.diagnostics:
+            code = diag.get("code", "DIAGNOSTIC")
+            msg = diag.get("message", "")
+            output_console.print(f"  - [{code}] {msg}")
+
+    # 3. 9-Group Summary Table (displayed at the very end for immediate visibility)
+    summary_table = Table(
+        title="Migration Summary",
+        show_header=True,
+        header_style="bold magenta",
+        border_style="dim",
+    )
+    summary_table.add_column("Category")
+    summary_table.add_column("Count", justify="right", style="bold")
+
+    blockers = summary.get("confirmed_blockers", 0)
+    high_conf = summary.get("high_confidence_review", 0)
+    behavior = summary.get("behavior_security_review", 0)
+    deprecations = summary.get("deprecations", 0)
+    test_only = summary.get("test_only", 0)
+    demo_only = summary.get("demo_only", 0)
+    vendor = summary.get("vendor_description", 0)
+    low_conf = summary.get("low_confidence", 0)
+    safe_fixes = summary.get("safe_fixes_available", 0)
+    total_active = summary.get("total_active", 0)
+
+    summary_table.add_row(
+        "[bold red]CONFIRMED BLOCKERS[/bold red]",
+        f"[bold red]{blockers}[/bold red]" if blockers else "0",
+    )
+    summary_table.add_row(
+        "[bold yellow]HIGH-CONFIDENCE REVIEW[/bold yellow]",
+        f"[bold yellow]{high_conf}[/bold yellow]" if high_conf else "0",
+    )
+    summary_table.add_row(
+        "[bold magenta]BEHAVIOR / SECURITY REVIEW[/bold magenta]",
+        f"[bold magenta]{behavior}[/bold magenta]" if behavior else "0",
+    )
+    summary_table.add_row("DEPRECATIONS", str(deprecations))
+    summary_table.add_row("TEST-ONLY", str(test_only))
+    summary_table.add_row("DEMO-ONLY", str(demo_only))
+    summary_table.add_row("VENDOR / DESCRIPTION", str(vendor))
+    summary_table.add_row("LOW-CONFIDENCE", str(low_conf))
+    summary_table.add_row(
+        "[bold green]SAFE FIXES AVAILABLE[/bold green]",
+        f"[bold green]{safe_fixes}[/bold green]" if safe_fixes else "0",
+    )
+    summary_table.add_row(
+        "[bold bright_white]TOTAL ACTIVE FINDINGS[/bold bright_white]",
+        f"[bold bright_white]{total_active}[/bold bright_white]",
+        style="bold underline",
+    )
+
+    if summary.get("total_waived", 0) > 0:
+        summary_table.add_row("WAIVED FINDINGS", str(summary.get("total_waived", 0)), style="yellow")
+
+    output_console.print(summary_table)
 
     return string_io.getvalue()
