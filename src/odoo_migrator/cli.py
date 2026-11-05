@@ -1,6 +1,7 @@
 """Command-line interface for odoo-migrator."""
 
 import argparse
+import difflib
 from pathlib import Path
 import sys
 
@@ -779,20 +780,80 @@ def handle_baseline(args: argparse.Namespace) -> int:
         return 3
 
 
+def _append_intraline_pair(styled: Text, rem_line: str, add_line: str) -> tuple[Text, Text]:
+    """Build styled Text objects for a paired removed/added line with brighter highlight on changed spans."""
+    rem_base = "white on #4a0e0e"
+    rem_emph = "bold bright_white on #b51d1d"
+    add_base = "white on #0e3b14"
+    add_emph = "bold bright_white on #1e8e3e"
+
+    rem_text = Text("-", style=rem_base)
+    add_text = Text("+", style=add_base)
+
+    rem_body = rem_line[1:]
+    add_body = add_line[1:]
+    matcher = difflib.SequenceMatcher(None, rem_body, add_body)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            rem_text.append(rem_body[i1:i2], style=rem_base)
+            add_text.append(add_body[j1:j2], style=add_base)
+        elif tag == "replace":
+            rem_text.append(rem_body[i1:i2], style=rem_emph)
+            add_text.append(add_body[j1:j2], style=add_emph)
+        elif tag == "delete":
+            rem_text.append(rem_body[i1:i2], style=rem_emph)
+        elif tag == "insert":
+            add_text.append(add_body[j1:j2], style=add_emph)
+    return rem_text, add_text
+
+
 def _format_colored_diff(diff_text: str) -> Text:
-    """Format unified diff text with terminal background colors for added and removed lines."""
+    """Format unified diff text with terminal background colors and intra-line character highlights."""
     styled = Text()
-    for line in diff_text.splitlines(keepends=True):
+    lines = diff_text.splitlines(keepends=True)
+    idx = 0
+    total = len(lines)
+
+    while idx < total:
+        line = lines[idx]
         if line.startswith("---") or line.startswith("+++"):
             styled.append(line, style="bold yellow")
+            idx += 1
         elif line.startswith("@@"):
             styled.append(line, style="bold cyan on grey19")
+            idx += 1
         elif line.startswith("-"):
-            styled.append(line, style="bright_white on dark_red")
+            rem_block: list[str] = []
+            while idx < total and lines[idx].startswith("-") and not lines[idx].startswith("---"):
+                rem_block.append(lines[idx])
+                idx += 1
+            add_block: list[str] = []
+            while idx < total and lines[idx].startswith("+") and not lines[idx].startswith("+++"):
+                add_block.append(lines[idx])
+                idx += 1
+
+            pair_count = min(len(rem_block), len(add_block))
+            rem_rendered: list[Text] = []
+            add_rendered: list[Text] = []
+            for p_idx in range(pair_count):
+                r_txt, a_txt = _append_intraline_pair(styled, rem_block[p_idx], add_block[p_idx])
+                rem_rendered.append(r_txt)
+                add_rendered.append(a_txt)
+
+            for r_txt in rem_rendered:
+                styled.append_text(r_txt)
+            for extra_rem in rem_block[pair_count:]:
+                styled.append(extra_rem, style="bold bright_white on #7a1414")
+            for a_txt in add_rendered:
+                styled.append_text(a_txt)
+            for extra_add in add_block[pair_count:]:
+                styled.append(extra_add, style="bold bright_white on #145a24")
         elif line.startswith("+"):
-            styled.append(line, style="bright_white on dark_green")
+            styled.append(line, style="bold bright_white on #145a24")
+            idx += 1
         else:
             styled.append(line, style="dim")
+            idx += 1
     return styled
 
 
