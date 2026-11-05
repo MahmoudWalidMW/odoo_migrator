@@ -41,6 +41,8 @@ htmlcov/
 *~
 .DS_Store
 .idea/
+*_report.json
+*report.json
 
 frontend/node_modules/
 frontend/test-results/
