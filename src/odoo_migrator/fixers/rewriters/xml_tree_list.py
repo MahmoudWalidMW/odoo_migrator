@@ -197,24 +197,52 @@ def generate_xml_tree_list_patch(
     line_start_offset = sum(len(line) for line in lines[:target_line - 1])
     line_content = lines[target_line - 1]
 
-    # Look for opening <tree on or starting at target_line
+    # Look for opening <tree on or starting at target_line (or spanning into target_line)
     pattern = re.compile(r"<tree(?=[\s>/])")
     match = pattern.search(line_content)
-    if not match:
-        # Scan a small forward window (in case line breaks split the tag)
-        search_window = "".join(lines[target_line - 1:target_line + 3])
-        match = pattern.search(search_window)
-        if not match:
-            return FixResult(
-                rule_id=rule.rule_id,
-                file_path=finding.file_path,
-                status=FixStatus.SKIPPED_AMBIGUOUS,
-                reason=f"Cannot locate unambiguous opening <tree tag around line {target_line}.",
-                finding_id=finding.id,
-            )
+    if match:
         open_tag_start = line_start_offset + match.start()
     else:
-        open_tag_start = line_start_offset + match.start()
+        candidates: list[int] = []
+        length = len(original_text)
+        for m in pattern.finditer(original_text):
+            o_start = m.start()
+            pfx = original_text[:o_start]
+            if pfx.count("<!--") > pfx.count("-->"):
+                continue
+            pos = o_start + 5
+            end_off = None
+            while pos < length:
+                ch = original_text[pos]
+                if ch in ("'", '"'):
+                    end_q = original_text.find(ch, pos + 1)
+                    if end_q == -1:
+                        break
+                    pos = end_q + 1
+                    continue
+                if ch == ">":
+                    end_off = pos + 1
+                    break
+                pos += 1
+            if end_off is not None:
+                o_line = original_text.count("\n", 0, o_start) + 1
+                c_line = original_text.count("\n", 0, end_off - 1) + 1
+                if o_line <= target_line <= c_line:
+                    candidates.append(o_start)
+        if len(candidates) == 1:
+            open_tag_start = candidates[0]
+        else:
+            search_window = "".join(lines[target_line - 1:target_line + 3])
+            match = pattern.search(search_window)
+            if not match:
+                return FixResult(
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    status=FixStatus.SKIPPED_AMBIGUOUS,
+                    reason=f"Cannot locate unambiguous opening <tree tag around line {target_line}.",
+                    finding_id=finding.id,
+                )
+            open_tag_start = line_start_offset + match.start()
 
     # Verify not inside comment
     prefix = original_text[:open_tag_start]

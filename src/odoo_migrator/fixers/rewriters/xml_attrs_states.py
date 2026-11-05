@@ -9,45 +9,60 @@ from odoo_migrator.domain.finding import Finding
 from odoo_migrator.rules.registry import RuleDefinition
 from ..models import FixResult, FixStatus, PatchPlan, SourceEdit, compute_source_digest
 
-_VALID_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_VALID_IDENTIFIER = re.compile(r"^(?:parent\.)?[a-zA-Z_][a-zA-Z0-9_]*$")
 _ALLOWED_ATTR_KEYS = ("invisible", "readonly", "required")
-
-
-def _find_opening_tag_span(original_text: str, start_line: int, tag_name: str) -> tuple[int, int] | None:
-    """Locate the (start_offset, end_offset) of `<tag_name ...>` starting at start_line."""
-    lines = original_text.splitlines(keepends=True)
-    if start_line < 1 or start_line > len(lines):
-        return None
-    line_start = sum(len(line) for line in lines[:start_line - 1])
-    search_window = "".join(lines[start_line - 1:min(len(lines), start_line + 10)])
-    pattern = re.compile(rf"<{re.escape(tag_name)}(?=[\s>/])")
-    match = pattern.search(search_window)
-    if not match:
-        return None
-    open_start = line_start + match.start()
-    pos = open_start + len(tag_name) + 1
-    length = len(original_text)
-    while pos < length:
-        ch = original_text[pos]
-        if ch in ("'", '"'):
-            end_q = original_text.find(ch, pos + 1)
-            if end_q == -1:
-                return None
-            pos = end_q + 1
-            continue
-        if ch == ">":
-            return open_start, pos + 1
-        pos += 1
-    return None
 
 
 def _find_attr_span_in_tag(tag_text: str, attr_name: str) -> tuple[int, int] | None:
     """Find exact (start, end) slice of `attr_name="..."` or `attr_name='...'` within an opening tag."""
-    pattern = re.compile(rf"\b{re.escape(attr_name)}\s*=\s*(?:\"[^\"]*\"|'[^']*')")
+    pattern = re.compile(rf"\b{re.escape(attr_name)}\s*=\s*(?:\"[^\"]*\"|'[^']*')", re.DOTALL)
     matches = list(pattern.finditer(tag_text))
     if len(matches) != 1:
         return None
     return matches[0].start(), matches[0].end()
+
+
+def _find_opening_tag_span(
+    original_text: str,
+    start_line: int,
+    tag_name: str,
+    required_attr: str | None = None,
+) -> tuple[int, int] | None:
+    """Locate the (start_offset, end_offset) of `<tag_name ...>` matching lxml sourceline `start_line`."""
+    pattern = re.compile(rf"<{re.escape(tag_name)}(?=[\s>/])")
+    length = len(original_text)
+    candidates: list[tuple[int, int]] = []
+
+    for match in pattern.finditer(original_text):
+        open_start = match.start()
+        prefix = original_text[:open_start]
+        if prefix.count("<!--") > prefix.count("-->"):
+            continue
+        pos = open_start + len(tag_name) + 1
+        end_offset = None
+        while pos < length:
+            ch = original_text[pos]
+            if ch in ("'", '"'):
+                end_q = original_text.find(ch, pos + 1)
+                if end_q == -1:
+                    break
+                pos = end_q + 1
+                continue
+            if ch == ">":
+                end_offset = pos + 1
+                break
+            pos += 1
+        if end_offset is None:
+            continue
+        open_line = original_text.count("\n", 0, open_start) + 1
+        close_line = original_text.count("\n", 0, end_offset - 1) + 1
+        if open_line <= start_line <= close_line:
+            if required_attr is None or _find_attr_span_in_tag(original_text[open_start:end_offset], required_attr) is not None:
+                candidates.append((open_start, end_offset))
+
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
 
 
 def generate_xml_states_patch(
@@ -110,7 +125,7 @@ def generate_xml_states_patch(
         quoted = ", ".join(f"'{s}'" for s in states_list)
         expr = f"state not in ({quoted})"
 
-    tag_span = _find_opening_tag_span(original_text, finding.start_line, target_elem.tag)
+    tag_span = _find_opening_tag_span(original_text, finding.start_line, target_elem.tag, required_attr="states")
     if tag_span is None:
         return FixResult(
             rule_id=rule.rule_id,
@@ -196,7 +211,8 @@ def _convert_single_leaf(leaf: Any) -> str | None:
     if norm_op in ("in", "not in") and not isinstance(rhs, (list, tuple)):
         return None
 
-    return f"{field_name} {norm_op} {rhs_str}"
+    xml_op = "&lt;" if norm_op == "<" else "&lt;=" if norm_op == "<=" else norm_op
+    return f"{field_name} {xml_op} {rhs_str}"
 
 
 def _convert_domain_to_expr(val: Any) -> str | None:
@@ -332,7 +348,7 @@ def generate_xml_attrs_patch(
             )
         inline_parts.append(f'{k}="{expr}"')
 
-    tag_span = _find_opening_tag_span(original_text, finding.start_line, target_elem.tag)
+    tag_span = _find_opening_tag_span(original_text, finding.start_line, target_elem.tag, required_attr="attrs")
     if tag_span is None:
         return FixResult(
             rule_id=rule.rule_id,

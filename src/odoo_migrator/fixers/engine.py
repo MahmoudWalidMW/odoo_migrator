@@ -167,7 +167,7 @@ class FixEngine:
             ), None
 
         # Rescan in-memory candidate to verify finding disappears
-        is_cleared = self._verify_rescan_cleared(finding, candidate_text)
+        is_cleared = self._verify_rescan_cleared(finding, candidate_text, original_content=original_content)
         if not is_cleared:
             return FixResult(
                 rule_id=rule.rule_id,
@@ -290,39 +290,50 @@ class FixEngine:
             diff=prop_result.diff,
         )
 
-    def _verify_rescan_cleared(self, finding: Finding, candidate_text: str) -> bool:
+    def _scan_findings_for_text(self, finding: Finding, text: str) -> list[Finding]:
+        scope_str = str(finding.scope.value if hasattr(finding.scope, "value") else finding.scope)
+        file_name = Path(finding.file_path).name
+        if file_name in ("__manifest__.py", "__openerp__.py"):
+            data = ast.literal_eval(text)
+            if not isinstance(data, dict):
+                raise ValueError("Manifest is not a dict")
+            obs_list = ManifestScanner.scan(
+                data,
+                module="custom",
+                file=finding.file_path,
+                scope=scope_str,
+            )
+        elif finding.file_path.endswith(".py"):
+            obs_list = PythonScanner.scan_text(
+                text,
+                module="custom",
+                file=finding.file_path,
+                scope=scope_str,
+            )
+        else:
+            obs_list = XmlScanner.scan_text(
+                text,
+                module="custom",
+                file=finding.file_path,
+                scope=scope_str,
+            )
+        engine = RuleEngine(self.rules, evaluators=build_starter_evaluator_registry())
+        return engine.evaluate(obs_list, None, source_version=16, target_version=19)
+
+    def _verify_rescan_cleared(
+        self,
+        finding: Finding,
+        candidate_text: str,
+        original_content: str | None = None,
+    ) -> bool:
         """Rescan candidate text to ensure the target finding is resolved and no parse errors arose."""
         try:
-            scope_str = str(finding.scope.value if hasattr(finding.scope, "value") else finding.scope)
-            file_name = Path(finding.file_path).name
-            if file_name in ("__manifest__.py", "__openerp__.py"):
-                data = ast.literal_eval(candidate_text)
-                if not isinstance(data, dict):
-                    return False
-                obs_list = ManifestScanner.scan(
-                    data,
-                    module="custom",
-                    file=finding.file_path,
-                    scope=scope_str,
-                )
-            elif finding.file_path.endswith(".py"):
-                obs_list = PythonScanner.scan_text(
-                    candidate_text,
-                    module="custom",
-                    file=finding.file_path,
-                    scope=scope_str,
-                )
-            else:
-                obs_list = XmlScanner.scan_text(
-                    candidate_text,
-                    module="custom",
-                    file=finding.file_path,
-                    scope=scope_str,
-                )
-            # Re-evaluate with rule engine
-            engine = RuleEngine(self.rules, evaluators=build_starter_evaluator_registry())
-            new_findings = engine.evaluate(obs_list, None, source_version=16, target_version=19)
-            # Ensure the specific finding for this line / rule is gone
+            new_findings = self._scan_findings_for_text(finding, candidate_text)
+            if original_content is not None and original_content.count("\n") != candidate_text.count("\n"):
+                old_findings = self._scan_findings_for_text(finding, original_content)
+                old_rule_count = sum(1 for f in old_findings if f.rule_id == finding.rule_id)
+                new_rule_count = sum(1 for f in new_findings if f.rule_id == finding.rule_id)
+                return new_rule_count < old_rule_count
             for nf in new_findings:
                 if nf.rule_id == finding.rule_id and nf.start_line == finding.start_line:
                     return False

@@ -30,9 +30,15 @@ def _compute_migrated_version(version_str: str, target_version: int = 19) -> str
     match_short = re.match(r"^(\d+\.\d+(?:\.\d+)?)$", version_str)
     if match_short:
         short_ver = match_short.group(1)
+        if re.match(r"^1[0-8]\.0$", short_ver):
+            return f"{prefix}1.0.0"
         if short_ver.count(".") == 1:
             return f"{prefix}{short_ver}.0"
         return f"{prefix}{short_ver}"
+
+    # Bare Odoo major version string (e.g. '16' or '17')
+    if re.match(r"^1[0-8]$", version_str):
+        return f"{prefix}1.0.0"
 
     return None
 
