@@ -541,44 +541,108 @@ def _run_operation(command: str, args: argparse.Namespace) -> int:
         else:
             render_console_report(report, console, show_waived=getattr(args, "show_waived", False))
     elif command == "fix":
-        table = Table(title="Odoo Migrator Fix Results")
-        for column in ("File", "Rule ID", "Status", "Reason"):
-            table.add_column(column)
+        table = Table(
+            title="Odoo Migrator Fix Results",
+            show_header=True,
+            header_style="bold cyan",
+        )
+        table.add_column("File", style="cyan")
+        table.add_column("Rule ID", style="bold")
+        table.add_column("Status", justify="center")
+        table.add_column("Reason")
         for item in result["results"]:
-            table.add_row(item["file_path"], item["rule_id"], item["status"], item["reason"])
+            status = item["status"]
+            color = "green" if status == "applied" else "yellow" if status.startswith("skipped") else "red"
+            table.add_row(
+                item["file_path"],
+                item["rule_id"],
+                f"[{color}]{status}[/{color}]",
+                item["reason"],
+            )
         console.print(table)
         if getattr(args, "propose", False):
             for item in result["diffs"]:
                 console.print(f"Proposed diff for {item['file_path']}:")
                 console.print(_format_colored_diff(item["diff"]))
-        table = Table(title="Fix Accounting Summary")
-        table.add_column("Metric")
-        table.add_column("Count")
+        table = Table(
+            title="Fix Accounting Summary",
+            show_header=True,
+            header_style="bold magenta",
+        )
+        table.add_column("Metric", style="bold")
+        table.add_column("Count", justify="right")
         for key, label in (("findings_detected", "Findings detected"), ("patches_proposed", "Patches proposed"),
                            ("patches_applied", "Patches applied"), ("patches_validated", "Patches validated"),
                            ("patches_rejected", "Patches rejected"), ("files_modified_count", "Files modified")):
             table.add_row(label, str(result["accounting"][key]))
         console.print(table)
     elif command == "doctor":
-        table = Table(title="Odoo Migrator Doctor Health Report")
-        for column in ("Check", "Status", "Message", "Details"):
-            table.add_column(column)
+        table = Table(
+            title="Odoo Migrator Doctor Health Report",
+            show_header=True,
+            header_style="bold blue",
+        )
+        table.add_column("Check", style="cyan")
+        table.add_column("Status", style="bold")
+        table.add_column("Message")
+        table.add_column("Details")
         for check in result["checks"]:
-            table.add_row(check["name"], "PASS" if check["passed"] else "FAIL", check["message"], check["details"])
+            status = "[green]PASS[/green]" if check["passed"] else "[red]FAIL[/red]"
+            table.add_row(check["name"], status, check["message"], check["details"])
         console.print(table)
+        if result["healthy"]:
+            console.print("\n[bold green]Doctor reported all checks passed.[/bold green]")
+        else:
+            console.print("\n[bold red]Doctor reported issues that need attention.[/bold red]")
     elif command == "baseline":
-        console.print(f"Baseline successfully created with {len(result['baseline']['entries'])} waiver(s).")
+        console.print(
+            f"[bold green]Baseline successfully created with "
+            f"{len(result['baseline']['entries'])} waiver(s).[/bold green]"
+        )
     else:
-        table = Table(title="Target Source Index Summary" if command == "index" else "Validation Results")
-        table.add_column("Metric")
-        table.add_column("Value")
+        if command == "index":
+            table = Table(
+                title="Target Source Index Summary",
+                show_header=True,
+                header_style="bold green",
+            )
+            table.add_column("Category", style="cyan")
+            table.add_column("Count", justify="right", style="bold")
+        else:
+            table = Table(
+                title="Validation Results",
+                show_header=True,
+                header_style="bold red",
+            )
+            table.add_column("Category", style="cyan")
+            table.add_column("Severity", style="bold")
+            table.add_column("Location")
+            table.add_column("Message")
         for key, value in result.get("summary", {}).items():
-            table.add_row(key, str(value))
-        console.print(table)
-        for issue in result.get("issues", []):
-            console.print(f"{issue['file_path']}: {issue['message']}", markup=False)
+            if command == "index":
+                table.add_row(key, str(value))
+        if command == "index":
+            console.print(table)
         if command == "validate":
-            console.print("Validation passed." if result["passed"] else "Validation failed.")
+            for issue in result.get("issues", []):
+                location = issue["file_path"]
+                if issue.get("line"):
+                    location += f":{issue['line']}"
+                severity = issue.get("severity", "error").upper()
+                color = "red" if severity == "ERROR" else "yellow"
+                table.add_row(
+                    issue.get("category", "").upper(),
+                    f"[{color}]{severity}[/{color}]",
+                    location,
+                    issue["message"],
+                )
+            if result["passed"]:
+                console.print("[bold green]Project syntax validation passed.[/bold green]")
+            else:
+                console.print("[bold red]Project syntax validation failed.[/bold red]")
+        if command == "validate":
+            # Re-render after adding validation issue rows.
+            console.print(table)
     return result["exit_code"]
 
 def main(argv: list[str] | None = None) -> int:
