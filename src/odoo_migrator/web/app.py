@@ -243,6 +243,76 @@ def create_app(data_dir=None, port=8765):
         store.put("projects", p)
         return settings(pid)
 
+    @app.get("/api/v1/pick-folder")
+    def pick_folder():
+        import shutil, subprocess, sys
+        if sys.platform.startswith("linux"):
+            if shutil.which("zenity"):
+                try:
+                    res = subprocess.run(
+                        ["zenity", "--file-selection", "--directory", "--title=Select Odoo Project Folder"],
+                        capture_output=True, text=True, timeout=60
+                    )
+                    if res.returncode == 0 and res.stdout.strip():
+                        return {"path": res.stdout.strip()}
+                except Exception:
+                    pass
+            if shutil.which("kdialog"):
+                try:
+                    res = subprocess.run(
+                        ["kdialog", "--getexistingdirectory", "--title", "Select Odoo Project Folder"],
+                        capture_output=True, text=True, timeout=60
+                    )
+                    if res.returncode == 0 and res.stdout.strip():
+                        return {"path": res.stdout.strip()}
+                except Exception:
+                    pass
+        elif sys.platform == "darwin":
+            try:
+                res = subprocess.run(
+                    ["osascript", "-e", 'POSIX path of (choose folder with prompt "Select Odoo Project Folder")'],
+                    capture_output=True, text=True, timeout=60
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    return {"path": res.stdout.strip()}
+            except Exception:
+                pass
+        elif sys.platform == "win32":
+            try:
+                cmd = "[System.Reflection.Assembly]::LoadWithPartialName('System.windows.forms') | Out-Null; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if($f.ShowDialog() -eq 'OK'){ $f.SelectedPath }"
+                res = subprocess.run(["powershell", "-Command", cmd], capture_output=True, text=True, timeout=60)
+                if res.returncode == 0 and res.stdout.strip():
+                    return {"path": res.stdout.strip()}
+            except Exception:
+                pass
+        return {"path": None}
+
+    @app.get("/api/v1/browse")
+    def browse_fs(path: str = ""):
+        home = Path.home().resolve()
+        target = Path(path).expanduser().resolve() if path else home
+        allowed = [home, store.root.resolve()]
+        if not any(target == r or target.is_relative_to(r) for r in allowed):
+            target = home
+        if not target.is_dir():
+            target = target.parent
+        entries = []
+        try:
+            for item in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+                try:
+                    resolved = item.resolve()
+                    if not any(resolved == r or resolved.is_relative_to(r) for r in allowed):
+                        continue
+                except (OSError, PermissionError):
+                    continue
+                if item.name.startswith(".") and item.name != ".odoo-migrator":
+                    continue
+                entries.append({"name": item.name, "path": str(resolved), "directory": item.is_dir()})
+        except (OSError, PermissionError):
+            pass
+        parent = str(target.parent) if any(target.parent == r or target.parent.is_relative_to(r) for r in allowed) else None
+        return {"path": str(target), "parent": parent, "entries": entries}
+
     @app.get("/api/v1/projects/{pid}/browse")
     def browse(pid: str, path: str = ""):
         p = project(pid)
