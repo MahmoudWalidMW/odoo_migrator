@@ -53,8 +53,8 @@ def _eval_api_decorator(
             )
 
     if observation.kind == "CALL":
-        callee = (observation.data or {}).get("callee", "")
-        if callee == target or callee.endswith(f".{target.split('.')[-1]}"):
+        callee = (observation.data or {}).get("callee") or ""
+        if callee and (callee == target or callee.endswith(f".{target.split('.')[-1]}")):
             return RuleEvaluationResult(
                 state=EvaluationState.MATCH,
                 reason=f"Detected call to removed decorator @{target}.",
@@ -81,8 +81,8 @@ def _eval_route_type_json(
     if observation.kind != "CALL":
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a CALL observation.")
 
-    callee = (observation.data or {}).get("callee", "")
-    keywords = (observation.data or {}).get("keywords", {})
+    callee = (observation.data or {}).get("callee") or ""
+    keywords = (observation.data or {}).get("keywords") or {}
     is_route = callee in ("route", "http.route") or (callee and callee.endswith(".route"))
 
     if is_route and keywords.get("type") == "json":
@@ -109,7 +109,7 @@ def _eval_osv_import(
 ) -> RuleEvaluationResult:
     """Match imports from odoo.osv."""
     data = observation.data or {}
-    module = data.get("module", "")
+    module = data.get("module") or ""
 
     if observation.kind == "FROM_IMPORT" and (module == "odoo.osv" or module.startswith("odoo.osv.")):
         return RuleEvaluationResult(

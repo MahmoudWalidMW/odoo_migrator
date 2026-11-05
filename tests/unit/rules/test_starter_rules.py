@@ -14,6 +14,7 @@ from odoo_migrator.rules.starter_rules import (
     get_starter_rule_registry,
 )
 from odoo_migrator.scanners import JavaScriptScanner, ManifestScanner, PythonScanner, XmlScanner
+from odoo_migrator.scanners.models import Observation, ResolutionCertainty, SourceSpan
 from odoo_migrator.target_index.builder import TargetSourceIndex
 from odoo_migrator.target_index.models import (
     IndexCoverage,
@@ -366,12 +367,51 @@ def test_negative_py_fixtures(rule_engine):
         "py_normal_import.py",
         "py_osv_in_string.py",
         "py_field_index.py",
+        "py_dynamic_call.py",
     ]
     for filename in neg_files:
         fixture_path = FIXTURES_DIR / "negative" / filename
         obs = PythonScanner.scan_file(fixture_path, "custom_mod", "runtime")
         findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
         assert len(findings) == 0, f"Negative fixture '{filename}' produced false positives: {findings}"
+
+
+def test_call_observation_with_none_callee_does_not_crash(rule_engine):
+    """Ensure dynamic calls (callee=None) do not cause AttributeError in rule evaluation."""
+    obs = [
+        Observation(
+            "CALL",
+            "custom_mod",
+            "models/test.py",
+            "runtime",
+            {"callee": None, "arguments": [None], "keywords": {}},
+            SourceSpan(1),
+            {},
+            ResolutionCertainty.KNOWN,
+            "python_ast",
+        )
+    ]
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+    assert len(findings) == 0
+
+
+def test_from_import_with_none_module_does_not_crash(rule_engine):
+    """Ensure relative imports (module=None) do not cause AttributeError in rule evaluation."""
+    obs = [
+        Observation(
+            "FROM_IMPORT",
+            "custom_mod",
+            "models/test.py",
+            "runtime",
+            {"module": None, "name": "sibling", "asname": None, "level": 1},
+            SourceSpan(1),
+            {},
+            ResolutionCertainty.KNOWN,
+            "python_ast",
+        )
+    ]
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+    assert len(findings) == 0
 
 
 def test_negative_xml_fixtures(rule_engine):
