@@ -3,6 +3,7 @@
 import argparse
 import difflib
 from pathlib import Path
+import re
 import sys
 
 from rich.console import Console
@@ -792,18 +793,22 @@ def _append_intraline_pair(styled: Text, rem_line: str, add_line: str) -> tuple[
 
     rem_body = rem_line[1:]
     add_body = add_line[1:]
-    matcher = difflib.SequenceMatcher(None, rem_body, add_body)
+    rem_tokens = re.findall(r"[A-Za-z_]+|\d+|\s+|[^\w\s]", rem_body)
+    add_tokens = re.findall(r"[A-Za-z_]+|\d+|\s+|[^\w\s]", add_body)
+    matcher = difflib.SequenceMatcher(None, rem_tokens, add_tokens)
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        rem_chunk = "".join(rem_tokens[i1:i2])
+        add_chunk = "".join(add_tokens[j1:j2])
         if tag == "equal":
-            rem_text.append(rem_body[i1:i2], style=rem_base)
-            add_text.append(add_body[j1:j2], style=add_base)
+            rem_text.append(rem_chunk, style=rem_base)
+            add_text.append(add_chunk, style=add_base)
         elif tag == "replace":
-            rem_text.append(rem_body[i1:i2], style=rem_emph)
-            add_text.append(add_body[j1:j2], style=add_emph)
+            rem_text.append(rem_chunk, style=rem_emph)
+            add_text.append(add_chunk, style=add_emph)
         elif tag == "delete":
-            rem_text.append(rem_body[i1:i2], style=rem_emph)
+            rem_text.append(rem_chunk, style=rem_emph)
         elif tag == "insert":
-            add_text.append(add_body[j1:j2], style=add_emph)
+            add_text.append(add_chunk, style=add_emph)
     return rem_text, add_text
 
 
