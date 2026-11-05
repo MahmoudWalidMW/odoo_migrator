@@ -62,7 +62,7 @@ def test_cli_validate_syntax_clean(tmp_path):
     root.mkdir()
     mod = root / "clean_mod"
     mod.mkdir()
-    (mod / "__manifest__.py").write_text("{'name': 'Clean', 'version': '16.0.1.0'}\n")
+    (mod / "__manifest__.py").write_text("{'name': 'Clean', 'version': '19.0.1.0.0'}\n")
     (mod / "valid.py").write_text("x = 42\n")
 
     code = main(["validate", "--addons-path", str(root)])
@@ -86,7 +86,7 @@ def test_cli_validate_idempotence_clean(tmp_path):
     root.mkdir()
     mod = root / "clean_mod"
     mod.mkdir()
-    (mod / "__manifest__.py").write_text("{'name': 'Clean', 'version': '16.0.1.0'}\n")
+    (mod / "__manifest__.py").write_text("{'name': 'Clean', 'version': '19.0.1.0.0'}\n")
     # Clean list view (already migrated)
     (mod / "view.xml").write_text("<odoo><record id='v' model='ir.ui.view'><field name='arch' type='xml'><list string='T'/></field></record></odoo>")
 

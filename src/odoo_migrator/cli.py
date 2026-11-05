@@ -337,6 +337,18 @@ def create_parser() -> argparse.ArgumentParser:
         help="Path to Odoo 19 Enterprise source tree",
     )
     validate_parser.add_argument(
+        "--from",
+        dest="from_version",
+        type=int,
+        help="Source Odoo version (e.g. 16)",
+    )
+    validate_parser.add_argument(
+        "--to",
+        dest="to_version",
+        type=int,
+        help="Target Odoo version (e.g. 19)",
+    )
+    validate_parser.add_argument(
         "--idempotence",
         action="store_true",
         help="Verify zero safe fixes remain applicable on already-migrated tree",

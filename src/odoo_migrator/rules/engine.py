@@ -160,5 +160,9 @@ class RuleEngine:
             fix_risk=rule.fix_risk,
             evidence=evidence_list,
             target_context=target_context,
-            metadata={"evaluation": result.state.value, **({"item": item_key} if item_key else {})},
+            metadata={
+                "evaluation": result.state.value,
+                **({"module": observation.module} if observation.module and observation.module != "custom" else {}),
+                **({"item": item_key} if item_key else {}),
+            },
         )

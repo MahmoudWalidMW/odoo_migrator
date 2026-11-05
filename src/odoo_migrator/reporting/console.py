@@ -79,8 +79,9 @@ def render_console_report(
         findings_table.add_column("Status")
 
         for idx, f in enumerate(displayed_findings, start=1):
-            if f.module and not f.file_path.startswith(f"{f.module}/"):
-                loc = f"{f.module}/{f.file_path}:{f.start_line}"
+            mod_name = f.metadata.get("module") if f.metadata else None
+            if mod_name and not f.file_path.startswith(f"{mod_name}/"):
+                loc = f"{mod_name}/{f.file_path}:{f.start_line}"
             else:
                 loc = f"{f.file_path}:{f.start_line}"
             rule_info = f"{f.rule_id}\n{f.title}"

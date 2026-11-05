@@ -45,8 +45,9 @@ def check_idempotence(
 
         # Resolve file location
         target_path: Path | None = None
-        if finding.module and finding.module in module_map and finding.file_path:
-            candidate = module_map[finding.module] / finding.file_path
+        f_mod = finding.metadata.get("module") if finding.metadata else None
+        if f_mod and f_mod in module_map and finding.file_path:
+            candidate = module_map[f_mod] / finding.file_path
             if candidate.exists():
                 target_path = candidate
         if (target_path is None or not target_path.exists()) and finding.file_path and "/" in finding.file_path:
