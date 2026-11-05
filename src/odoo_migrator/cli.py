@@ -542,10 +542,13 @@ def handle_scan(args: argparse.Namespace) -> int:
     output_file = getattr(args, "output_file", None) or getattr(cfg.output, "json_report", None)
 
     if output_file:
+        out_path = Path(output_file)
+        if not out_path.is_absolute() and cfg.project.addons_paths:
+            out_path = Path(cfg.project.addons_paths[0]).resolve() / out_path
         try:
-            write_json_report(report, output_file)
+            write_json_report(report, out_path)
             if output_fmt != "json":
-                console.print(f"[dim]JSON report saved to: {output_file}[/dim]")
+                console.print(f"[dim]JSON report saved to: {out_path}[/dim]")
         except Exception as e:
             console.print(f"[red]Failed to write report:[/red] {e}")
             return 3
