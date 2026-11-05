@@ -8,6 +8,7 @@ Rule ID convention: {LANG}{VERSION}-{CATEGORY}-{SUBCATEGORY}-{SEQ}
 """
 
 from typing import Any
+from lxml import etree
 
 from odoo_migrator.domain.enums import Confidence, EvidenceType, FixPolicy, FixRisk, Impact, Scope
 from odoo_migrator.domain.evidence import Evidence
@@ -17,6 +18,9 @@ from odoo_migrator.rules.evaluation import (
     EvidenceState,
     RuleEvaluationResult,
     get_default_evaluator_registry,
+    resolve_direct_parent_view_available,
+    resolve_target_model_absent_certain,
+    resolve_target_xmlid_absent_certain,
 )
 from odoo_migrator.rules.registry import EvidenceRequirement, RuleDefinition, RuleLifecycle, RuleRegistry
 from odoo_migrator.target_index.builder import TargetSourceIndex
@@ -271,6 +275,8 @@ def _eval_manifest_missing_dep(
     if not isinstance(deps, list) or not deps:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No dependencies listed in manifest.")
 
+    discovered_modules = set(context.get("discovered_modules") or ())
+
     if target_index is None:
         return RuleEvaluationResult(
             state=EvaluationState.INSUFFICIENT_EVIDENCE,
@@ -287,7 +293,7 @@ def _eval_manifest_missing_dep(
     # In accordance with DEC-007, global absence claims require proven completeness
     if not target_index.metadata.is_complete_target:
         for dep in deps:
-            if not target_index.has_module(dep):
+            if dep not in discovered_modules and not target_index.has_module(dep):
                 return RuleEvaluationResult(
                     state=EvaluationState.INSUFFICIENT_EVIDENCE,
                     reason=f"Dependency '{dep}' not found, but target index is incomplete; absence cannot be confirmed.",
@@ -302,8 +308,8 @@ def _eval_manifest_missing_dep(
                 )
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="All dependencies present in target index.")
 
-    # Target index is complete: check for missing dependencies
-    missing_deps = [dep for dep in deps if not target_index.has_module(dep)]
+    # Target index is complete: check for missing dependencies (excluding discovered custom modules)
+    missing_deps = [dep for dep in deps if dep not in discovered_modules and not target_index.has_module(dep)]
     if not missing_deps:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="All dependencies exist in target index.")
 
@@ -421,6 +427,443 @@ def _eval_js_legacy_require(
     )
 
 
+def _eval_view_inherit_missing(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match VIEW_INHERIT_ID observations where the parent XML ID is confirmed absent."""
+    if observation.kind != "VIEW_INHERIT_ID":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a VIEW_INHERIT_ID observation.")
+
+    parent_xmlid = str((observation.data or {}).get("parent_xmlid") or "").strip()
+    if not parent_xmlid:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No parent_xmlid specified.")
+
+    if "." not in parent_xmlid and observation.module:
+        parent_xmlid = f"{observation.module}.{parent_xmlid}"
+
+    res = resolve_target_xmlid_absent_certain(
+        rule,
+        observation,
+        target_index,
+        {**context, "xmlid": parent_xmlid},
+    )
+    if res.state is EvidenceState.SATISFIED:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"Inherited view references missing parent XML ID '{parent_xmlid}'.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"View inherits from '{parent_xmlid}'.",
+                    details={"parent_xmlid": parent_xmlid},
+                ),
+                res,
+            ),
+        )
+    if res.state is EvidenceState.UNKNOWN:
+        return RuleEvaluationResult(
+            state=EvaluationState.INSUFFICIENT_EVIDENCE,
+            reason=res.reason,
+            evidence=(res,),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason=res.reason)
+
+
+def _eval_view_xpath_broken(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XPATH observations that fail to match any node in a resolved primary parent view architecture."""
+    if observation.kind != "XPATH":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XPATH observation.")
+
+    selector = str((observation.data or {}).get("selector") or "").strip()
+    obs_ctx = observation.context or {}
+    parent_xmlid = str(obs_ctx.get("parent_xmlid") or obs_ctx.get("inherit_id") or "").strip()
+    if not selector or not parent_xmlid:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Missing selector or inherit_id context.")
+
+    if "." not in parent_xmlid and observation.module:
+        parent_xmlid = f"{observation.module}.{parent_xmlid}"
+
+    res = resolve_direct_parent_view_available(
+        rule,
+        observation,
+        target_index,
+        {**context, "parent_xmlid": parent_xmlid},
+    )
+    if res.state is EvidenceState.UNKNOWN:
+        return RuleEvaluationResult(
+            state=EvaluationState.INSUFFICIENT_EVIDENCE,
+            reason=res.reason,
+            evidence=(res,),
+        )
+    if res.state is not EvidenceState.SATISFIED:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason=res.reason)
+
+    # Retrieve parent view architecture
+    arch_str = ""
+    parent_inherit_id = None
+    if target_index is not None:
+        view_info = target_index.get_view(parent_xmlid)
+        if view_info is not None:
+            arch_str = getattr(view_info, "arch", "") or ""
+            parent_inherit_id = getattr(view_info, "inherit_id", None)
+    if not arch_str:
+        project_views = context.get("project_views") or {}
+        pv = project_views.get(parent_xmlid)
+        if isinstance(pv, dict):
+            arch_str = pv.get("arch", "") or ""
+            parent_inherit_id = pv.get("inherit_id")
+
+    if not arch_str or parent_inherit_id:
+        return RuleEvaluationResult(
+            state=EvaluationState.INSUFFICIENT_EVIDENCE,
+            reason=f"Direct parent view '{parent_xmlid}' does not provide a standalone primary view arch.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.UNKNOWN,
+                    requirement=EvidenceRequirement.DIRECT_PARENT_VIEW_AVAILABLE,
+                    reason="Parent view arch is empty or is itself an extension view.",
+                    details={"parent_xmlid": parent_xmlid},
+                ),
+            ),
+        )
+
+    try:
+        parser = etree.XMLParser(recover=False)
+        root = etree.fromstring(arch_str.encode("utf-8"), parser=parser)
+        if root.tag in ("data", "xpath"):
+            return RuleEvaluationResult(
+                state=EvaluationState.INSUFFICIENT_EVIDENCE,
+                reason=f"Parent view '{parent_xmlid}' root is <{root.tag}> delta arch.",
+                evidence=(res,),
+            )
+        tree = etree.ElementTree(root)
+        matched = tree.xpath(selector)
+    except Exception as exc:
+        return RuleEvaluationResult(
+            state=EvaluationState.INSUFFICIENT_EVIDENCE,
+            reason=f"Cannot statically evaluate XPath '{selector}' on '{parent_xmlid}': {exc}",
+            evidence=(res,),
+        )
+
+    if isinstance(matched, list) and len(matched) == 0:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"XPath '{selector}' matches 0 nodes in direct parent view '{parent_xmlid}'.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"XPath '{selector}' targets parent view '{parent_xmlid}'.",
+                    details={"selector": selector, "parent_xmlid": parent_xmlid},
+                ),
+                res,
+            ),
+        )
+
+    return RuleEvaluationResult(
+        state=EvaluationState.NO_MATCH,
+        reason=f"XPath '{selector}' matched nodes in '{parent_xmlid}'.",
+    )
+
+
+def _eval_model_inherit_missing(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match MODEL_DECLARATION (_inherit) or FIELD (comodel) referencing a model absent from complete target index."""
+    data = observation.data or {}
+    candidate_models: list[str] = []
+
+    if observation.kind == "MODEL_DECLARATION":
+        inherits = data.get("inherit")
+        if inherits is None and data.get("attribute") == "_inherit":
+            val = data.get("value")
+            if isinstance(val, str):
+                inherits = [val]
+            elif isinstance(val, list):
+                inherits = val
+        if isinstance(inherits, list):
+            candidate_models.extend(str(m) for m in inherits if isinstance(m, str) and m)
+    elif observation.kind == "FIELD":
+        comodel = data.get("comodel")
+        if comodel and isinstance(comodel, str):
+            candidate_models.append(comodel)
+    else:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a MODEL_DECLARATION or FIELD observation.")
+
+    if not candidate_models:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No target model referenced.")
+
+    missing_models: list[str] = []
+    unknown_res: EvidenceResolution | None = None
+
+    for model_name in candidate_models:
+        res = resolve_target_model_absent_certain(
+            rule,
+            observation,
+            target_index,
+            {**context, "model": model_name},
+        )
+        if res.state is EvidenceState.SATISFIED:
+            missing_models.append(model_name)
+        elif res.state is EvidenceState.UNKNOWN and unknown_res is None:
+            unknown_res = res
+
+    if missing_models:
+        first_missing = missing_models[0]
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"Referenced model '{first_missing}' is confirmed absent from target Odoo 19 source index.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"{observation.kind} references missing model(s): {missing_models}.",
+                    details={"missing_models": missing_models},
+                ),
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.TARGET_MODEL_ABSENT_CERTAIN,
+                    reason=f"Model '{first_missing}' is confirmed absent from complete target index.",
+                    details={"missing_models": missing_models},
+                ),
+            ),
+        )
+
+    if unknown_res is not None:
+        return RuleEvaluationResult(
+            state=EvaluationState.INSUFFICIENT_EVIDENCE,
+            reason=unknown_res.reason,
+            evidence=(unknown_res,),
+        )
+
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="All referenced models exist.")
+
+
+def _eval_xml_act_view_mode_tree(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match ACT_WINDOW_VIEW_MODE observations containing 'tree' mode."""
+    if observation.kind != "ACT_WINDOW_VIEW_MODE":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ACT_WINDOW_VIEW_MODE observation.")
+
+    value = str((observation.data or {}).get("value") or "")
+    modes = (observation.data or {}).get("modes") or [m.strip() for m in value.split(",") if m.strip()]
+    if "tree" in modes:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"Action view_mode '{value}' uses legacy 'tree' mode instead of 'list'.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"ACT_WINDOW_VIEW_MODE has value '{value}'.",
+                    details={"value": value, "modes": modes},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Does not contain 'tree' mode.")
+
+
+def _eval_py_act_view_mode_tree(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match DICT_VIEW_MODE observations containing 'tree' mode."""
+    if observation.kind != "DICT_VIEW_MODE":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a DICT_VIEW_MODE observation.")
+
+    value = str((observation.data or {}).get("value") or "")
+    modes = (observation.data or {}).get("modes") or [m.strip() for m in value.split(",") if m.strip()]
+    if "tree" in modes:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"Action dictionary view_mode '{value}' uses legacy 'tree' mode instead of 'list'.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"DICT_VIEW_MODE has value '{value}'.",
+                    details={"value": value, "modes": modes},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Does not contain 'tree' mode.")
+
+
+def _eval_xml_view_chatter(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match VIEW_CHATTER observations (<div class='oe_chatter'>)."""
+    if observation.kind != "VIEW_CHATTER":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a VIEW_CHATTER observation.")
+
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason="Legacy <div class='oe_chatter'> block should be replaced with <chatter/> in Odoo 18+.",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="Detected <div class='oe_chatter'> inside view architecture.",
+                details=observation.data or {},
+            ),
+        ),
+    )
+
+
+def _eval_xml_search_group(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match SEARCH_GROUP observations (<group> inside <search>)."""
+    if observation.kind != "SEARCH_GROUP":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a SEARCH_GROUP observation.")
+
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason="Legacy <group> wrapper inside <search> view architecture in Odoo 19.",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="Detected <group> inside <search> view.",
+                details=observation.data or {},
+            ),
+        ),
+    )
+
+
+def _eval_xml_cron_numbercall(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match CRON_FIELD observations where name='numbercall'."""
+    if observation.kind != "CRON_FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a CRON_FIELD observation.")
+
+    field_name = (observation.data or {}).get("name")
+    if field_name == "numbercall":
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="Removed field 'numbercall' on ir.cron record in Odoo 19.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="CRON_FIELD with name='numbercall' on ir.cron record.",
+                    details=observation.data or {},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a numbercall cron field.")
+
+
+def _eval_xml_kanban_box(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match KANBAN_TEMPLATE observations with t-name='kanban-box'."""
+    if observation.kind != "KANBAN_TEMPLATE":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a KANBAN_TEMPLATE observation.")
+
+    t_name = (observation.data or {}).get("t-name") or (observation.data or {}).get("t_name")
+    if t_name == "kanban-box":
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="Legacy Kanban template t-name='kanban-box' (replaced by t-name='card' in Odoo 18+).",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="KANBAN_TEMPLATE with t-name='kanban-box'.",
+                    details=observation.data or {},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a kanban-box template.")
+
+
+def _eval_py_name_get(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match FUNCTION observations named 'name_get' inside a class definition."""
+    if observation.kind != "FUNCTION":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a FUNCTION observation.")
+
+    func_name = (observation.data or {}).get("name")
+    obs_ctx = observation.context or {}
+    class_name = obs_ctx.get("class") or obs_ctx.get("class_name")
+    if func_name == "name_get" and class_name:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"Deprecated/removed ORM method 'name_get' defined on class '{class_name}'.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"Method 'name_get' in class '{class_name}'.",
+                    details={"name": func_name, "class_name": class_name},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a model name_get method.")
+
+
+def _eval_py_sql_constraints(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match MODEL_SQL_CONSTRAINTS observations."""
+    if observation.kind != "MODEL_SQL_CONSTRAINTS":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a MODEL_SQL_CONSTRAINTS observation.")
+
+    obs_ctx = observation.context or {}
+    class_name = (observation.data or {}).get("class_name") or obs_ctx.get("class") or obs_ctx.get("class_name")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Legacy '_sql_constraints' attribute on model class '{class_name}' (deprecated in Odoo 19 in favor of models.Constraint).",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"MODEL_SQL_CONSTRAINTS in class '{class_name}'.",
+                details=observation.data or {},
+            ),
+        ),
+    )
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Rule definitions
 # ═══════════════════════════════════════════════════════════════════════════
@@ -500,8 +943,8 @@ PY19_ROUTE_TYPE_JSON = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.DEPRECATION,
     confidence=Confidence.HIGH,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.CONTEXTUAL,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="route_type_json",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -558,7 +1001,7 @@ PY16_FIELD_PARAM_SELECT = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.COMPATIBILITY,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.MANUAL,
+    fix_policy=FixPolicy.SAFE_AUTO,
     fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="field_param_select",
@@ -606,7 +1049,7 @@ XML17_LEGACY_ATTRS = RuleDefinition(
         "The 'attrs' attribute on view elements is a legacy pattern removed in Odoo 17. "
         "In Odoo 17+, use inline attributes (invisible, readonly, required) with domain expressions."
     ),
-    suggestion="Migrate 'attrs' usage to inline domain attributes. Manual review required.",
+    suggestion="Migrate 'attrs' usage to inline domain attributes.",
     observation_kinds=("XML_FIELD", "XML_ELEMENT"),
     packs=("16_to_17",),
     from_min=16,
@@ -616,8 +1059,8 @@ XML17_LEGACY_ATTRS = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.COMPATIBILITY,
     confidence=Confidence.HIGH,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="legacy_attrs",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -639,7 +1082,7 @@ XML17_LEGACY_STATES = RuleDefinition(
         "The 'states' attribute on view elements is a legacy visibility pattern removed in Odoo 17. "
         "In Odoo 17+, use inline 'invisible' with a domain expression instead."
     ),
-    suggestion="Migrate 'states' to invisible domain expressions. Manual review required.",
+    suggestion="Migrate 'states' to inline invisible expressions (e.g. invisible=\"state not in ('draft',)\").",
     observation_kinds=("XML_FIELD", "XML_ELEMENT"),
     packs=("16_to_17",),
     from_min=16,
@@ -649,8 +1092,8 @@ XML17_LEGACY_STATES = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.COMPATIBILITY,
     confidence=Confidence.HIGH,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="legacy_states",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -717,7 +1160,7 @@ MAN19_VERSION_PREFIX = RuleDefinition(
     scopes=(Scope.RUNTIME, Scope.DESCRIPTION),
     impact=Impact.COMPATIBILITY,
     confidence=Confidence.HIGH,
-    fix_policy=FixPolicy.MANUAL,
+    fix_policy=FixPolicy.SAFE_AUTO,
     fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="manifest_version_prefix",
@@ -788,6 +1231,332 @@ JS17_REQUIRE = RuleDefinition(
     ),
 )
 
+XML19_VIEW_INHERIT_MISSING = RuleDefinition(
+    rule_id="XML19-VIEW-INHERIT-MISSING-001",
+    title="Inherited view references missing parent XML ID",
+    explanation=(
+        "An ir.ui.view record references an inherit_id XML ID that is absent from both "
+        "the complete target Odoo 19 source index and the custom project addons."
+    ),
+    suggestion="Update inherit_id to the renamed or replacement view XML ID in Odoo 19.",
+    observation_kinds=("VIEW_INHERIT_ID",),
+    packs=("target_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(
+        EvidenceRequirement.SOURCE_OBSERVATION,
+        EvidenceRequirement.TARGET_XMLID_ABSENT_CERTAIN,
+    ),
+    evaluator_id="view_inherit_missing",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_inherit_missing.xml",),
+    negative_fixtures=(
+        "tests/fixtures/negative/xml_view_inherit_valid.xml",
+        "tests/fixtures/negative/xml_list_view.xml",
+    ),
+)
+
+XML19_VIEW_XPATH_BROKEN = RuleDefinition(
+    rule_id="XML19-VIEW-XPATH-BROKEN-001",
+    title="View XPath selector matches zero nodes in direct parent view",
+    explanation=(
+        "An XPath expression in an inherited view fails to match any element in the resolved "
+        "direct parent view architecture in Odoo 19."
+    ),
+    suggestion="Update the XPath expression to match the updated Odoo 19 parent view structure.",
+    observation_kinds=("XPATH",),
+    packs=("target_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(
+        EvidenceRequirement.SOURCE_OBSERVATION,
+        EvidenceRequirement.DIRECT_PARENT_VIEW_AVAILABLE,
+    ),
+    evaluator_id="view_xpath_broken",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_xpath_broken.xml",),
+    negative_fixtures=(
+        "tests/fixtures/negative/xml_view_xpath_valid.xml",
+        "tests/fixtures/negative/xml_list_view.xml",
+    ),
+)
+
+PY19_MODEL_INHERIT_MISSING = RuleDefinition(
+    rule_id="PY19-MODEL-INHERIT-MISSING-001",
+    title="Model inheritance or relational field references missing model",
+    explanation=(
+        "A model _inherit declaration or relational field comodel_name references a model "
+        "that is confirmed absent from the complete Odoo 19 target index and custom project addons."
+    ),
+    suggestion="Update the model reference to its Odoo 19 replacement or remove obsolete extensions.",
+    observation_kinds=("MODEL_DECLARATION", "FIELD"),
+    packs=("target_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(
+        EvidenceRequirement.SOURCE_OBSERVATION,
+        EvidenceRequirement.TARGET_MODEL_ABSENT_CERTAIN,
+    ),
+    evaluator_id="model_inherit_missing",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_model_inherit_missing.py",),
+    negative_fixtures=(
+        "tests/fixtures/negative/py_model_inherit_valid.py",
+        "tests/fixtures/negative/py_api_model.py",
+    ),
+)
+
+XML18_ACT_VIEW_MODE_TREE = RuleDefinition(
+    rule_id="XML18-ACT-VIEW-MODE-TREE-001",
+    title="Legacy 'tree' mode in ir.actions.act_window view_mode field",
+    explanation=(
+        "Since Odoo 18, the 'tree' view mode in ir.actions.act_window was renamed to 'list'. "
+        "In Odoo 19, actions specifying 'tree' in view_mode should use 'list'."
+    ),
+    suggestion="Replace 'tree' mode token with 'list' in <field name=\"view_mode\">.",
+    observation_kinds=("ACT_WINDOW_VIEW_MODE",),
+    packs=("17_to_18",),
+    from_min=16,
+    from_max=17,
+    to_min=18,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_act_view_mode_tree",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_act_window_tree_mode.xml",),
+    negative_fixtures=(
+        "tests/fixtures/negative/xml_act_window_list_mode.xml",
+        "tests/fixtures/negative/xml_list_view.xml",
+    ),
+)
+
+PY18_ACT_VIEW_MODE_TREE = RuleDefinition(
+    rule_id="PY18-ACT-VIEW-MODE-TREE-001",
+    title="Legacy 'tree' mode in Python action dictionary view_mode",
+    explanation=(
+        "Since Odoo 18, 'tree' in action dictionary 'view_mode' values was renamed to 'list'."
+    ),
+    suggestion="Replace 'tree' mode token with 'list' in the 'view_mode' dictionary entry.",
+    observation_kinds=("DICT_VIEW_MODE",),
+    packs=("17_to_18",),
+    from_min=16,
+    from_max=17,
+    to_min=18,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="py_act_view_mode_tree",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_act_window_tree_mode.py",),
+    negative_fixtures=(
+        "tests/fixtures/negative/py_act_window_list_mode.py",
+        "tests/fixtures/negative/py_api_model.py",
+    ),
+)
+
+XML18_VIEW_CHATTER = RuleDefinition(
+    rule_id="XML18-VIEW-CHATTER-001",
+    title="Legacy <div class='oe_chatter'> chatter block in form view",
+    explanation=(
+        "Since Odoo 18, the legacy <div class=\"oe_chatter\"> container with message_follower_ids, "
+        "activity_ids, and message_ids was replaced by the concise <chatter/> tag."
+    ),
+    suggestion="Replace <div class=\"oe_chatter\">...</div> with <chatter/> when using standard chatter fields.",
+    observation_kinds=("VIEW_CHATTER",),
+    packs=("17_to_18",),
+    from_min=16,
+    from_max=17,
+    to_min=18,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_view_chatter",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_chatter_div.xml",),
+    negative_fixtures=(
+        "tests/fixtures/negative/xml_view_chatter_tag.xml",
+        "tests/fixtures/negative/xml_no_attrs.xml",
+    ),
+)
+
+XML19_SEARCH_GROUP = RuleDefinition(
+    rule_id="XML19-SEARCH-GROUP-001",
+    title="Legacy <group> wrapper inside <search> view",
+    explanation=(
+        "In Odoo 19 search views, wrapping <filter> elements inside <group expand=\"...\" string=\"...\"> "
+        "is deprecated/unsupported by the modern search view schema."
+    ),
+    suggestion="Review and unwrap or update <group> elements inside <search> views.",
+    observation_kinds=("SEARCH_GROUP",),
+    packs=("18_to_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.CONTEXTUAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_search_group",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_search_group.xml",),
+    negative_fixtures=(
+        "tests/fixtures/negative/xml_search_no_group.xml",
+        "tests/fixtures/negative/xml_no_attrs.xml",
+    ),
+)
+
+XML19_CRON_NUMBERCALL = RuleDefinition(
+    rule_id="XML19-CRON-NUMBERCALL-001",
+    title="Removed 'numbercall' field on ir.cron records in Odoo 19",
+    explanation=(
+        "The 'numbercall' field on ir.cron was removed in Odoo 18/19. "
+        "Data files setting <field name=\"numbercall\"> fail to load during module installation or upgrade."
+    ),
+    suggestion="Remove <field name=\"numbercall\"> from ir.cron XML records.",
+    observation_kinds=("CRON_FIELD",),
+    packs=("18_to_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_cron_numbercall",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_cron_numbercall.xml",),
+    negative_fixtures=(
+        "tests/fixtures/negative/xml_cron_modern.xml",
+        "tests/fixtures/negative/xml_no_attrs.xml",
+    ),
+)
+
+XML19_KANBAN_BOX = RuleDefinition(
+    rule_id="XML19-KANBAN-BOX-001",
+    title="Legacy Kanban t-name='kanban-box' QWeb template",
+    explanation=(
+        "Since Odoo 18, Kanban views use t-name='card' instead of the legacy t-name='kanban-box' template."
+    ),
+    suggestion="Migrate Kanban template from t-name='kanban-box' to the Odoo 18/19 t-name='card' structure.",
+    observation_kinds=("KANBAN_TEMPLATE",),
+    packs=("17_to_18",),
+    from_min=16,
+    from_max=17,
+    to_min=18,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.CONTEXTUAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_kanban_box",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_kanban_box.xml",),
+    negative_fixtures=(
+        "tests/fixtures/negative/xml_kanban_card.xml",
+        "tests/fixtures/negative/xml_no_attrs.xml",
+    ),
+)
+
+PY17_ORM_NAME_GET = RuleDefinition(
+    rule_id="PY17-ORM-NAME-GET-001",
+    title="Deprecated/removed name_get() method on ORM model",
+    explanation=(
+        "Since Odoo 17, name_get() is deprecated in favor of computing 'display_name' via "
+        "_compute_display_name(), and is removed in Odoo 19."
+    ),
+    suggestion="Replace name_get() with @api.depends(...) def _compute_display_name(self).",
+    observation_kinds=("FUNCTION",),
+    packs=("16_to_17",),
+    from_min=16,
+    from_max=16,
+    to_min=17,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BEHAVIOR,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="py_name_get",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_name_get.py",),
+    negative_fixtures=(
+        "tests/fixtures/negative/py_compute_display_name.py",
+        "tests/fixtures/negative/py_api_model.py",
+    ),
+)
+
+PY19_ORM_SQL_CONSTRAINTS = RuleDefinition(
+    rule_id="PY19-ORM-SQL-CONSTRAINTS-001",
+    title="Deprecated _sql_constraints list on ORM model in Odoo 19",
+    explanation=(
+        "In Odoo 19, the legacy _sql_constraints class attribute is deprecated in favor of "
+        "declarative models.Constraint attributes."
+    ),
+    suggestion="Migrate _sql_constraints entries to models.Constraint class attributes.",
+    observation_kinds=("MODEL_SQL_CONSTRAINTS",),
+    packs=("18_to_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.DEPRECATION,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="py_sql_constraints",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_sql_constraints.py",),
+    negative_fixtures=(
+        "tests/fixtures/negative/py_constraint_class.py",
+        "tests/fixtures/negative/py_api_model.py",
+    ),
+)
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Collections and Registries
@@ -806,6 +1575,17 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     MAN19_VERSION_PREFIX,
     JS17_ODOO_DEFINE,
     JS17_REQUIRE,
+    XML19_VIEW_INHERIT_MISSING,
+    XML19_VIEW_XPATH_BROKEN,
+    PY19_MODEL_INHERIT_MISSING,
+    XML18_ACT_VIEW_MODE_TREE,
+    PY18_ACT_VIEW_MODE_TREE,
+    XML18_VIEW_CHATTER,
+    XML19_SEARCH_GROUP,
+    XML19_CRON_NUMBERCALL,
+    XML19_KANBAN_BOX,
+    PY17_ORM_NAME_GET,
+    PY19_ORM_SQL_CONSTRAINTS,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -820,6 +1600,17 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "manifest_version_prefix": _eval_manifest_version_prefix,
     "js_legacy_define": _eval_js_legacy_define,
     "js_legacy_require": _eval_js_legacy_require,
+    "view_inherit_missing": _eval_view_inherit_missing,
+    "view_xpath_broken": _eval_view_xpath_broken,
+    "model_inherit_missing": _eval_model_inherit_missing,
+    "xml_act_view_mode_tree": _eval_xml_act_view_mode_tree,
+    "py_act_view_mode_tree": _eval_py_act_view_mode_tree,
+    "xml_view_chatter": _eval_xml_view_chatter,
+    "xml_search_group": _eval_xml_search_group,
+    "xml_cron_numbercall": _eval_xml_cron_numbercall,
+    "xml_kanban_box": _eval_xml_kanban_box,
+    "py_name_get": _eval_py_name_get,
+    "py_sql_constraints": _eval_py_sql_constraints,
 }
 
 

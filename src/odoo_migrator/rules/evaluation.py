@@ -310,12 +310,6 @@ def resolve_target_model_present(
     target_index: TargetSourceIndex | None,
     context: dict[str, Any],
 ) -> EvidenceResolution:
-    if target_index is None:
-        return EvidenceResolution(
-            state=EvidenceState.UNKNOWN,
-            requirement="target_model_present",
-            reason="Target source index unavailable.",
-        )
     model_name, is_ambiguous, reason = extract_model_identity(observation, context)
     if is_ambiguous:
         return EvidenceResolution(
@@ -329,6 +323,20 @@ def resolve_target_model_present(
             state=EvidenceState.UNKNOWN,
             requirement="target_model_present",
             reason=reason or "Observation lacks model name specification.",
+        )
+    project_models = context.get("project_models") or ()
+    if model_name in project_models:
+        return EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement="target_model_present",
+            reason=f"Model '{model_name}' is defined in custom project addons.",
+            target_context={"model": model_name, "origin": "custom_project"},
+        )
+    if target_index is None:
+        return EvidenceResolution(
+            state=EvidenceState.UNKNOWN,
+            requirement="target_model_present",
+            reason="Target source index unavailable.",
         )
     if target_index.has_model(model_name):
         providers = target_index.model_providers(model_name)
@@ -356,12 +364,6 @@ def resolve_target_model_absent_certain(
     target_index: TargetSourceIndex | None,
     context: dict[str, Any],
 ) -> EvidenceResolution:
-    if target_index is None:
-        return EvidenceResolution(
-            state=EvidenceState.UNKNOWN,
-            requirement="target_model_absent_certain",
-            reason="Target source index unavailable; model absence cannot be confirmed.",
-        )
     model_name, is_ambiguous, reason = extract_model_identity(observation, context)
     if is_ambiguous:
         return EvidenceResolution(
@@ -375,6 +377,19 @@ def resolve_target_model_absent_certain(
             state=EvidenceState.UNKNOWN,
             requirement="target_model_absent_certain",
             reason=reason or "Observation lacks model name specification.",
+        )
+    project_models = context.get("project_models") or ()
+    if model_name in project_models:
+        return EvidenceResolution(
+            state=EvidenceState.UNSATISFIED,
+            requirement="target_model_absent_certain",
+            reason=f"Model '{model_name}' is defined in custom project addons.",
+        )
+    if target_index is None:
+        return EvidenceResolution(
+            state=EvidenceState.UNKNOWN,
+            requirement="target_model_absent_certain",
+            reason="Target source index unavailable; model absence cannot be confirmed.",
         )
     if target_index.has_model(model_name):
         return EvidenceResolution(
@@ -666,12 +681,6 @@ def resolve_target_xmlid_present(
     target_index: TargetSourceIndex | None,
     context: dict[str, Any],
 ) -> EvidenceResolution:
-    if target_index is None:
-        return EvidenceResolution(
-            state=EvidenceState.UNKNOWN,
-            requirement="target_xmlid_present",
-            reason="Target source index unavailable.",
-        )
     xmlid, is_ambiguous, reason = extract_xmlid_identity(observation, context)
     if is_ambiguous:
         return EvidenceResolution(
@@ -685,6 +694,21 @@ def resolve_target_xmlid_present(
             state=EvidenceState.UNKNOWN,
             requirement="target_xmlid_present",
             reason=reason or "XMLID missing in observation data.",
+        )
+    project_xmlids = context.get("project_xmlids") or ()
+    obs_mod = getattr(observation, "module", "")
+    if xmlid in project_xmlids or ("." not in xmlid and obs_mod and f"{obs_mod}.{xmlid}" in project_xmlids):
+        return EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement="target_xmlid_present",
+            reason=f"Target XMLID '{xmlid}' exists in custom project addons.",
+            target_context={"xmlid": xmlid, "origin": "custom_project"},
+        )
+    if target_index is None:
+        return EvidenceResolution(
+            state=EvidenceState.UNKNOWN,
+            requirement="target_xmlid_present",
+            reason="Target source index unavailable.",
         )
     if target_index.has_xmlid(xmlid):
         xml_info = target_index.get_xmlid(xmlid)
@@ -713,12 +737,6 @@ def resolve_target_xmlid_absent_certain(
     target_index: TargetSourceIndex | None,
     context: dict[str, Any],
 ) -> EvidenceResolution:
-    if target_index is None:
-        return EvidenceResolution(
-            state=EvidenceState.UNKNOWN,
-            requirement="target_xmlid_absent_certain",
-            reason="Target source index unavailable; XMLID absence cannot be confirmed.",
-        )
     xmlid, is_ambiguous, reason = extract_xmlid_identity(observation, context)
     if is_ambiguous:
         return EvidenceResolution(
@@ -733,6 +751,20 @@ def resolve_target_xmlid_absent_certain(
             requirement="target_xmlid_absent_certain",
             reason=reason or "XMLID missing in observation data.",
         )
+    project_xmlids = context.get("project_xmlids") or ()
+    obs_mod = getattr(observation, "module", "")
+    if xmlid in project_xmlids or ("." not in xmlid and obs_mod and f"{obs_mod}.{xmlid}" in project_xmlids):
+        return EvidenceResolution(
+            state=EvidenceState.UNSATISFIED,
+            requirement="target_xmlid_absent_certain",
+            reason=f"Target XMLID '{xmlid}' is present in custom project addons.",
+        )
+    if target_index is None:
+        return EvidenceResolution(
+            state=EvidenceState.UNKNOWN,
+            requirement="target_xmlid_absent_certain",
+            reason="Target source index unavailable; XMLID absence cannot be confirmed.",
+        )
     if target_index.has_xmlid(xmlid):
         return EvidenceResolution(
             state=EvidenceState.UNSATISFIED,
@@ -741,6 +773,14 @@ def resolve_target_xmlid_absent_certain(
         )
     if "." in xmlid:
         module_name = xmlid.split(".", 1)[0]
+        discovered_modules = context.get("discovered_modules") or ()
+        if module_name in discovered_modules:
+            return EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement="target_xmlid_absent_certain",
+                reason=f"XMLID '{xmlid}' is confirmed absent from custom module '{module_name}'.",
+                target_context={"xmlid": xmlid, "module": module_name, "absent": True},
+            )
         coverage = target_index.check_module_xml_coverage(module_name)
         if coverage is not IndexCoverage.COMPLETE_FOR_QUERY:
             return EvidenceResolution(
@@ -771,12 +811,6 @@ def resolve_direct_parent_view_available(
     target_index: TargetSourceIndex | None,
     context: dict[str, Any],
 ) -> EvidenceResolution:
-    if target_index is None:
-        return EvidenceResolution(
-            state=EvidenceState.UNKNOWN,
-            requirement="direct_parent_view_available",
-            reason="Target source index unavailable.",
-        )
     parent_xmlid, is_ambiguous, reason = extract_parent_xmlid_identity(observation, context)
     if is_ambiguous:
         return EvidenceResolution(
@@ -790,6 +824,29 @@ def resolve_direct_parent_view_available(
             state=EvidenceState.UNKNOWN,
             requirement="direct_parent_view_available",
             reason=reason or "Parent view XMLID missing in observation data.",
+        )
+    project_views = context.get("project_views") or {}
+    obs_mod = getattr(observation, "module", "")
+    custom_view = project_views.get(parent_xmlid) or (
+        project_views.get(f"{obs_mod}.{parent_xmlid}") if "." not in parent_xmlid and obs_mod else None
+    )
+    if custom_view is not None:
+        return EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement="direct_parent_view_available",
+            reason=f"Direct parent view '{parent_xmlid}' resolved in custom project addons.",
+            target_context={
+                "parent_xmlid": parent_xmlid,
+                "parent_model": custom_view.get("model", ""),
+                "parent_arch": custom_view.get("arch", ""),
+                "origin": "custom_project",
+            },
+        )
+    if target_index is None:
+        return EvidenceResolution(
+            state=EvidenceState.UNKNOWN,
+            requirement="direct_parent_view_available",
+            reason="Target source index unavailable.",
         )
     view_info = target_index.get_view(parent_xmlid)
     if view_info is not None:
@@ -828,12 +885,6 @@ def resolve_target_module_present(
     target_index: TargetSourceIndex | None,
     context: dict[str, Any],
 ) -> EvidenceResolution:
-    if target_index is None:
-        return EvidenceResolution(
-            state=EvidenceState.UNKNOWN,
-            requirement="target_module_present",
-            reason="Target source index unavailable; module presence cannot be verified.",
-        )
     mod, is_ambiguous, reason = extract_module_identity(observation, context)
     if is_ambiguous:
         return EvidenceResolution(
@@ -847,6 +898,20 @@ def resolve_target_module_present(
             state=EvidenceState.UNKNOWN,
             requirement="target_module_present",
             reason=reason or "Module identity missing in observation data.",
+        )
+    discovered_modules = context.get("discovered_modules") or ()
+    if mod in discovered_modules:
+        return EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement="target_module_present",
+            reason=f"Target module '{mod}' exists in custom project addons.",
+            target_context={"module": mod, "origin": "custom_project"},
+        )
+    if target_index is None:
+        return EvidenceResolution(
+            state=EvidenceState.UNKNOWN,
+            requirement="target_module_present",
+            reason="Target source index unavailable; module presence cannot be verified.",
         )
     if target_index.has_module(mod):
         mod_info = target_index.get_module(mod)
@@ -869,12 +934,6 @@ def resolve_target_module_absent_certain(
     target_index: TargetSourceIndex | None,
     context: dict[str, Any],
 ) -> EvidenceResolution:
-    if target_index is None:
-        return EvidenceResolution(
-            state=EvidenceState.UNKNOWN,
-            requirement="target_module_absent_certain",
-            reason="Target source index unavailable; module absence cannot be confirmed.",
-        )
     mod, is_ambiguous, reason = extract_module_identity(observation, context)
     if is_ambiguous:
         return EvidenceResolution(
@@ -889,6 +948,19 @@ def resolve_target_module_absent_certain(
             requirement="target_module_absent_certain",
             reason=reason or "Module identity missing in observation data.",
         )
+    discovered_modules = context.get("discovered_modules") or ()
+    if mod in discovered_modules:
+        return EvidenceResolution(
+            state=EvidenceState.UNSATISFIED,
+            requirement="target_module_absent_certain",
+            reason=f"Target module '{mod}' is present in custom project addons.",
+        )
+    if target_index is None:
+        return EvidenceResolution(
+            state=EvidenceState.UNKNOWN,
+            requirement="target_module_absent_certain",
+            reason="Target source index unavailable; module absence cannot be confirmed.",
+        )
     if target_index.has_module(mod):
         return EvidenceResolution(
             state=EvidenceState.UNSATISFIED,
@@ -897,7 +969,7 @@ def resolve_target_module_absent_certain(
         )
 
     # In accordance with DEC-007, global absence claims require proven completeness
-    coverage = target_index.check_model_coverage()
+    coverage = target_index.check_module_coverage()
     if coverage is not IndexCoverage.COMPLETE_FOR_QUERY:
         return EvidenceResolution(
             state=EvidenceState.UNKNOWN,

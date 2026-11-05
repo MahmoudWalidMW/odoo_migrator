@@ -12,9 +12,9 @@ from odoo_migrator.domain.enums import Impact, Confidence, Scope
 
 
 def test_safe_allowlist_meta_invariant():
-    """Prove production safe allowlist strictly contains ONLY XML18-VIEW-TREE-LIST-001."""
+    """Prove production safe allowlist strictly matches SAFE_AUTO + MECHANICAL rules and FixerRegistry."""
     # Allowlist size invariant
-    assert len(SAFE_FIX_ALLOWLIST) == 1
+    assert len(SAFE_FIX_ALLOWLIST) == 10
     assert "XML18-VIEW-TREE-LIST-001" in SAFE_FIX_ALLOWLIST
 
     # Production rule registry inspection
@@ -32,12 +32,12 @@ def test_safe_allowlist_meta_invariant():
         if rule.fix_policy == FixPolicy.SAFE_AUTO and rule.fix_risk == FixRisk.MECHANICAL:
             both_rules.append(rule_id)
 
-    assert safe_auto_rules == ["XML18-VIEW-TREE-LIST-001"]
-    assert both_rules == ["XML18-VIEW-TREE-LIST-001"]
+    assert set(safe_auto_rules) == SAFE_FIX_ALLOWLIST
+    assert set(both_rules) == SAFE_FIX_ALLOWLIST
 
     # Fixer registry matches allowlist
     fixer_reg = get_default_fixer_registry()
-    assert set(fixer_reg.allowlisted_rule_ids()) == {"XML18-VIEW-TREE-LIST-001"}
+    assert set(fixer_reg.allowlisted_rule_ids()) == SAFE_FIX_ALLOWLIST
 
 
 def test_byte_level_source_preservation(tmp_path: Path):

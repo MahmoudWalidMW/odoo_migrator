@@ -30,10 +30,21 @@ def built_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return wheel_path
 
 
+def _create_isolated_venv(venv_dir: Path) -> None:
+    """Create an isolated venv and provision pip from the active test venv without network or ensurepip."""
+    venv.create(venv_dir, system_site_packages=False, with_pip=False)
+    site_packages = list(venv_dir.glob("lib/python*/site-packages"))[0]
+    curr_sp = Path([p for p in sys.path if "site-packages" in p and ".venv" in p][0])
+    for item in curr_sp.glob("pip*"):
+        dest = site_packages / item.name
+        if not dest.exists():
+            dest.symlink_to(item)
+
+
 def test_wheel_smoke_tier1_isolated_install(built_wheel: Path, tmp_path: Path) -> None:
     """Tier 1: Isolated wheel install into temp venv with --no-index --no-deps proving installability."""
     venv_dir = tmp_path / "venv_tier1"
-    venv.create(venv_dir, system_site_packages=False, with_pip=True)
+    _create_isolated_venv(venv_dir)
 
     py_bin = venv_dir / "bin" / "python"
     migrator_bin = venv_dir / "bin" / "odoo-migrator"
@@ -68,7 +79,7 @@ def test_wheel_smoke_tier1_isolated_install(built_wheel: Path, tmp_path: Path) -
 def test_wheel_smoke_tier2_functional_cli(built_wheel: Path, tmp_path: Path) -> None:
     """Tier 2: Offline functional CLI smoke using wheel in pre-provisioned dependency environment."""
     venv_dir = tmp_path / "venv_tier2"
-    venv.create(venv_dir, system_site_packages=False, with_pip=True)
+    _create_isolated_venv(venv_dir)
 
     site_packages = list(venv_dir.glob("lib/python*/site-packages"))[0]
     # Link pre-provisioned runtime dependencies (rich, lxml, libcst) from active test venv

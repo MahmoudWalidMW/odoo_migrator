@@ -265,14 +265,32 @@ class TargetSourceIndex:
     def get_assets_for_bundle(self, bundle_name: str) -> list[TargetAssetInfo]:
         return [a for a in self.data.assets if a.bundle == bundle_name]
 
+    def check_module_coverage(self) -> IndexCoverage:
+        """
+        Check if the target index is complete enough for global module absence claims.
+        Only returns COMPLETE_FOR_QUERY if is_complete_target is True and no read errors occurred.
+        """
+        if not self.metadata.is_complete_target:
+            return IndexCoverage.INCOMPLETE
+
+        for diag in self.data.diagnostics:
+            if diag.get("code") == "TARGET_MODULE_READ_ERROR":
+                return IndexCoverage.INCOMPLETE
+
+        return IndexCoverage.COMPLETE_FOR_QUERY
+
     def check_model_coverage(self) -> IndexCoverage:
         """
         Check if the target index is complete enough for global model absence claims.
         Only returns COMPLETE_FOR_QUERY if:
         1. The index is marked as having complete target coverage (is_complete_target).
-        2. No Python syntax or module read errors occurred during indexing.
+        2. Models were actually indexed (or community_root is populated).
+        3. No Python syntax or module read errors occurred during indexing.
         """
         if not self.metadata.is_complete_target:
+            return IndexCoverage.INCOMPLETE
+
+        if not self.metadata.community_root and not self.data.models:
             return IndexCoverage.INCOMPLETE
 
         for diag in self.data.diagnostics:
@@ -286,10 +304,14 @@ class TargetSourceIndex:
         Check if the target index is complete for XML claims in module_name.
         Returns COMPLETE_FOR_QUERY only if:
         1. The module exists in the target index.
-        2. No XML syntax or read errors occurred when indexing this module.
+        2. XML data was indexed (or community_root is populated).
+        3. No XML syntax or read errors occurred when indexing this module.
         """
         if not self.has_module(module_name):
             return IndexCoverage.UNKNOWN
+
+        if not self.metadata.community_root and not self.data.xmlids:
+            return IndexCoverage.INCOMPLETE
 
         for diag in self.data.diagnostics:
             if diag.get("module") == module_name and diag.get("code") in (

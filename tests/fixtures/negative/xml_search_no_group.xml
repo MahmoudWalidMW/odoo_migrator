@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_search_no_group" model="ir.ui.view">
+        <field name="name">res.partner.search.no.group</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <filter name="group_company" string="Company" context="{'group_by': 'parent_id'}"/>
+            </search>
+        </field>
+    </record>
+</odoo>

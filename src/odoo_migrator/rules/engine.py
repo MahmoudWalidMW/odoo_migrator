@@ -48,6 +48,7 @@ class RuleEngine:
         target_index: TargetSourceIndex | None = None,
         source_version: int = 16,
         target_version: int = 19,
+        project_context: dict[str, Any] | None = None,
     ) -> list[Finding]:
         """
         Evaluate observations against active rules for the given transition.
@@ -71,6 +72,8 @@ class RuleEngine:
                     "source_version": source_version,
                     "target_version": target_version,
                 }
+                if project_context:
+                    eval_context.update(project_context)
                 result = evaluator(rule, observation, target_index, eval_context)
 
                 # Findings are ONLY created when the evaluator confirms MATCH

@@ -121,6 +121,8 @@ class PythonScanner(ast.NodeVisitor):
         for target in node.targets:
             if isinstance(target, ast.Name) and target.id in {"_name", "_inherit", "_inherits"}:
                 value = _literal(node.value); self.add("MODEL_DECLARATION", node, {"attribute": target.id, "value": value}, context=self.current_context, certainty=ResolutionCertainty.KNOWN if value is not None else ResolutionCertainty.UNKNOWN)
+            if isinstance(target, ast.Name) and target.id == "_sql_constraints" and self.class_context_stack:
+                self.add("MODEL_SQL_CONSTRAINTS", node, {"attribute": "_sql_constraints"}, context=self.current_context)
             if isinstance(target, ast.Name) and isinstance(node.value, ast.Call) and (_name(node.value.func) or "").startswith("fields."):
                 kwargs = {k.arg: _literal(k.value) for k in node.value.keywords if k.arg}
                 positional = [_literal(x) for x in node.value.args]
@@ -149,6 +151,11 @@ class PythonScanner(ast.NodeVisitor):
         self.generic_visit(node)
     def visit_Dict(self, node):
         keys = [_literal(key) for key in node.keys]; self.add("DICTIONARY", node, {"keys": keys})
+        for k_node, v_node in zip(node.keys, node.values):
+            if k_node is not None and _literal(k_node) == "view_mode" and v_node is not None:
+                v_lit = _literal(v_node)
+                if isinstance(v_lit, str):
+                    self.add("DICT_VIEW_MODE", v_node, {"value": v_lit}, context=self.current_context)
         self.generic_visit(node)
     def visit_List(self, node):
         value = _literal(node)

@@ -157,15 +157,24 @@ def load_config(config_path: str | Path | None = None) -> Config:
 
 
 def merge_cli_overrides(config: Config, args: Any) -> Config:
-    """Merge CLI arguments over loaded configuration."""
-    if hasattr(args, "from_version") and args.from_version is not None:
-        config.migration.from_version = args.from_version
-    if hasattr(args, "to_version") and args.to_version is not None:
-        config.migration.to_version = args.to_version
-    if hasattr(args, "addons_paths") and args.addons_paths:
-        config.project.addons_paths = args.addons_paths
-    if hasattr(args, "output_file") and args.output_file:
-        config.output.json_report = args.output_file
+    """Merge CLI arguments (Namespace or dict) over loaded configuration."""
+    def _get(key: str) -> Any:
+        if isinstance(args, dict):
+            return args.get(key)
+        return getattr(args, key, None)
+
+    if _get("from_version") is not None:
+        config.migration.from_version = _get("from_version")
+    if _get("to_version") is not None:
+        config.migration.to_version = _get("to_version")
+    if _get("addons_paths"):
+        config.project.addons_paths = _get("addons_paths")
+    if _get("community_path"):
+        config.target.community_path = _get("community_path")
+    if _get("enterprise_path"):
+        config.target.enterprise_path = _get("enterprise_path")
+    if _get("output_file"):
+        config.output.json_report = _get("output_file")
 
     errors = config.validate()
     if errors:

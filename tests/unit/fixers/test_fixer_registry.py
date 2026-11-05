@@ -10,24 +10,34 @@ from odoo_migrator.rules.starter_rules import STARTER_RULES, XML18_TREE_TO_LIST,
 
 
 def test_safe_fix_allowlist_size_and_membership():
-    """Phase 5 allowlist must initially contain EXACTLY XML18-VIEW-TREE-LIST-001."""
-    assert len(SAFE_FIX_ALLOWLIST) == 1
+    """Safe-fix allowlist contains the 10 verified mechanical rules."""
+    assert len(SAFE_FIX_ALLOWLIST) == 10
     assert "XML18-VIEW-TREE-LIST-001" in SAFE_FIX_ALLOWLIST
+    assert "MAN19-VERSION-PREFIX-001" in SAFE_FIX_ALLOWLIST
+    assert "XML18-ACT-VIEW-MODE-TREE-001" in SAFE_FIX_ALLOWLIST
+    assert "PY18-ACT-VIEW-MODE-TREE-001" in SAFE_FIX_ALLOWLIST
+    assert "PY19-HTTP-ROUTE-JSON-001" in SAFE_FIX_ALLOWLIST
+    assert "PY16-FIELD-PARAM-SELECT-001" in SAFE_FIX_ALLOWLIST
+    assert "XML17-VIEW-STATES-001" in SAFE_FIX_ALLOWLIST
+    assert "XML17-VIEW-ATTRS-001" in SAFE_FIX_ALLOWLIST
+    assert "XML18-VIEW-CHATTER-001" in SAFE_FIX_ALLOWLIST
+    assert "XML19-CRON-NUMBERCALL-001" in SAFE_FIX_ALLOWLIST
 
 
-def test_only_xml18_is_safe_auto_in_production_rules():
-    """Meta-test: verify that exactly one production rule has fix_policy == SAFE_AUTO."""
+def test_only_allowlisted_rules_are_safe_auto_in_production_rules():
+    """Meta-test: verify that only SAFE_FIX_ALLOWLIST rules have fix_policy == SAFE_AUTO."""
     safe_auto_rules = [r for r in STARTER_RULES if r.fix_policy is FixPolicy.SAFE_AUTO]
-    assert len(safe_auto_rules) == 1
-    assert safe_auto_rules[0].rule_id == "XML18-VIEW-TREE-LIST-001"
-    assert safe_auto_rules[0].fix_risk is FixRisk.MECHANICAL
+    assert len(safe_auto_rules) == 10
+    assert {r.rule_id for r in safe_auto_rules} == SAFE_FIX_ALLOWLIST
+    for r in safe_auto_rules:
+        assert r.fix_risk is FixRisk.MECHANICAL
 
 
 def test_all_other_production_rules_are_manual():
-    """All 11 other starter rules must remain FixPolicy.MANUAL."""
+    """All non-allowlisted starter rules must remain FixPolicy.MANUAL."""
     manual_rules = [r for r in STARTER_RULES if r.fix_policy is FixPolicy.MANUAL]
-    assert len(manual_rules) == 11
-    assert "XML18-VIEW-TREE-LIST-001" not in {r.rule_id for r in manual_rules}
+    assert len(manual_rules) == 13
+    assert not ({r.rule_id for r in manual_rules} & SAFE_FIX_ALLOWLIST)
 
 
 def test_register_unallowlisted_rule_rejected():

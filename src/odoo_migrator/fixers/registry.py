@@ -6,9 +6,18 @@ from odoo_migrator.domain.enums import FixPolicy, FixRisk
 from odoo_migrator.rules.registry import RuleDefinition, RuleLifecycle
 from .models import FixResult, FixStatus, PatchPlan
 
-# Phase 5 Initial Allowlist: Strictly XML18-VIEW-TREE-LIST-001 only
+# Safe-Fix Allowlist: Strictly mechanical, deterministic, postcondition-validated rules
 SAFE_FIX_ALLOWLIST: frozenset[str] = frozenset({
     "XML18-VIEW-TREE-LIST-001",
+    "MAN19-VERSION-PREFIX-001",
+    "XML18-ACT-VIEW-MODE-TREE-001",
+    "PY18-ACT-VIEW-MODE-TREE-001",
+    "PY19-HTTP-ROUTE-JSON-001",
+    "PY16-FIELD-PARAM-SELECT-001",
+    "XML17-VIEW-STATES-001",
+    "XML17-VIEW-ATTRS-001",
+    "XML18-VIEW-CHATTER-001",
+    "XML19-CRON-NUMBERCALL-001",
 })
 
 FixerFn = Callable[[Finding, RuleDefinition, str, dict[str, Any]], PatchPlan | FixResult]

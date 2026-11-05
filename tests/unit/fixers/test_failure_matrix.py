@@ -262,11 +262,11 @@ def test_failure_non_git_refusal_without_allow_dirty(tmp_path: Path, fix_engine:
 
 
 def test_failure_unsupported_rule_rejected(tmp_path: Path, fix_engine: FixEngine):
-    """Non-allowlisted rule (e.g. XML17-VIEW-ATTRS-001) is rejected even if user asks --safe."""
+    """Non-allowlisted rule (e.g. XML19-SEARCH-GROUP-001) is rejected even if user asks --safe."""
     file = tmp_path / "view.xml"
-    original = b"<odoo><field name='x' attrs=\"{'invisible': [('a', '=', 1)]}\"/></odoo>\n"
+    original = b"<odoo><search><group><filter name='g'/></group></search></odoo>\n"
     file.write_bytes(original)
-    finding = make_finding(str(file), line=1, rule_id="XML17-VIEW-ATTRS-001")
+    finding = make_finding(str(file), line=1, rule_id="XML19-SEARCH-GROUP-001")
 
     result = fix_engine.apply(finding, allow_dirty=True)
     assert result.status in (FixStatus.SKIPPED_UNSAFE, FixStatus.SKIPPED_NOT_ALLOWLISTED)

@@ -22,10 +22,25 @@ class XmlScanner:
             if not isinstance(node.tag, str): continue
             a=node.attrib
             if node.tag == "record": add("XML_RECORD",node,{"id":a.get("id"),"model":a.get("model")})
-            if node.tag == "field": add("XML_FIELD",node,{"name":a.get("name"),"position":a.get("position"),"attrs":a.get("attrs"),"states":a.get("states"),"invisible":a.get("invisible"),"readonly":a.get("readonly"),"required":a.get("required"),"groups":a.get("groups"),"domain":a.get("domain"),"context":a.get("context")})
+            if node.tag == "field":
+                add("XML_FIELD",node,{"name":a.get("name"),"position":a.get("position"),"attrs":a.get("attrs"),"states":a.get("states"),"invisible":a.get("invisible"),"readonly":a.get("readonly"),"required":a.get("required"),"groups":a.get("groups"),"domain":a.get("domain"),"context":a.get("context")})
+                parent_rec = next((p for p in node.iterancestors() if p.tag == "record"), None)
+                parent_model = parent_rec.get("model") if parent_rec is not None else None
+                if a.get("name") == "view_mode" and parent_model in ("ir.actions.act_window", None):
+                    val = (node.text or "").strip()
+                    if val:
+                        add("ACT_WINDOW_VIEW_MODE", node, {"value": val, "record_id": parent_rec.get("id") if parent_rec is not None else None, "record_model": parent_model})
+                if a.get("name") == "numbercall" and parent_model == "ir.cron":
+                    add("CRON_FIELD", node, {"name": "numbercall", "record_id": parent_rec.get("id") if parent_rec is not None else None})
             if node.tag == "xpath": add("XPATH",node,{"selector":a.get("expr"),"position":a.get("position")})
             if node.tag in {"form","list","tree","search"}: add("VIEW_NODE",node,{"tag":node.tag})
             if node.tag != "field" and ("attrs" in a or "states" in a): add("XML_ELEMENT",node,{"tag":node.tag,"attrs":a.get("attrs"),"states":a.get("states")})
+            if node.tag == "div" and "oe_chatter" in (a.get("class") or "").split():
+                add("VIEW_CHATTER", node, {"class": a.get("class")})
+            if node.tag == "group" and any(p.tag == "search" for p in node.iterancestors()):
+                add("SEARCH_GROUP", node, {"expand": a.get("expand"), "string": a.get("string")})
+            if a.get("t-name") == "kanban-box":
+                add("KANBAN_TEMPLATE", node, {"tag": node.tag, "t-name": "kanban-box"})
             if node.tag == "template": add("QWEB_TEMPLATE",node,{"id":a.get("id")})
             for key in ("t-if","t-foreach","t-field"):
                 if key in a: add("QWEB_"+key[2:].upper().replace("-","_"),node,{key:a[key]})

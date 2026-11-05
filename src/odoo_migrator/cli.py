@@ -85,6 +85,22 @@ def create_parser() -> argparse.ArgumentParser:
         default=None,
         help="Path to configuration file",
     )
+    doctor_parser.add_argument(
+        "--addons-path",
+        dest="addons_paths",
+        action="append",
+        help="Path to addons directory (can specify multiple)",
+    )
+    doctor_parser.add_argument(
+        "--community-path",
+        dest="community_path",
+        help="Path to Odoo 19 Community source tree",
+    )
+    doctor_parser.add_argument(
+        "--enterprise-path",
+        dest="enterprise_path",
+        help="Path to Odoo 19 Enterprise source tree",
+    )
 
     # index
     index_parser = subparsers.add_parser(
@@ -147,6 +163,16 @@ def create_parser() -> argparse.ArgumentParser:
         dest="addons_paths",
         action="append",
         help="Path to addons directory (can specify multiple)",
+    )
+    scan_parser.add_argument(
+        "--community-path",
+        dest="community_path",
+        help="Path to Odoo 19 Community source tree",
+    )
+    scan_parser.add_argument(
+        "--enterprise-path",
+        dest="enterprise_path",
+        help="Path to Odoo 19 Enterprise source tree",
     )
     scan_parser.add_argument(
         "--format",
@@ -241,6 +267,16 @@ def create_parser() -> argparse.ArgumentParser:
         help="Path to addons directory (can specify multiple)",
     )
     fix_parser.add_argument(
+        "--community-path",
+        dest="community_path",
+        help="Path to Odoo 19 Community source tree",
+    )
+    fix_parser.add_argument(
+        "--enterprise-path",
+        dest="enterprise_path",
+        help="Path to Odoo 19 Enterprise source tree",
+    )
+    fix_parser.add_argument(
         "--from",
         dest="from_version",
         type=int,
@@ -255,8 +291,8 @@ def create_parser() -> argparse.ArgumentParser:
     fix_parser.add_argument(
         "--path",
         dest="target_path",
-        default=".",
-        help="Path to module or directory to fix (default: current directory)",
+        default=None,
+        help="Path to module or directory to fix (default: configured addons_paths or current directory)",
     )
     fix_parser.add_argument(
         "--allow-dirty",
@@ -286,6 +322,16 @@ def create_parser() -> argparse.ArgumentParser:
         dest="addons_paths",
         action="append",
         help="Path to addons directory (can specify multiple)",
+    )
+    validate_parser.add_argument(
+        "--community-path",
+        dest="community_path",
+        help="Path to Odoo 19 Community source tree",
+    )
+    validate_parser.add_argument(
+        "--enterprise-path",
+        dest="enterprise_path",
+        help="Path to Odoo 19 Enterprise source tree",
     )
     validate_parser.add_argument(
         "--idempotence",
@@ -328,6 +374,16 @@ def create_parser() -> argparse.ArgumentParser:
         help="Path to addons directory (can specify multiple)",
     )
     baseline_create_parser.add_argument(
+        "--community-path",
+        dest="community_path",
+        help="Path to Odoo 19 Community source tree",
+    )
+    baseline_create_parser.add_argument(
+        "--enterprise-path",
+        dest="enterprise_path",
+        help="Path to Odoo 19 Enterprise source tree",
+    )
+    baseline_create_parser.add_argument(
         "--output",
         "-o",
         dest="output",
@@ -352,7 +408,7 @@ def create_parser() -> argparse.ArgumentParser:
 
 def handle_doctor(args: argparse.Namespace) -> int:
     console = Console()
-    report = run_doctor(args.config)
+    report = run_doctor(args.config, cli_overrides=args)
 
     table = Table(title="Odoo Migrator Doctor Health Report", show_header=True, header_style="bold blue")
     table.add_column("Check", style="cyan")
@@ -721,11 +777,27 @@ def handle_baseline(args: argparse.Namespace) -> int:
 
 def handle_fix(args: argparse.Namespace) -> int:
     console = Console()
-    target_path = Path(getattr(args, "target_path", ".")).resolve()
-    if not target_path.exists():
-        console.print(f"[red]Target path does not exist: {target_path}[/red]")
-        return 1
+    try:
+        cfg = load_config(args.config)
+        cfg = merge_cli_overrides(cfg, args)
+    except ConfigError as e:
+        console.print(f"[red]Configuration error:[/red] {e}")
+        return 3
 
+    explicit_target = getattr(args, "target_path", None)
+    if explicit_target is not None:
+        scan_targets = [Path(explicit_target).resolve()]
+    elif getattr(args, "addons_paths", None) or getattr(args, "config", None):
+        scan_targets = [Path(p).resolve() for p in cfg.project.addons_paths]
+    else:
+        scan_targets = [Path(".").resolve()]
+
+    for target_path in scan_targets:
+        if not target_path.exists():
+            console.print(f"[red]Target path does not exist: {target_path}[/red]")
+            return 1
+
+    from odoo_migrator.analysis import build_project_context, resolve_configured_target_index
     from odoo_migrator.fixers import FixEngine, FixStatus
     from odoo_migrator.rules import build_starter_evaluator_registry, get_starter_rule_registry
     from odoo_migrator.rules.engine import RuleEngine
@@ -733,11 +805,23 @@ def handle_fix(args: argparse.Namespace) -> int:
 
     rules = get_starter_rule_registry()
     rule_engine = RuleEngine(rules, evaluators=build_starter_evaluator_registry())
+    resolved_target_index = resolve_configured_target_index(cfg)
 
     # Canonical Phase 1/3 scanner orchestration
     orchestrator = ScannerOrchestrator()
-    obs, diagnostics = orchestrator.scan_path(target_path, absolute_paths=True)
-    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+    obs = []
+    for target_path in scan_targets:
+        t_obs, _ = orchestrator.scan_path(target_path, absolute_paths=True)
+        obs.extend(t_obs)
+
+    project_context = build_project_context(None, obs)
+    findings = rule_engine.evaluate(
+        obs,
+        resolved_target_index,
+        source_version=cfg.migration.from_version,
+        target_version=cfg.migration.to_version,
+        project_context=project_context,
+    )
 
     engine = FixEngine(rule_registry=rules)
     results, accounting = engine.run(

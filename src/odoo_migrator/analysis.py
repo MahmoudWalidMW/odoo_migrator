@@ -19,7 +19,7 @@ from odoo_migrator.target_index.cache import (
     is_cache_valid,
     load_index_cache,
 )
-from odoo_migrator.target_index.builder import TargetSourceIndex
+from odoo_migrator.target_index.builder import TargetSourceIndex, build_target_index
 
 
 class DuplicateModuleError(Exception):
@@ -35,6 +35,112 @@ def get_tool_version() -> str:
     except Exception:
         import odoo_migrator
         return getattr(odoo_migrator, "__version__", "0.1.0-dev")
+
+
+def build_project_context(
+    discovery: DiscoveryResult | None,
+    observations: list[Any],
+) -> dict[str, Any]:
+    """Build cross-custom-addon symbol context from discovered modules and observations."""
+    discovered_modules: set[str] = set()
+    if discovery is not None:
+        discovered_modules.update(discovery.modules.keys())
+
+    project_models: set[str] = set()
+    project_xmlids: set[str] = set()
+    project_views: dict[str, dict[str, Any]] = {}
+
+    for obs in observations:
+        if getattr(obs, "module", None):
+            discovered_modules.add(obs.module)
+        kind = getattr(obs, "kind", "")
+        data = getattr(obs, "data", {}) or {}
+        ctx = getattr(obs, "context", {}) or {}
+
+        if kind == "CLASS":
+            model_name = ctx.get("model_name")
+            if isinstance(model_name, str) and model_name:
+                project_models.add(model_name)
+        elif kind == "MODEL_DECLARATION" and data.get("attribute") in ("_name", "_inherit"):
+            val = data.get("value")
+            if isinstance(val, str) and val:
+                project_models.add(val)
+            elif isinstance(val, list):
+                for item in val:
+                    if isinstance(item, str) and item:
+                        project_models.add(item)
+        elif kind in ("XML_RECORD", "QWEB_TEMPLATE"):
+            rec_id = data.get("id")
+            if isinstance(rec_id, str) and rec_id:
+                project_xmlids.add(rec_id)
+                if "." not in rec_id and getattr(obs, "module", ""):
+                    qualified = f"{obs.module}.{rec_id}"
+                    project_xmlids.add(qualified)
+                else:
+                    qualified = rec_id
+                if data.get("model") == "ir.ui.view" or kind == "QWEB_TEMPLATE":
+                    view_meta = {
+                        "xmlid": qualified,
+                        "module": getattr(obs, "module", ""),
+                        "model": ctx.get("view_model", ""),
+                        "file": getattr(obs, "file", ""),
+                    }
+                    project_views[rec_id] = view_meta
+                    project_views[qualified] = view_meta
+
+    return {
+        "discovered_modules": frozenset(discovered_modules),
+        "project_models": frozenset(project_models),
+        "project_xmlids": frozenset(project_xmlids),
+        "project_views": project_views,
+    }
+
+
+_INDEX_MEM_CACHE: dict[tuple[str, float, str, str], TargetSourceIndex] = {}
+
+
+def resolve_configured_target_index(config: Config) -> TargetSourceIndex | None:
+    """Resolve TargetSourceIndex from configured paths or local index cache."""
+    cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
+    c_str = str(Path(config.target.community_path).resolve()) if config.target.community_path else ""
+    e_str = str(Path(config.target.enterprise_path).resolve()) if config.target.enterprise_path else ""
+
+    if config.target.community_path:
+        c_path = Path(config.target.community_path)
+        e_path = Path(config.target.enterprise_path) if config.target.enterprise_path else None
+        if c_path.exists() and c_path.is_dir():
+            valid_e_path = e_path if (e_path and e_path.exists() and e_path.is_dir()) else None
+            mtime = cache_path.stat().st_mtime if cache_path.exists() else 0.0
+            mem_key = (str(cache_path), mtime, c_str, e_str)
+            if mem_key in _INDEX_MEM_CACHE:
+                return _INDEX_MEM_CACHE[mem_key]
+            try:
+                idx = build_target_index(
+                    community_root=c_path,
+                    enterprise_root=valid_e_path,
+                    cache_path=cache_path,
+                    force_rebuild=False,
+                    is_complete_target=valid_e_path is not None,
+                )
+                _INDEX_MEM_CACHE[mem_key] = idx
+                return idx
+            except Exception:
+                pass
+
+    if cache_path.exists():
+        try:
+            mtime = cache_path.stat().st_mtime
+            mem_key = (str(cache_path), mtime, "", "")
+            if mem_key in _INDEX_MEM_CACHE:
+                return _INDEX_MEM_CACHE[mem_key]
+            cached_data = load_index_cache(cache_path)
+            if cached_data:
+                idx = TargetSourceIndex(cached_data)
+                _INDEX_MEM_CACHE[mem_key] = idx
+                return idx
+        except Exception:
+            return None
+    return None
 
 
 def run_migration_scan(
@@ -72,16 +178,7 @@ def run_migration_scan(
             raise DuplicateModuleError(diag.message)
 
     # 3. Target Source Index resolution
-    resolved_target_index = target_index
-    if resolved_target_index is None:
-        cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
-        if cache_path.exists():
-            try:
-                cached_data = load_index_cache(cache_path)
-                if cached_data:
-                    resolved_target_index = TargetSourceIndex(cached_data)
-            except Exception:
-                resolved_target_index = None
+    resolved_target_index = target_index if target_index is not None else resolve_configured_target_index(config)
 
     target_fp, target_coverage = get_target_index_fingerprint(
         resolved_target_index.data if resolved_target_index else None
@@ -102,10 +199,22 @@ def run_migration_scan(
     all_observations = []
     all_diagnostics = [diag.to_dict() for diag in discovery.diagnostics]
 
+    if target_coverage == "community_only":
+        all_diagnostics.append({
+            "level": "warning",
+            "code": "PARTIAL_TARGET_INDEX_COVERAGE",
+            "message": (
+                "Target source index covers Community only (Enterprise path not provided). "
+                "Global module/model absence rules require both Community and Enterprise roots."
+            ),
+        })
+
     for mod in sorted(discovery.modules.values(), key=lambda m: m.name):
         observations, parse_diagnostics = orchestrator.scan_discovered_module(mod, absolute_paths=False)
         all_observations.extend(observations)
         all_diagnostics.extend([d.to_dict() if hasattr(d, "to_dict") else dict(d) for d in parse_diagnostics])
+
+    project_context = build_project_context(discovery, all_observations)
 
     # 6. Rule evaluation
     engine = RuleEngine(
@@ -117,6 +226,7 @@ def run_migration_scan(
         target_index=resolved_target_index,
         source_version=config.migration.from_version,
         target_version=config.migration.to_version,
+        project_context=project_context,
     )
 
     # 7. Construct MigrationReport

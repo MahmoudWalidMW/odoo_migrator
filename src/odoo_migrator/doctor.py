@@ -6,7 +6,7 @@ import sys
 import tempfile
 from typing import Any
 
-from odoo_migrator.config import Config, ConfigError, load_config
+from odoo_migrator.config import Config, ConfigError, load_config, merge_cli_overrides
 from odoo_migrator.rules.packs import KNOWN_PACKS, compose_packs
 from odoo_migrator.rules.starter_rules import get_starter_rule_registry
 from odoo_migrator.target_index.cache import load_index_cache
@@ -77,9 +77,14 @@ def check_dependencies() -> list[DoctorCheck]:
     return checks
 
 
-def check_configuration(config_path: str | Path | None = None) -> tuple[DoctorCheck, Config | None]:
+def check_configuration(
+    config_path: str | Path | None = None,
+    cli_overrides: Any = None,
+) -> tuple[DoctorCheck, Config | None]:
     try:
         cfg = load_config(config_path)
+        if cli_overrides is not None:
+            cfg = merge_cli_overrides(cfg, cli_overrides)
         return DoctorCheck("configuration", True, "Configuration loaded and validated"), cfg
     except ConfigError as e:
         return DoctorCheck("configuration", False, f"Configuration error: {e}"), None
@@ -295,13 +300,13 @@ def check_offline_guarantee() -> DoctorCheck:
     )
 
 
-def run_doctor(config_path: str | Path | None = None) -> DoctorReport:
+def run_doctor(config_path: str | Path | None = None, cli_overrides: Any = None) -> DoctorReport:
     """Run all environment, target index, rule packs, and health checks."""
     report = DoctorReport()
     report.checks.append(check_python_version())
     report.checks.extend(check_dependencies())
 
-    config_check, cfg = check_configuration(config_path)
+    config_check, cfg = check_configuration(config_path, cli_overrides=cli_overrides)
     report.checks.append(config_check)
 
     if cfg:

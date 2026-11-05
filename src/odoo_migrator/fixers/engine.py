@@ -1,5 +1,6 @@
 """Transactional fix engine orchestrating safe patch generation, validation, and atomic writes."""
 
+import ast
 import difflib
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ from odoo_migrator.rules.starter_rules import (
     get_starter_rule_registry,
 )
 from odoo_migrator.rules.engine import RuleEngine
+from odoo_migrator.scanners.manifest import ManifestScanner
+from odoo_migrator.scanners.python import PythonScanner
 from odoo_migrator.scanners.xml import XmlScanner
 from .models import (
     FixAccounting,
@@ -21,15 +24,45 @@ from .models import (
     compute_source_digest,
 )
 from .registry import FixerRegistry
+from .rewriters.manifest_version import generate_manifest_version_patch
+from .rewriters.py_simple_rewriters import (
+    generate_py_field_select_patch,
+    generate_py_route_json_patch,
+)
+from .rewriters.view_mode_tree_list import (
+    generate_py_act_view_mode_patch,
+    generate_xml_act_view_mode_patch,
+)
+from .rewriters.xml_attrs_states import (
+    generate_xml_attrs_patch,
+    generate_xml_states_patch,
+)
+from .rewriters.xml_chatter_and_cron import (
+    generate_xml_chatter_patch,
+    generate_xml_cron_numbercall_patch,
+)
 from .rewriters.xml_tree_list import generate_xml_tree_list_patch
-from .atomic import atomic_write_text, validate_xml_postconditions
+from .atomic import (
+    atomic_write_text,
+    validate_postconditions_for_file,
+    validate_xml_postconditions,
+)
 from .git import check_git_clean
 
 
 def get_default_fixer_registry() -> FixerRegistry:
-    """Return FixerRegistry populated with the Phase 5 allowlisted safe fixers."""
+    """Return FixerRegistry populated with the allowlisted safe fixers."""
     registry = FixerRegistry()
     registry.register("XML18-VIEW-TREE-LIST-001", generate_xml_tree_list_patch)
+    registry.register("MAN19-VERSION-PREFIX-001", generate_manifest_version_patch)
+    registry.register("XML18-ACT-VIEW-MODE-TREE-001", generate_xml_act_view_mode_patch)
+    registry.register("PY18-ACT-VIEW-MODE-TREE-001", generate_py_act_view_mode_patch)
+    registry.register("PY19-HTTP-ROUTE-JSON-001", generate_py_route_json_patch)
+    registry.register("PY16-FIELD-PARAM-SELECT-001", generate_py_field_select_patch)
+    registry.register("XML17-VIEW-STATES-001", generate_xml_states_patch)
+    registry.register("XML17-VIEW-ATTRS-001", generate_xml_attrs_patch)
+    registry.register("XML18-VIEW-CHATTER-001", generate_xml_chatter_patch)
+    registry.register("XML19-CRON-NUMBERCALL-001", generate_xml_cron_numbercall_patch)
     return registry
 
 
@@ -120,7 +153,10 @@ class FixEngine:
             ), None
 
         # Validate postconditions
-        valid, reason = validate_xml_postconditions(candidate_text, original_content, finding.file_path)
+        if finding.file_path.endswith(".xml"):
+            valid, reason = validate_xml_postconditions(candidate_text, original_content, finding.file_path)
+        else:
+            valid, reason = validate_postconditions_for_file(candidate_text, original_content, finding.file_path)
         if not valid:
             return FixResult(
                 rule_id=rule.rule_id,
@@ -256,12 +292,32 @@ class FixEngine:
     def _verify_rescan_cleared(self, finding: Finding, candidate_text: str) -> bool:
         """Rescan candidate text to ensure the target finding is resolved and no parse errors arose."""
         try:
-            obs_list = XmlScanner.scan_text(
-                candidate_text,
-                module="custom",
-                file=finding.file_path,
-                scope=str(finding.scope.value if hasattr(finding.scope, "value") else finding.scope),
-            )
+            scope_str = str(finding.scope.value if hasattr(finding.scope, "value") else finding.scope)
+            file_name = Path(finding.file_path).name
+            if file_name in ("__manifest__.py", "__openerp__.py"):
+                data = ast.literal_eval(candidate_text)
+                if not isinstance(data, dict):
+                    return False
+                obs_list = ManifestScanner.scan(
+                    data,
+                    module="custom",
+                    file=finding.file_path,
+                    scope=scope_str,
+                )
+            elif finding.file_path.endswith(".py"):
+                obs_list = PythonScanner.scan_text(
+                    candidate_text,
+                    module="custom",
+                    file=finding.file_path,
+                    scope=scope_str,
+                )
+            else:
+                obs_list = XmlScanner.scan_text(
+                    candidate_text,
+                    module="custom",
+                    file=finding.file_path,
+                    scope=scope_str,
+                )
             # Re-evaluate with rule engine
             engine = RuleEngine(self.rules, evaluators=build_starter_evaluator_registry())
             new_findings = engine.evaluate(obs_list, None, source_version=16, target_version=19)
@@ -287,6 +343,23 @@ class FixEngine:
         accounting = FixAccounting(findings_detected=len(findings))
         results: list[FixResult] = []
 
+        if safe and not propose:
+            # Apply in bottom-up line order per file so multi-line edits do not shift earlier lines
+            exec_findings = sorted(
+                findings,
+                key=lambda f: (f.file_path, -f.start_line, f.rule_id, f.fingerprint),
+            )
+            results_by_key: list[tuple[tuple[str, int, str, str], FixResult]] = []
+            for finding in exec_findings:
+                res = self.apply(finding, allow_dirty=allow_dirty, backup_dir=backup_dir)
+                accounting.record(res)
+                results_by_key.append(
+                    ((finding.file_path, finding.start_line, finding.rule_id, finding.fingerprint), res)
+                )
+            results_by_key.sort(key=lambda item: item[0])
+            results = [item[1] for item in results_by_key]
+            return results, accounting
+
         # Deterministic sorting of findings: by file, line, rule
         sorted_findings = sorted(
             findings,
@@ -301,10 +374,6 @@ class FixEngine:
                 if res.status is FixStatus.APPLIED:
                     accounting.patches_proposed += 1
                     accounting.patches_validated += 1
-            elif safe:
-                res = self.apply(finding, allow_dirty=allow_dirty, backup_dir=backup_dir)
-                results.append(res)
-                accounting.record(res)
             else:
                 # Neither safe nor propose specified
                 results.append(

@@ -1,9 +1,11 @@
 """Atomic filesystem operations and postcondition validators."""
 
+import ast
 import os
 from pathlib import Path
 import tempfile
 from typing import Any
+import libcst as cst
 from lxml import etree
 
 
@@ -75,3 +77,58 @@ def validate_xml_postconditions(
         return False, f"Postvalidation failed: transformed content is not valid XML ({e})"
 
     return True, ""
+
+
+def validate_python_postconditions(
+    candidate_content: str,
+    original_content: str,
+    file_path: str,
+) -> tuple[bool, str]:
+    """
+    Validate that candidate Python content parses cleanly with both standard ast and LibCST.
+    """
+    try:
+        ast.parse(candidate_content, filename=file_path)
+    except Exception as e:
+        return False, f"Postvalidation failed: transformed content is not valid Python AST ({e})"
+
+    try:
+        cst.parse_module(candidate_content)
+    except Exception as e:
+        return False, f"Postvalidation failed: transformed content failed LibCST parse ({e})"
+
+    return True, ""
+
+
+def validate_manifest_postconditions(
+    candidate_content: str,
+    original_content: str,
+    file_path: str,
+) -> tuple[bool, str]:
+    """
+    Validate that candidate __manifest__.py content is valid Python and evaluates to a dictionary.
+    """
+    try:
+        tree = ast.parse(candidate_content, filename=file_path)
+        val = ast.literal_eval(candidate_content)
+        if not isinstance(val, dict):
+            return False, "Postvalidation failed: manifest does not evaluate to a dict"
+        _ = tree
+    except Exception as e:
+        return False, f"Postvalidation failed: transformed manifest is invalid ({e})"
+
+    return True, ""
+
+
+def validate_postconditions_for_file(
+    candidate_content: str,
+    original_content: str,
+    file_path: str,
+) -> tuple[bool, str]:
+    """Dispatch postcondition validation based on target file type."""
+    name = Path(file_path).name
+    if name in ("__manifest__.py", "__openerp__.py"):
+        return validate_manifest_postconditions(candidate_content, original_content, file_path)
+    if file_path.endswith(".py"):
+        return validate_python_postconditions(candidate_content, original_content, file_path)
+    return validate_xml_postconditions(candidate_content, original_content, file_path)

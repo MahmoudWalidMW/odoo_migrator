@@ -48,6 +48,13 @@ def render_console_report(
 
     output_console.print(summary_table)
 
+    if report.diagnostics:
+        output_console.print(f"\n[bold yellow]Diagnostics ({len(report.diagnostics)}):[/bold yellow]")
+        for diag in report.diagnostics:
+            code = diag.get("code", "DIAGNOSTIC")
+            msg = diag.get("message", "")
+            output_console.print(f"  - [{code}] {msg}")
+
     # 3. Findings list
     displayed_findings = [
         f for f in report.findings
