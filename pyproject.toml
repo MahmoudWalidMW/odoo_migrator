@@ -18,6 +18,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+web = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "tomlkit>=0.13,<1"]
+web-test = ["httpx>=0.27,<1"]
 dev = [
     "pytest>=8.0.0",
 ]
@@ -39,3 +41,6 @@ pythonpath = ["."]
 markers = [
     "odoo_source: tests that run against real local Odoo target source trees",
 ]
+
+[tool.setuptools.package-data]
+"odoo_migrator.web" = ["static/**/*", "static/*"]

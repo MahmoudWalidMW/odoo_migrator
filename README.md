@@ -145,3 +145,112 @@ Automated fixing follows strict safety invariants:
 3. **Atomic Replacement**: Writes to directory-local temporary files followed by atomic filesystem replacement (`os.replace`).
 4. **Pre-Write In-Memory Validation**: Parses transformed candidate content in-memory with strict XML parsers before touching disk.
 5. **Rescan Verification**: Verifies that the proposed patch completely clears the original finding.
+
+## Local web application
+
+The optional web app provides a Chakra UI dashboard, saved projects, a resumable
+guided workflow, searchable findings, colored unified/side-by-side diffs,
+selective safe fixes, validation, baselines, immutable run history, and report
+comparison. English UI, light/dark/system appearance, and responsive navigation
+are included.
+
+Install a wheel that contains the built frontend:
+
+```bash
+pip install 'odoo-migrator[web]'
+odoo-migrator web
+```
+
+The server listens on **127.0.0.1:8765** and opens the browser. Use
+`--no-open`, `--port 8766`, or `--data-dir /path/to/local-data` to override
+startup behavior. Metadata and artifacts default to
+`$XDG_DATA_HOME/odoo-migrator` (or `~/.local/share/odoo-migrator`).
+Node is not required to run an installed wheel. The application makes no external
+runtime calls and does not connect to an Odoo database.
+
+### Build from this checkout
+
+Python 3.11+ and Node 20.19+ are required to develop/build:
+
+```bash
+python -m pip install -e '.[web,dev,web-test]'
+cd frontend
+npm ci
+npm run build
+cd ..
+odoo-migrator web --no-open
+```
+
+The frontend build writes bundled assets into `src/odoo_migrator/web/static`;
+these files are included in the Python wheel. Rebuild before packaging:
+
+```bash
+python -m pip wheel . --no-deps --no-build-isolation -w dist
+```
+
+For frontend development, `npm run dev` in `frontend` proxies API requests to the
+Python server on port 8765. Run both processes locally.
+
+### First project
+
+1. Add a project by its absolute folder path and existing or new TOML config.
+2. Open **Project Settings**, check addons/source paths, and explicitly save.
+3. Start **Guided Workflow**, or use the sidebar pages independently.
+4. Run Doctor, build the target index, then scan.
+5. Generate a fix preview. Select file paths/rule IDs and generate a new preview
+   after changing that selection. Apply only after reviewing the displayed diff.
+6. Validate and scan again. Compare reports with matching configuration,
+   versions, rule set and target-index fingerprints.
+
+The workflow pauses at each step. A missing initial index is reported by Doctor,
+but does not prevent advancing to the index-building step. Updating configuration
+invalidates workflow progress while preserving prior run artifacts.
+
+### CLI parity and selective fixes
+
+Every web operation displays its equivalent CLI command and working directory.
+All core operations use the same structured Python services. CLI runs are not
+automatically added to the web history; import their JSON reports in **Reports**.
+
+```bash
+odoo-migrator fix --propose --config odoo-migrator.toml \
+  --file custom_addons/sale_custom/views/order.xml \
+  --rule XML18-VIEW-TREE-LIST-001
+
+odoo-migrator fix --safe --config odoo-migrator.toml \
+  --file custom_addons/sale_custom/views/order.xml \
+  --rule XML18-VIEW-TREE-LIST-001
+```
+
+Both `--file` and `--rule` are repeatable: OR within each list and AND between
+lists. Omit a list to include all eligible matches in that dimension. Python
+field `states=` stays **manual-only**. The web app refuses stale previews and
+rechecks Git before writing. Optional backups have distinct names per source.
+Writes are atomic per file, not a transaction across the entire project; partial
+failures remain visible.
+
+One subprocess operation runs at a time. Refreshing/closing the browser does not
+stop it. Queued work can be cancelled; active work cannot be cancelled in v1.
+After an unexpected server exit, unfinished operations are marked interrupted
+and are never automatically replayed. Graceful server shutdown waits for the
+current operation to finish.
+
+The API uses a local same-site session, CSRF checks and Host/Origin checks.
+Filesystem browsing is limited to the project, home, application-data and
+configured source/addons roots; protected Odoo reference trees cannot be write
+targets. Removing a project unregisters it without deleting its code.
+
+### Tests
+
+```bash
+python -m pytest
+python -m pytest tests/web_api
+cd frontend
+npm test
+npx playwright install chromium
+npm run test:e2e
+```
+
+The browser test starts a dedicated localhost server and creates disposable
+fixtures under the OS temporary directory. An existing Chromium binary can be
+selected with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`.

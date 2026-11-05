@@ -7,3 +7,5 @@ global-exclude __pycache__
 global-exclude .git*
 global-exclude .venv*
 global-exclude .pytest_cache*
+
+recursive-include src/odoo_migrator/web/static *

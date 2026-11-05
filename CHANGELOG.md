@@ -53,3 +53,12 @@ Release-ready candidate (unreleased / not published to PyPI or GitHub) of `odoo-
   - 2 benchmark addons (`clean_odoo19_addon` and `migrated_live_addon`) with golden reports.
   - Crash resistance matrix against malformed syntax, read-only paths, and invalid caches.
   - Clean wheel and sdist packaging verified through two-tier offline smoke tests.
+
+### Local web workspace
+- Added optional FastAPI/SQLite localhost app and bundled React/Chakra UI frontend.
+- Added saved projects, resumable guided workflow, operation history, report import
+  and compatible-scan comparison, validation and baseline management.
+- Shared structured operation services between CLI and web; added repeatable
+  `fix --file` and `fix --rule` filters and sequential per-file previews.
+- Added stale-preview checks, distinct backups, and preflight Git checks before
+  batch writes. Python field states remain manual-only.
