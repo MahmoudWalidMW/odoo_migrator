@@ -63,6 +63,11 @@ def check_git_clean(target_path: Path | str, allow_dirty: bool = False) -> tuple
             check=False,
         )
         if res.returncode != 0:
+            if "not a git repository" in res.stderr.lower():
+                return False, (
+                    "Target is not within a Git repository. A clean Git worktree is required "
+                    "for automated fixes unless '--allow-dirty' is explicitly passed."
+                )
             return False, f"Failed to check git status at '{git_root}': {res.stderr.strip()}"
 
         output = res.stdout.strip()

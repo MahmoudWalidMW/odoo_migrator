@@ -107,6 +107,8 @@ class FixEngine:
         self.rules = rule_registry or get_starter_rule_registry()
         self.target_index = target_index
         self.project_context = project_context or {}
+        self.source_version = 16
+        self.target_version = 19
 
     def propose(
         self,
@@ -375,8 +377,8 @@ class FixEngine:
         return engine.evaluate(
             obs_list,
             self.target_index,
-            source_version=16,
-            target_version=19,
+            source_version=self.source_version,
+            target_version=self.target_version,
             project_context=self.project_context,
         )
 

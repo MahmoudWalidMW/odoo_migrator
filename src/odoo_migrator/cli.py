@@ -2,67 +2,17 @@
 
 import argparse
 import difflib
-from pathlib import Path
 import re
 import sys
 
 from rich.console import Console
-from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from odoo_migrator import __version__
-from odoo_migrator.analysis import DuplicateModuleError, run_migration_scan
-from odoo_migrator.baseline import (
-    BaselineIncompatibleError,
-    apply_baseline,
-    create_baseline,
-    load_and_validate_baseline,
-)
-from odoo_migrator.config import ConfigError, load_config, merge_cli_overrides
-from odoo_migrator.discovery.addons import discover_addons
-from odoo_migrator.doctor import run_doctor
-from odoo_migrator.domain.enums import Confidence, FindingStatus, Impact
 from odoo_migrator.domain.report import MigrationReport
 from odoo_migrator.reporting.console import render_console_report
-from odoo_migrator.reporting.json_report import read_json_report, write_json_report
-from odoo_migrator.target_index.builder import build_target_index
-from odoo_migrator.target_index.models import SourceOrigin
-from odoo_migrator.validation import check_idempotence, validate_project_syntax
-
-
-def compute_scan_exit_code(report: MigrationReport, fail_on: str = "confirmed") -> int:
-    """
-    Evaluate scan exit code against active findings according to the approved contract:
-    - 0: Clean or findings below threshold
-    - 1: Review findings meet or cross configured threshold
-    - 2: Confirmed blocker exists (dominates all thresholds)
-    """
-    active_findings = [f for f in report.findings if f.status != FindingStatus.WAIVED]
-    if not active_findings:
-        return 0
-
-    has_confirmed_blocker = any(
-        f.impact == Impact.BLOCKER and f.confidence == Confidence.CONFIRMED
-        for f in active_findings
-    )
-    if has_confirmed_blocker:
-        return 2
-
-    if fail_on == "confirmed":
-        return 0
-
-    has_high_or_confirmed_review = any(
-        f.confidence in (Confidence.HIGH, Confidence.CONFIRMED)
-        for f in active_findings
-    )
-    if fail_on == "high":
-        return 1 if has_high_or_confirmed_review else 0
-
-    if fail_on == "review":
-        return 1 if active_findings else 0
-
-    return 0
+from odoo_migrator.operations import compute_scan_exit_code, execute
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -309,6 +259,9 @@ def create_parser() -> argparse.ArgumentParser:
         help="Directory to save pre-fix backups",
     )
 
+    fix_parser.add_argument("--file", dest="files", action="append", default=[], help="Limit fixes to this file (repeatable)")
+    fix_parser.add_argument("--rule", dest="rules", action="append", default=[], help="Limit fixes to this rule (repeatable)")
+
     # validate
     validate_parser = subparsers.add_parser(
         "validate",
@@ -418,196 +371,27 @@ def create_parser() -> argparse.ArgumentParser:
         help="Overwrite existing baseline file",
     )
 
+    web_parser = subparsers.add_parser("web", help="Start the local web application")
+    web_parser.add_argument("--port", type=int, default=8765)
+    web_parser.add_argument("--no-open", action="store_true")
+    web_parser.add_argument("--data-dir", default=None)
     return parser
 
 
 def handle_doctor(args: argparse.Namespace) -> int:
-    console = Console()
-    report = run_doctor(args.config, cli_overrides=args)
-
-    table = Table(title="Odoo Migrator Doctor Health Report", show_header=True, header_style="bold blue")
-    table.add_column("Check", style="cyan")
-    table.add_column("Status", style="bold")
-    table.add_column("Message")
-    table.add_column("Details")
-
-    for check in report.checks:
-        status_text = "[green]PASS[/green]" if check.passed else "[red]FAIL[/red]"
-        table.add_row(check.name, status_text, check.message, check.details)
-
-    console.print(table)
-
-    if not report.is_healthy:
-        console.print("\n[bold red]Doctor reported issues that need attention.[/bold red]")
-        return 3
-
-    console.print("\n[bold green]Doctor reported all checks passed.[/bold green]")
-    return 0
+    return _run_operation("doctor", args)
 
 
 def handle_index(args: argparse.Namespace) -> int:
-    console = Console()
-    try:
-        cfg = load_config(args.config)
-    except ConfigError as e:
-        console.print(f"[red]Configuration error:[/red] {e}")
-        return 3
-
-    community_path = args.community_path or cfg.target.community_path
-    enterprise_path = args.enterprise_path or cfg.target.enterprise_path
-
-    if not community_path:
-        console.print("[red]Error: Target community path not configured.[/red]")
-        console.print("Specify in odoo-migrator.toml under [target] community_path or use --community-path.")
-        return 3
-
-    c_path = Path(community_path).resolve()
-    if not c_path.exists() or not c_path.is_dir():
-        console.print(f"[red]Error: Target community path does not exist:[/red] {community_path}")
-        return 3
-
-    e_path = Path(enterprise_path).resolve() if enterprise_path else None
-    if e_path and (not e_path.exists() or not e_path.is_dir()):
-        console.print(f"[yellow]Warning: Target enterprise path does not exist, skipping enterprise:[/yellow] {enterprise_path}")
-        e_path = None
-
-    cache_file = Path(args.cache_path)
-
-    console.print(f"[bold cyan]Indexing Odoo 19 Target Source...[/bold cyan]")
-    console.print(f"  Community:  {c_path}")
-    if e_path:
-        console.print(f"  Enterprise: {e_path}")
-    console.print(f"  Cache file: {cache_file}")
-
-    target_index = build_target_index(
-        community_root=c_path,
-        enterprise_root=e_path,
-        cache_path=cache_file,
-        force_rebuild=args.force,
-        is_complete_target=True,
-    )
-
-    c_modules = sum(1 for m in target_index.modules.values() if m.origin == SourceOrigin.COMMUNITY)
-    e_modules = sum(1 for m in target_index.modules.values() if m.origin == SourceOrigin.ENTERPRISE)
-    models_count = len(target_index.models)
-    fields_count = sum(len(fdict) for fdict in target_index.data.fields.values())
-    methods_count = sum(len(mdict) for mdict in target_index.data.methods.values())
-    xmlids_count = len(target_index.xmlids)
-    views_count = len(target_index.views)
-    assets_count = len(target_index.data.assets)
-
-    table = Table(title="Target Source Index Summary", show_header=True, header_style="bold green")
-    table.add_column("Category", style="cyan")
-    table.add_column("Count", justify="right", style="bold")
-
-    table.add_row("Target Odoo Version", "19")
-    table.add_row("Community modules indexed", str(c_modules))
-    table.add_row("Enterprise modules indexed", str(e_modules))
-    table.add_row("Models", str(models_count))
-    table.add_row("Fields", str(fields_count))
-    table.add_row("Methods", str(methods_count))
-    table.add_row("XML IDs", str(xmlids_count))
-    table.add_row("Views", str(views_count))
-    table.add_row("Assets", str(assets_count))
-    table.add_row("Cache", str(cache_file))
-
-    console.print(table)
-
-    if target_index.diagnostics:
-        console.print(f"[yellow]Diagnostics recorded:[/yellow] {len(target_index.diagnostics)}")
-
-    return 0
+    return _run_operation("index", args)
 
 
 def handle_scan(args: argparse.Namespace) -> int:
-    console = Console()
-    try:
-        cfg = load_config(args.config)
-        cfg = merge_cli_overrides(cfg, args)
-    except ConfigError as e:
-        console.print(f"[red]Configuration error:[/red] {e}")
-        return 3
-
-    try:
-        report, discovery = run_migration_scan(cfg)
-    except DuplicateModuleError as e:
-        console.print(f"[red]Discovery error:[/red] {e}")
-        return 3
-    except Exception as e:
-        console.print(f"[red]Scan failed:[/red] {e}")
-        return 3
-
-    # Apply baseline if requested
-    if getattr(args, "baseline", None):
-        baseline_path = Path(args.baseline)
-        try:
-            baseline = load_and_validate_baseline(
-                baseline_path=baseline_path,
-                source_version=cfg.migration.from_version,
-                target_version=cfg.migration.to_version,
-                current_config_fingerprint=report.config_fingerprint,
-                current_rule_set_fingerprint=report.rule_set_fingerprint,
-            )
-            report = apply_baseline(report, baseline, baseline_path=str(baseline_path))
-        except BaselineIncompatibleError as e:
-            console.print(f"[red]Baseline error:[/red] {e}")
-            return 3
-
-    output_fmt = getattr(args, "format", "human")
-    output_file = getattr(args, "output_file", None) or getattr(cfg.output, "json_report", None)
-
-    if output_file:
-        out_path = Path(output_file)
-        if not out_path.is_absolute() and cfg.project.addons_paths:
-            out_path = Path(cfg.project.addons_paths[0]).resolve() / out_path
-        try:
-            write_json_report(report, out_path)
-            if output_fmt != "json":
-                console.print(f"[dim]JSON report saved to: {out_path}[/dim]")
-        except Exception as e:
-            console.print(f"[red]Failed to write report:[/red] {e}")
-            return 3
-
-    if output_fmt == "json":
-        if not output_file:
-            print(report.to_json())
-    else:
-        show_waived = getattr(args, "show_waived", False)
-        console_text = render_console_report(report, console, show_waived=show_waived)
-        console.print(console_text)
-
-    fail_on = getattr(args, "fail_on", "confirmed")
-    return compute_scan_exit_code(report, fail_on=fail_on)
+    return _run_operation("scan", args)
 
 
 def handle_report(args: argparse.Namespace) -> int:
-    console = Console()
-    report_file: Path | None = None
-
-    if args.input_file:
-        report_file = Path(args.input_file)
-    else:
-        try:
-            cfg = load_config(args.config)
-            report_file = Path(cfg.output.json_report)
-        except Exception:
-            report_file = Path(".odoo-migrator/report.json")
-
-    if not report_file.exists():
-        console.print(f"[red]Report file not found: {report_file}[/red]")
-        return 3
-
-    try:
-        data = read_json_report(report_file)
-        report = MigrationReport.from_dict(data)
-    except Exception as e:
-        console.print(f"[red]Failed to read/parse report: {e}[/red]")
-        return 3
-
-    show_waived = getattr(args, "show_waived", False)
-    console_text = render_console_report(report, console, show_waived=show_waived)
-    console.print(console_text)
-    return 0
+    return _run_operation("report", args)
 
 
 def handle_explain(args: argparse.Namespace) -> int:
@@ -647,150 +431,11 @@ def handle_explain(args: argparse.Namespace) -> int:
 
 
 def handle_validate(args: argparse.Namespace) -> int:
-    console = Console()
-    try:
-        cfg = load_config(args.config)
-        cfg = merge_cli_overrides(cfg, args)
-    except ConfigError as e:
-        console.print(f"[red]Configuration error:[/red] {e}")
-        return 3
-
-    discovery = discover_addons(cfg.project.addons_paths)
-    if discovery.conflicts:
-        conflicting = sorted(discovery.conflicts.keys())
-        console.print(f"[red]Duplicate module names discovered across addons paths: {', '.join(conflicting)}[/red]")
-        return 3
-
-    is_idempotence = getattr(args, "idempotence", False)
-    if is_idempotence:
-        try:
-            report, disc = run_migration_scan(cfg)
-        except Exception as e:
-            console.print(f"[red]Scan error during idempotence check: {e}[/red]")
-            return 3
-
-        module_roots = {mod.name: mod.path for mod in disc.modules.values()}
-        issues = check_idempotence(
-            findings=report.findings,
-            addons_paths=cfg.project.addons_paths,
-            module_roots=module_roots,
-        )
-        if issues:
-            console.print(f"\n[bold red]Idempotence Validation Failed: {len(issues)} safe patch(es) still applicable:[/bold red]\n")
-            table = Table(show_header=True, header_style="bold red")
-            table.add_column("Rule ID", style="bold")
-            table.add_column("Location")
-            table.add_column("Details")
-            for iss in issues:
-                table.add_row(iss.code, iss.file_path, iss.message)
-            console.print(table)
-            return 4
-
-        console.print("[bold green]Idempotence validation passed: 0 safe patches applicable on migrated tree.[/bold green]")
-        return 0
-
-    # Target index availability and compatibility check (when target source is configured)
-    if cfg.target.community_path:
-        cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
-        if not cache_path.exists():
-            console.print("[red]Target source index cache not found. Run 'odoo-migrator index' first.[/red]")
-            return 3
-        from odoo_migrator.target_index.cache import get_target_index_fingerprint, load_index_cache
-        target_data = load_index_cache(cache_path)
-        if target_data is None:
-            console.print("[red]Target source index cache is unreadable. Run 'odoo-migrator index --force'.[/red]")
-            return 3
-        if target_data.metadata.target_version != cfg.migration.to_version:
-            console.print(
-                f"[red]Target index version ({target_data.metadata.target_version}) does not match "
-                f"configured target version ({cfg.migration.to_version}).[/red]"
-            )
-            return 3
-        _, coverage = get_target_index_fingerprint(target_data)
-        if coverage == "unknown":
-            console.print("[red]Target source index coverage is unknown. Run 'odoo-migrator index --force'.[/red]")
-            return 3
-
-    # Project syntax validation
-    modules = list(discovery.modules.values())
-    validation_report = validate_project_syntax(modules)
-
-    # Git working tree status check (when git available)
-    try:
-        from odoo_migrator.fixers.git import check_git_clean
-        for mod in modules:
-            is_clean, git_msg = check_git_clean(mod.path)
-            if not is_clean:
-                console.print(f"[dim]Note: Git worktree for {mod.name} is dirty ({git_msg})[/dim]")
-                break
-    except Exception:
-        pass
-
-    if not validation_report.passed:
-        console.print(f"\n[bold red]Project Syntax Validation Failed: {len(validation_report.issues)} issue(s):[/bold red]\n")
-        table = Table(show_header=True, header_style="bold red")
-        table.add_column("Category", style="cyan")
-        table.add_column("Severity", style="bold")
-        table.add_column("Location")
-        table.add_column("Message")
-        for iss in validation_report.issues:
-            loc = f"{iss.file_path}:{iss.line}" if iss.line else iss.file_path
-            table.add_row(iss.category.value.upper(), iss.severity.value.upper(), loc, iss.message)
-        console.print(table)
-        return 4
-
-    files_checked = validation_report.summary.get("total_files_checked", 0)
-    console.print(f"[bold green]Project syntax validation passed: {files_checked} files verified across {len(modules)} module(s).[/bold green]")
-    return 0
+    return _run_operation("validate", args)
 
 
 def handle_baseline(args: argparse.Namespace) -> int:
-    console = Console()
-    if getattr(args, "baseline_command", None) != "create":
-        console.print("[red]Unknown baseline command. Supported: 'baseline create'[/red]")
-        return 3
-
-    try:
-        cfg = load_config(args.config)
-        cfg = merge_cli_overrides(cfg, args)
-    except ConfigError as e:
-        console.print(f"[red]Configuration error:[/red] {e}")
-        return 3
-
-    try:
-        report, discovery = run_migration_scan(cfg)
-    except DuplicateModuleError as e:
-        console.print(f"[red]Discovery error:[/red] {e}")
-        return 3
-    except Exception as e:
-        console.print(f"[red]Scan failed:[/red] {e}")
-        return 3
-
-    output_path = getattr(args, "output", ".odoo-migrator/baseline.json")
-    reason = getattr(args, "reason", "")
-    force = getattr(args, "force", False)
-
-    try:
-        baseline = create_baseline(
-            findings=report.findings,
-            output_path=output_path,
-            source_version=cfg.migration.from_version,
-            target_version=cfg.migration.to_version,
-            config_fingerprint=report.config_fingerprint,
-            rule_set_fingerprint=report.rule_set_fingerprint,
-            reason=reason,
-            force=force,
-        )
-        console.print(
-            f"[bold green]Baseline successfully created with {len(baseline.entries)} waiver(s) at: {output_path}[/bold green]"
-        )
-        return 0
-    except (ValueError, FileExistsError) as e:
-        console.print(f"[red]Baseline creation failed:[/red] {e}")
-        return 3
-    except Exception as e:
-        console.print(f"[red]Baseline creation error:[/red] {e}")
-        return 3
+    return _run_operation("baseline", args)
 
 
 def _append_intraline_pair(styled: Text, rem_line: str, add_line: str) -> tuple[Text, Text]:
@@ -875,107 +520,66 @@ def _format_colored_diff(diff_text: str) -> Text:
 
 
 def handle_fix(args: argparse.Namespace) -> int:
+    return _run_operation("fix", args)
+
+
+
+def _run_operation(command: str, args: argparse.Namespace) -> int:
     console = Console()
     try:
-        cfg = load_config(args.config)
-        cfg = merge_cli_overrides(cfg, args)
-    except ConfigError as e:
-        console.print(f"[red]Configuration error:[/red] {e}")
+        result = execute(command, vars(args))
+    except Exception as exc:
+        console.print(f"[red]{exc}[/red]")
         return 3
-
-    explicit_target = getattr(args, "target_path", None)
-    if explicit_target is not None:
-        scan_targets = [Path(explicit_target).resolve()]
-    elif getattr(args, "addons_paths", None) or getattr(args, "config", None):
-        scan_targets = [Path(p).resolve() for p in cfg.project.addons_paths]
+    if result.get("error"):
+        console.print(result["error"], style="red", markup=False)
+    if "report" in result:
+        report = MigrationReport.from_dict(result["report"])
+        if getattr(args, "format", "human") == "json":
+            if not getattr(args, "output_file", None):
+                print(report.to_json())
+        else:
+            render_console_report(report, console, show_waived=getattr(args, "show_waived", False))
+    elif command == "fix":
+        table = Table(title="Odoo Migrator Fix Results")
+        for column in ("File", "Rule ID", "Status", "Reason"):
+            table.add_column(column)
+        for item in result["results"]:
+            table.add_row(item["file_path"], item["rule_id"], item["status"], item["reason"])
+        console.print(table)
+        if getattr(args, "propose", False):
+            for item in result["diffs"]:
+                console.print(f"Proposed diff for {item['file_path']}:")
+                console.print(_format_colored_diff(item["diff"]))
+        table = Table(title="Fix Accounting Summary")
+        table.add_column("Metric")
+        table.add_column("Count")
+        for key, label in (("findings_detected", "Findings detected"), ("patches_proposed", "Patches proposed"),
+                           ("patches_applied", "Patches applied"), ("patches_validated", "Patches validated"),
+                           ("patches_rejected", "Patches rejected"), ("files_modified_count", "Files modified")):
+            table.add_row(label, str(result["accounting"][key]))
+        console.print(table)
+    elif command == "doctor":
+        table = Table(title="Odoo Migrator Doctor Health Report")
+        for column in ("Check", "Status", "Message", "Details"):
+            table.add_column(column)
+        for check in result["checks"]:
+            table.add_row(check["name"], "PASS" if check["passed"] else "FAIL", check["message"], check["details"])
+        console.print(table)
+    elif command == "baseline":
+        console.print(f"Baseline successfully created with {len(result['baseline']['entries'])} waiver(s).")
     else:
-        scan_targets = [Path(".").resolve()]
-
-    for target_path in scan_targets:
-        if not target_path.exists():
-            console.print(f"[red]Target path does not exist: {target_path}[/red]")
-            return 1
-
-    from odoo_migrator.analysis import build_project_context, resolve_configured_target_index
-    from odoo_migrator.fixers import FixEngine, FixStatus
-    from odoo_migrator.rules import build_starter_evaluator_registry, get_starter_rule_registry
-    from odoo_migrator.rules.engine import RuleEngine
-    from odoo_migrator.scanners import ScannerOrchestrator
-
-    rules = get_starter_rule_registry()
-    rule_engine = RuleEngine(rules, evaluators=build_starter_evaluator_registry())
-    resolved_target_index = resolve_configured_target_index(cfg)
-
-    # Canonical Phase 1/3 scanner orchestration
-    orchestrator = ScannerOrchestrator()
-    obs = []
-    for target_path in scan_targets:
-        t_obs, _ = orchestrator.scan_path(target_path, absolute_paths=True)
-        obs.extend(t_obs)
-
-    project_context = build_project_context(None, obs)
-    findings = rule_engine.evaluate(
-        obs,
-        resolved_target_index,
-        source_version=cfg.migration.from_version,
-        target_version=cfg.migration.to_version,
-        project_context=project_context,
-    )
-
-    engine = FixEngine(
-        rule_registry=rules,
-        target_index=resolved_target_index,
-        project_context=project_context,
-    )
-    results, accounting = engine.run(
-        findings,
-        safe=args.safe,
-        propose=args.propose,
-        allow_dirty=args.allow_dirty,
-        backup_dir=args.backup_dir,
-    )
-
-    # Render results table
-    table = Table(title="Odoo Migrator Fix Results", show_header=True, header_style="bold cyan")
-    table.add_column("File", style="cyan")
-    table.add_column("Rule ID", style="bold")
-    table.add_column("Status", justify="center")
-    table.add_column("Reason")
-
-    for res in results:
-        status_color = "green" if res.status == FixStatus.APPLIED else "yellow" if "skipped" in res.status.value else "red"
-        table.add_row(
-            res.file_path,
-            res.rule_id,
-            f"[{status_color}]{res.status.value}[/{status_color}]",
-            res.reason,
-        )
-
-    console.print(table)
-
-    if args.propose:
-        for res in results:
-            if res.diff:
-                console.print(f"\n[bold]Proposed diff for {res.file_path}:[/bold]")
-                console.print(_format_colored_diff(res.diff))
-
-    # Render accounting summary table
-    acc_table = Table(title="Fix Accounting Summary", show_header=True, header_style="bold magenta")
-    acc_table.add_column("Metric", style="bold")
-    acc_table.add_column("Count", justify="right")
-
-    acc_table.add_row("Findings detected", str(accounting.findings_detected))
-    acc_table.add_row("Patches proposed", str(accounting.patches_proposed))
-    acc_table.add_row("Patches applied", str(accounting.patches_applied))
-    acc_table.add_row("Patches validated", str(accounting.patches_validated))
-    acc_table.add_row("Patches rejected", str(accounting.patches_rejected))
-    acc_table.add_row("Files modified", str(accounting.files_modified_count))
-
-    console.print(acc_table)
-
-    has_failures = any(res.status in (FixStatus.FAILED_VALIDATION, FixStatus.FAILED_WRITE) for res in results)
-    return 4 if has_failures else 0
-
+        table = Table(title="Target Source Index Summary" if command == "index" else "Validation Results")
+        table.add_column("Metric")
+        table.add_column("Value")
+        for key, value in result.get("summary", {}).items():
+            table.add_row(key, str(value))
+        console.print(table)
+        for issue in result.get("issues", []):
+            console.print(f"{issue['file_path']}: {issue['message']}", markup=False)
+        if command == "validate":
+            console.print("Validation passed." if result["passed"] else "Validation failed.")
+    return result["exit_code"]
 
 def main(argv: list[str] | None = None) -> int:
     parser = create_parser()
@@ -985,6 +589,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    if args.command == "web":
+        from odoo_migrator.web import launch
+        return launch(args.port, args.no_open, args.data_dir)
     if args.command == "doctor":
         return handle_doctor(args)
     if args.command == "index":
