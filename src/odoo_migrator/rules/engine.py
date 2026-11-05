@@ -111,11 +111,12 @@ class RuleEngine:
         # Source evidence
         source_ev_type = map_source_evidence_type(observation.scanner)
         source_detail = item.get("reason") if item and "reason" in item else f"Source observation matched '{observation.kind}'."
+        item_meta = {k: v for k, v in (item or {}).items() if k not in ("evidence", "reason", "message")}
         source_ev = Evidence(
             evidence_type=source_ev_type,
             detail=source_detail,
             source_location=f"{observation.file}:{line}",
-            metadata={"scanner": observation.scanner, "kind": observation.kind, **(item or {})},
+            metadata={"scanner": observation.scanner, "kind": observation.kind, **item_meta},
         )
         evidence_list: list[Evidence] = [source_ev]
 
