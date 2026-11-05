@@ -178,12 +178,13 @@ class FixEngine:
             ), None
 
         # Compute diff
+        rel_label = finding.file_path.lstrip("/")
         diff_lines = list(
             difflib.unified_diff(
                 original_content.splitlines(keepends=True),
                 candidate_text.splitlines(keepends=True),
-                fromfile=f"a/{finding.file_path}",
-                tofile=f"b/{finding.file_path}",
+                fromfile=f"a/{rel_label}",
+                tofile=f"b/{rel_label}",
             )
         )
         diff_text = "".join(diff_lines)

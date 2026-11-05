@@ -7,6 +7,7 @@ import sys
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
 from odoo_migrator import __version__
 from odoo_migrator.analysis import DuplicateModuleError, run_migration_scan
@@ -778,6 +779,23 @@ def handle_baseline(args: argparse.Namespace) -> int:
         return 3
 
 
+def _format_colored_diff(diff_text: str) -> Text:
+    """Format unified diff text with terminal background colors for added and removed lines."""
+    styled = Text()
+    for line in diff_text.splitlines(keepends=True):
+        if line.startswith("---") or line.startswith("+++"):
+            styled.append(line, style="bold yellow")
+        elif line.startswith("@@"):
+            styled.append(line, style="bold cyan on grey19")
+        elif line.startswith("-"):
+            styled.append(line, style="bright_white on dark_red")
+        elif line.startswith("+"):
+            styled.append(line, style="bright_white on dark_green")
+        else:
+            styled.append(line, style="dim")
+    return styled
+
+
 def handle_fix(args: argparse.Namespace) -> int:
     console = Console()
     try:
@@ -857,7 +875,7 @@ def handle_fix(args: argparse.Namespace) -> int:
         for res in results:
             if res.diff:
                 console.print(f"\n[bold]Proposed diff for {res.file_path}:[/bold]")
-                console.print(res.diff)
+                console.print(_format_colored_diff(res.diff))
 
     # Render accounting summary table
     acc_table = Table(title="Fix Accounting Summary", show_header=True, header_style="bold magenta")
