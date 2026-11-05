@@ -13,6 +13,7 @@ from odoo_migrator.rules.starter_rules import (
     get_starter_rule_registry,
 )
 from odoo_migrator.rules.engine import RuleEngine
+from odoo_migrator.scanners.javascript import JavaScriptScanner
 from odoo_migrator.scanners.manifest import ManifestScanner
 from odoo_migrator.scanners.python import PythonScanner
 from odoo_migrator.scanners.xml import XmlScanner
@@ -353,6 +354,13 @@ class FixEngine:
             )
         elif finding.file_path.endswith(".py"):
             obs_list = PythonScanner.scan_text(
+                text,
+                module=mod_name,
+                file=finding.file_path,
+                scope=scope_str,
+            )
+        elif finding.file_path.endswith(".js"):
+            obs_list = JavaScriptScanner.scan_text(
                 text,
                 module=mod_name,
                 file=finding.file_path,

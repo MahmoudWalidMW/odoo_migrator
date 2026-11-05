@@ -120,6 +120,17 @@ def validate_manifest_postconditions(
     return True, ""
 
 
+def validate_javascript_postconditions(
+    candidate_content: str,
+    original_content: str,
+    file_path: str,
+) -> tuple[bool, str]:
+    """Validate candidate JavaScript content is non-empty and basic invariants hold."""
+    if not candidate_content.strip():
+        return False, "Postvalidation failed: transformed JavaScript content is empty"
+    return True, ""
+
+
 def validate_postconditions_for_file(
     candidate_content: str,
     original_content: str,
@@ -131,4 +142,6 @@ def validate_postconditions_for_file(
         return validate_manifest_postconditions(candidate_content, original_content, file_path)
     if file_path.endswith(".py"):
         return validate_python_postconditions(candidate_content, original_content, file_path)
+    if file_path.endswith(".js"):
+        return validate_javascript_postconditions(candidate_content, original_content, file_path)
     return validate_xml_postconditions(candidate_content, original_content, file_path)
