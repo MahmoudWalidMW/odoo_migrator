@@ -489,3 +489,14 @@ def test_scope_policy_on_vendor_and_unknown(rule_engine):
     assert matching_unknown[0].impact == Impact.COMPATIBILITY
     assert matching_unknown[0].confidence == Confidence.LOW
     assert matching_unknown[0].scope == Scope.UNKNOWN
+
+
+def test_python_field_states_remains_detected_as_manual(rule_engine):
+    content = (FIXTURES_DIR / "positive" / "py_field_states.py").read_text()
+    observations = PythonScanner.scan_text(content, "custom_mod", "models/partner.py", "runtime")
+    findings = rule_engine.evaluate(observations, None, source_version=16, target_version=19)
+    matching = [f for f in findings if f.rule_id == "PY17-FIELD-PARAM-STATES-001"]
+    assert matching
+    for finding in matching:
+        assert finding.fix_policy is FixPolicy.MANUAL
+        assert finding.fix_risk is FixRisk.SEMANTIC

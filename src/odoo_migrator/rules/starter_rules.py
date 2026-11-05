@@ -1086,7 +1086,7 @@ PY17_FIELD_PARAM_STATES = RuleDefinition(
         "The 'states' parameter in fields.* declarations was removed in Odoo 17. "
         "Dynamic field states should be declared in views using invisible/readonly/required expressions."
     ),
-    suggestion="Remove 'states' parameter from field declaration and handle conditions on view definitions.",
+    suggestion="Manually migrate readonly/required/invisible conditions to the relevant views, preserving their behavior before removing 'states'. Deleting it alone can change field behavior.",
     observation_kinds=("FIELD",),
     packs=("16_to_17",),
     from_min=16,
@@ -1096,8 +1096,8 @@ PY17_FIELD_PARAM_STATES = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.SAFE_AUTO,
-    fix_risk=FixRisk.MECHANICAL,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="field_param_states",
     lifecycle=RuleLifecycle.PROMOTED,

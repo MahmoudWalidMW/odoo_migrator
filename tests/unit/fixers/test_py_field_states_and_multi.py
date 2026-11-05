@@ -6,6 +6,7 @@ import pytest
 from odoo_migrator.domain.finding import Finding
 from odoo_migrator.domain.enums import Confidence, FixPolicy, FixRisk, Impact, Scope
 from odoo_migrator.fixers.engine import FixEngine
+from odoo_migrator.fixers.models import FixStatus
 from odoo_migrator.rules.starter_rules import PY16_DECORATOR_API_MULTI, PY17_FIELD_PARAM_STATES
 
 
@@ -15,7 +16,7 @@ def test_fix_py_field_states_single_line(tmp_path: Path):
         "from odoo import fields, models\n\n"
         "class MyModel(models.Model):\n"
         "    _name = 'my.model'\n"
-        "    name = fields.Char(string=\"Name\", states={'draft': [('readonly', False)]})\n"
+        "    name = fields.Char(string=\"Name\", states={'done': [('readonly', True)], 'cancel': [('readonly', True)]})\n"
     )
 
     finding = Finding(
@@ -36,12 +37,20 @@ def test_fix_py_field_states_single_line(tmp_path: Path):
     )
 
     engine = FixEngine()
+    original = py_file.read_bytes()
+    proposed, plan = engine.propose(finding)
+    assert proposed.status is FixStatus.SKIPPED_UNSAFE
+    assert plan is None
+    assert not proposed.diff
     result = engine.apply(finding, allow_dirty=True)
-    assert result.changed is True
+    assert result.status is FixStatus.SKIPPED_UNSAFE
+    assert not result.changed
+    assert py_file.read_bytes() == original
 
     fixed_text = py_file.read_text()
-    assert 'states=' not in fixed_text
-    assert 'name = fields.Char(string="Name")' in fixed_text
+    assert 'states=' in fixed_text
+    assert PY17_FIELD_PARAM_STATES.fix_policy is FixPolicy.MANUAL
+    assert PY17_FIELD_PARAM_STATES.fix_risk is FixRisk.SEMANTIC
 
 
 def test_fix_py_field_states_multiline(tmp_path: Path):
@@ -53,7 +62,7 @@ def test_fix_py_field_states_multiline(tmp_path: Path):
         "    partner_id = fields.Many2one(\n"
         "        'res.partner',\n"
         "        string=\"Partner\",\n"
-        "        states={'draft': [('readonly', False)]},\n"
+        "        states={'done': [('readonly', True)], 'cancel': [('readonly', True)]},\n"
         "    )\n"
     )
 
@@ -75,11 +84,18 @@ def test_fix_py_field_states_multiline(tmp_path: Path):
     )
 
     engine = FixEngine()
+    original = py_file.read_bytes()
+    proposed, plan = engine.propose(finding)
+    assert proposed.status is FixStatus.SKIPPED_UNSAFE
+    assert plan is None
+    assert not proposed.diff
     result = engine.apply(finding, allow_dirty=True)
-    assert result.changed is True
+    assert result.status is FixStatus.SKIPPED_UNSAFE
+    assert not result.changed
+    assert py_file.read_bytes() == original
 
     fixed_text = py_file.read_text()
-    assert 'states=' not in fixed_text
+    assert 'states=' in fixed_text
     assert "string=\"Partner\"," in fixed_text
     assert "partner_id = fields.Many2one(" in fixed_text
 
