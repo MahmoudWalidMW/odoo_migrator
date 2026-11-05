@@ -35,6 +35,8 @@ from .rewriters.py_simple_rewriters import (
     generate_py_osv_import_patch,
     generate_py_route_json_patch,
     generate_py_sql_constraints_patch,
+    generate_py_api_multi_patch,
+    generate_py_field_states_patch,
 )
 from .rewriters.view_mode_tree_list import (
     generate_py_act_view_mode_patch,
@@ -83,6 +85,8 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("PY17-ORM-NAME-GET-001", generate_py_name_get_patch)
     registry.register("PY19-MODEL-INHERIT-MISSING-001", generate_py_model_rename_patch)
     registry.register("PY19-IMPORT-OSV-001", generate_py_osv_import_patch)
+    registry.register("PY17-FIELD-PARAM-STATES-001", generate_py_field_states_patch)
+    registry.register("PY16-DECO-API-MULTI-001", generate_py_api_multi_patch)
     return registry
 
 

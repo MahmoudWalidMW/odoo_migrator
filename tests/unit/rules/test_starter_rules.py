@@ -73,9 +73,9 @@ def incomplete_target_index():
 # ---------------------------------------------------------------------------
 
 def test_starter_rules_count_and_promotion(starter_registry):
-    assert len(STARTER_RULES) == 23
+    assert len(STARTER_RULES) == 24
     active_16_19 = starter_registry.active(16, 19)
-    assert len(active_16_19) == 23
+    assert len(active_16_19) == 24
     for rule in active_16_19:
         assert rule.rule_id
         assert rule.positive_fixtures
@@ -118,9 +118,9 @@ def test_rule_meta_invariants(starter_registry, starter_evaluators):
 
 
 def test_version_transition_and_pack_filtering(starter_registry):
-    # Transition 16 -> 19 activates all 23 starter rules
+    # Transition 16 -> 19 activates all 24 starter rules
     active_16_19 = starter_registry.active(16, 19)
-    assert len(active_16_19) == 23
+    assert len(active_16_19) == 24
 
     # Transition 17 -> 19 activates common, 17_to_18, 18_to_19, target_19 (not 16_to_17)
     active_17_19 = starter_registry.active(17, 19)
@@ -130,6 +130,7 @@ def test_version_transition_and_pack_filtering(starter_registry):
     assert "JS17-LEGACY-DEFINE-001" not in active_ids_17_19
     assert "JS17-LEGACY-REQUIRE-001" not in active_ids_17_19
     assert "PY17-ORM-NAME-GET-001" not in active_ids_17_19
+    assert "PY17-FIELD-PARAM-STATES-001" not in active_ids_17_19
     assert "XML18-VIEW-TREE-LIST-001" in active_ids_17_19
     assert "PY19-HTTP-ROUTE-JSON-001" in active_ids_17_19
     assert "MAN19-DEP-MISSING-001" in active_ids_17_19

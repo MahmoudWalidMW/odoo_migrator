@@ -986,3 +986,177 @@ def generate_py_osv_import_patch(
         reason="odoo.osv import uses non-standard symbols requiring manual migration to odoo.fields.Domain.",
         finding_id=finding.id,
     )
+
+
+def generate_py_field_states_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remove deprecated 'states=' keyword argument from fields.* declarations."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_kw: ast.keyword | None = None
+    target_call: ast.Call | None = None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            if isinstance(node.value, ast.Call):
+                node_start = getattr(node, "lineno", 0)
+                node_end = getattr(node, "end_lineno", node_start)
+                if node_start <= finding.start_line <= node_end or node_start == finding.start_line:
+                    for kw in node.value.keywords:
+                        if kw.arg == "states":
+                            target_call = node.value
+                            target_kw = kw
+                            break
+        elif isinstance(node, ast.Call):
+            node_start = getattr(node, "lineno", 0)
+            node_end = getattr(node, "end_lineno", node_start)
+            if node_start <= finding.start_line <= node_end or node_start == finding.start_line:
+                for kw in node.keywords:
+                    if kw.arg == "states":
+                        target_call = node
+                        target_kw = kw
+                        break
+        if target_kw is not None:
+            break
+
+    if target_kw is None or target_kw.lineno is None or target_kw.col_offset is None or target_kw.end_lineno is None or target_kw.end_col_offset is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No 'states=' keyword argument found near line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    s = _ast_pos_to_char_offset(lines, target_kw.lineno, target_kw.col_offset)
+    e = _ast_pos_to_char_offset(lines, target_kw.end_lineno, target_kw.end_col_offset)
+
+    line_start = _ast_pos_to_char_offset(lines, target_kw.lineno, 0)
+    prefix = original_text[line_start:s]
+    next_newline = original_text.find("\n", e)
+    line_end = len(original_text) if next_newline == -1 else next_newline + 1
+    suffix = original_text[e:line_end].strip()
+
+    if prefix.strip() == "" and suffix in ("", ","):
+        start_cut = line_start
+        end_cut = line_end
+    else:
+        after = original_text[e:]
+        after_stripped = after.lstrip()
+        if after_stripped.startswith(","):
+            comma_idx = e + after.index(",")
+            end_cut = comma_idx + 1
+            while end_cut < len(original_text) and original_text[end_cut] in " \t":
+                end_cut += 1
+            start_cut = s
+        else:
+            before = original_text[:s]
+            before_rstripped = before.rstrip()
+            if before_rstripped.endswith(","):
+                comma_idx = len(before_rstripped) - 1
+                start_cut = comma_idx
+                end_cut = e
+            else:
+                start_cut = s
+                end_cut = e
+
+    edit = SourceEdit(
+        start_byte=start_cut,
+        end_byte=end_cut,
+        replacement="",
+        description="Remove deprecated 'states=' parameter from field declaration",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("field_states_param_removed",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_py_api_multi_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remove removed @api.multi decorator from functions."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    target_dec: ast.AST | None = None
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            node_start = getattr(node, "lineno", 0)
+            node_end = getattr(node, "end_lineno", node_start)
+            min_dec_line = min((getattr(d, "lineno", node_start) for d in node.decorator_list), default=node_start)
+            if min_dec_line <= finding.start_line <= node_end or node_start == finding.start_line:
+                for dec in node.decorator_list:
+                    def _get_name(n: ast.AST) -> str:
+                        if isinstance(n, ast.Name): return n.id
+                        if isinstance(n, ast.Attribute): return f"{_get_name(n.value)}.{n.attr}"
+                        if isinstance(n, ast.Call): return _get_name(n.func)
+                        return ""
+                    if _get_name(dec) in ("api.multi", "multi"):
+                        target_dec = dec
+                        break
+        if target_dec is not None:
+            break
+
+    if target_dec is None or target_dec.lineno is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No @api.multi decorator found near line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    line_start = _ast_pos_to_char_offset(lines, target_dec.lineno, 0)
+    next_newline = original_text.find("\n", line_start)
+    line_end = len(original_text) if next_newline == -1 else next_newline + 1
+
+    edit = SourceEdit(
+        start_byte=line_start,
+        end_byte=line_end,
+        replacement="",
+        description="Remove deprecated @api.multi decorator",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("api_multi_decorator_removed",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )

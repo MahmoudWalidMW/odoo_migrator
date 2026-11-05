@@ -171,6 +171,33 @@ def _eval_field_param_select(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No 'select' parameter.")
 
 
+def _eval_field_param_states(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match FIELD observations using the removed states= parameter."""
+    if observation.kind != "FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a FIELD observation.")
+
+    keywords = (observation.data or {}).get("keywords", {})
+    if "states" in keywords:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="Field declaration uses removed parameter 'states' (removed in Odoo 17).",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="FIELD uses removed parameter 'states'.",
+                    details={"states": keywords.get("states"), "field": (observation.data or {}).get("name")},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No 'states' parameter.")
+
+
 def _eval_tree_view_node(
     rule: Any,
     observation: Any,
@@ -953,8 +980,8 @@ PY16_DECORATOR_API_MULTI = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.CONTEXTUAL,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="api_decorator",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -1048,6 +1075,35 @@ PY16_FIELD_PARAM_SELECT = RuleDefinition(
     positive_fixtures=("tests/fixtures/positive/py_field_select.py",),
     negative_fixtures=(
         "tests/fixtures/negative/py_field_index.py",
+        "tests/fixtures/negative/py_normal_import.py",
+    ),
+)
+
+PY17_FIELD_PARAM_STATES = RuleDefinition(
+    rule_id="PY17-FIELD-PARAM-STATES-001",
+    title="Removed 'states' parameter in fields.* declaration",
+    explanation=(
+        "The 'states' parameter in fields.* declarations was removed in Odoo 17. "
+        "Dynamic field states should be declared in views using invisible/readonly/required expressions."
+    ),
+    suggestion="Remove 'states' parameter from field declaration and handle conditions on view definitions.",
+    observation_kinds=("FIELD",),
+    packs=("16_to_17",),
+    from_min=16,
+    from_max=18,
+    to_min=17,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="field_param_states",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_field_states.py",),
+    negative_fixtures=(
+        "tests/fixtures/negative/py_field_no_states.py",
         "tests/fixtures/negative/py_normal_import.py",
     ),
 )
@@ -1607,6 +1663,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_ROUTE_TYPE_JSON,
     PY19_OSV_IMPORT,
     PY16_FIELD_PARAM_SELECT,
+    PY17_FIELD_PARAM_STATES,
     XML18_TREE_TO_LIST,
     XML17_LEGACY_ATTRS,
     XML17_LEGACY_STATES,
@@ -1632,6 +1689,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "route_type_json": _eval_route_type_json,
     "osv_import": _eval_osv_import,
     "field_param_select": _eval_field_param_select,
+    "field_param_states": _eval_field_param_states,
     "tree_view_node": _eval_tree_view_node,
     "legacy_attrs": _eval_legacy_attrs,
     "legacy_states": _eval_legacy_states,
