@@ -764,3 +764,101 @@ def generate_xml_view_inherit_remap_patch(
         expected_postconditions=("view_inherit_id_remapped", "strict_xml_parse_succeeds"),
         required_validators=("xml_strict_parse", "rescan_clears_finding"),
     )
+
+
+def generate_xml_stock_valuation_layer_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Safely neutralize XML <record> targeting or inheriting removed stock.valuation.layer."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_record = None
+    for elem in root.iter("record"):
+        if elem.sourceline == finding.start_line or (
+            finding.start_line and abs(elem.sourceline - finding.start_line) <= 5
+        ):
+            target_record = elem
+            break
+
+    if target_record is None:
+        for elem in root.iter("record"):
+            is_match = False
+            for fld in elem.findall("field"):
+                if fld.get("name") == "model" and (fld.text or "").strip() == "stock.valuation.layer":
+                    is_match = True
+                elif fld.get("name") == "inherit_id" and "stock_valuation_layer" in (fld.get("ref") or fld.text or ""):
+                    is_match = True
+            if is_match:
+                target_record = elem
+                break
+
+    if target_record is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <record> element found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    rec_id = target_record.get("id") or ""
+    escaped_id = re.escape(rec_id)
+    rec_pattern = re.compile(
+        rf"([ \t]*<record\b[^>]*\bid=[\"']{escaped_id}[\"'][^>]*>.*?</record>)",
+        re.DOTALL,
+    )
+    match = rec_pattern.search(original_text)
+    if not match:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Could not locate byte span of <record id='{rec_id}'>.",
+            finding_id=finding.id,
+        )
+
+    start_byte, end_byte = match.span()
+    orig_block = match.group(1)
+    safe_block = orig_block.replace("--", "- -")
+    replacement = (
+        f"<!-- ======================================================================= -->\n"
+        f"<!-- [CRITICAL MANUAL ACTION REQUIRED - HIGH PRIORITY]                      -->\n"
+        f"<!-- Model 'stock.valuation.layer' was removed in Odoo 19.                   -->\n"
+        f"<!-- This view was temporarily neutralized to allow server startup.          -->\n"
+        f"<!-- Migrate any custom fields to 'stock.move' views, then delete this block.-->\n"
+        f"<!-- ======================================================================= -->\n"
+        f"<!--\n"
+        f"{safe_block}\n"
+        f"-->"
+    )
+
+    edit = SourceEdit(
+        start_byte=start_byte,
+        end_byte=end_byte,
+        replacement=replacement,
+        description=f"[CRITICAL MANUAL ACTION REQUIRED] Neutralized stock.valuation.layer view <record id='{rec_id}'> to unblock startup. Fields must be migrated to stock.move views.",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("xml_record_neutralized", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+

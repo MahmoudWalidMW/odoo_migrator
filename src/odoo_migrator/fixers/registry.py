@@ -30,6 +30,8 @@ SAFE_FIX_ALLOWLIST: frozenset[str] = frozenset({
     "PY16-DECO-API-MULTI-001",
     "PY19-IMPORT-DECIMAL-PRECISION-001",
     "PY19-IMPORT-WARNING-EXC-001",
+    "PY19-MODEL-STOCK-VALUATION-LAYER-001",
+    "XML19-VIEW-STOCK-VALUATION-LAYER-001",
 })
 
 FixerFn = Callable[[Finding, RuleDefinition, str, dict[str, Any]], PatchPlan | FixResult]

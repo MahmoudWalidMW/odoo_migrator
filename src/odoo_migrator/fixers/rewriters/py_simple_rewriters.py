@@ -1325,3 +1325,115 @@ def generate_py_warning_exception_patch(
         expected_postconditions=("warning_exception_migrated",),
         required_validators=("python_ast_parse", "rescan_clears_finding"),
     )
+
+
+def _extract_model_from_node(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.List, ast.Tuple)):
+        res = []
+        for elt in node.elts:
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                res.append(elt.value)
+        return res
+    return []
+
+
+def generate_py_stock_valuation_layer_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Safely neutralize classes inheriting or defining removed model stock.valuation.layer."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+
+    def _has_svl(cls_node: ast.ClassDef) -> bool:
+        for item in cls_node.body:
+            if isinstance(item, ast.Assign):
+                for tgt in item.targets:
+                    if isinstance(tgt, ast.Name) and tgt.id in ("_inherit", "_name"):
+                        models = _extract_model_from_node(item.value)
+                        if "stock.valuation.layer" in models:
+                            return True
+        return False
+
+    target_class: ast.ClassDef | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            start = min([d.lineno for d in node.decorator_list] + [node.lineno])
+            end = node.end_lineno or node.lineno
+            if start <= finding.start_line <= end and _has_svl(node):
+                target_class = node
+                break
+
+    if target_class is None:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and _has_svl(node):
+                target_class = node
+                break
+
+    if target_class is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No class definition extending stock.valuation.layer found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    start_lineno = min([d.lineno for d in target_class.decorator_list] + [target_class.lineno])
+    end_lineno = target_class.end_lineno or target_class.lineno
+
+    class_lines = lines[start_lineno - 1 : end_lineno]
+    banner = (
+        "# ==============================================================================\n"
+        "# [CRITICAL MANUAL ACTION REQUIRED - HIGH PRIORITY]\n"
+        "# Model 'stock.valuation.layer' was removed in Odoo 19.\n"
+        "# This class was temporarily neutralized to allow server startup and DB restore.\n"
+        "# YOU MUST MANUALLY MIGRATE THIS LOGIC:\n"
+        "# 1. Valuation is now natively tracked on 'stock.move' (fields 'value', 'remaining_value').\n"
+        "# 2. Move any custom fields or calculation methods directly to 'stock.move'.\n"
+        "# 3. Replace any SQL queries referencing 'stock_valuation_layer' with 'stock_move'.\n"
+        "# 4. Remove this neutralized block once manual migration is complete.\n"
+        "# ==============================================================================\n"
+    )
+    commented_lines = []
+    for line in class_lines:
+        if line.strip():
+            commented_lines.append(f"# {line}")
+        else:
+            commented_lines.append(line)
+
+    replacement = banner + "".join(commented_lines)
+    start_char = sum(len(lines[i]) for i in range(start_lineno - 1))
+    end_char = sum(len(lines[i]) for i in range(end_lineno))
+
+    edit = SourceEdit(
+        start_byte=start_char,
+        end_byte=end_char,
+        replacement=replacement,
+        description="[CRITICAL MANUAL ACTION REQUIRED] Neutralized stock.valuation.layer to unblock startup. Valuation logic MUST be manually migrated to stock.move.",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("class_neutralized_cleanly",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+

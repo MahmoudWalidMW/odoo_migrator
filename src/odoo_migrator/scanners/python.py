@@ -89,6 +89,20 @@ class PythonScanner(ast.NodeVisitor):
         try: scanner.visit(ast.parse(text, filename=file))
         except SyntaxError as error:
             scanner.observations.append(Observation("SOURCE_PARSE_ERROR", module, file.replace("\\", "/"), scope, {"message": error.msg}, SourceSpan(error.lineno or 1, error.offset or 0), {}, ResolutionCertainty.UNKNOWN, "python_ast"))
+        for idx, line in enumerate(text.splitlines(), start=1):
+            if "stock.valuation.layer" in line and (line.strip().startswith("#") or "Neutralized" in line or "[Odoo 19 Migration]" in line):
+                scanner.observations.append(Observation(
+                    "NEUTRALIZED_CODE",
+                    module,
+                    file.replace("\\", "/"),
+                    scope,
+                    {"marker": "stock.valuation.layer", "line_text": line.strip()},
+                    SourceSpan(idx, 0),
+                    {"model": "stock.valuation.layer"},
+                    ResolutionCertainty.KNOWN,
+                    "python_comment",
+                ))
+                break
         return normalized(scanner.observations)
 
     @classmethod

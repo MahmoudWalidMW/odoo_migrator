@@ -48,4 +48,18 @@ class XmlScanner:
             for key in ("t-if","t-foreach","t-field"):
                 if key in a: add("QWEB_"+key[2:].upper().replace("-","_"),node,{key:a[key]})
             if node.tag == "field" and a.get("name") == "inherit_id": add("VIEW_INHERIT_ID",node,{"parent_xmlid":a.get("ref") or (node.text or "").strip()})
+        for idx, line in enumerate(text.splitlines(), start=1):
+            if "stock.valuation.layer" in line and ("Neutralized" in line or "[Odoo 19 Migration]" in line or "<!--" in line):
+                result.append(Observation(
+                    "NEUTRALIZED_CODE",
+                    module,
+                    file,
+                    scope,
+                    {"marker": "stock.valuation.layer", "line_text": line.strip()},
+                    SourceSpan(idx, 0),
+                    {"model": "stock.valuation.layer"},
+                    ResolutionCertainty.KNOWN,
+                    "xml_comment",
+                ))
+                break
         return normalized(result)

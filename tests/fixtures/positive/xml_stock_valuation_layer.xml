@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="stock_valuation_layer_custom_view" model="ir.ui.view">
+        <field name="name">stock.valuation.layer.custom</field>
+        <field name="model">stock.valuation.layer</field>
+        <field name="inherit_id" ref="stock_account.stock_valuation_layer_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='stock_move_id']" position="after">
+                <field name="analytic_distribution"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

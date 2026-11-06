@@ -217,6 +217,107 @@ def _eval_warning_exception_import(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a Warning exception import.")
 
 
+def _eval_stock_valuation_layer_model(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match MODEL_DECLARATION referencing removed model stock.valuation.layer."""
+    if observation.kind != "MODEL_DECLARATION":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a MODEL_DECLARATION observation.")
+    data = observation.data or {}
+    attr = data.get("attribute")
+    if attr not in ("_inherit", "_name"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an _inherit or _name attribute.")
+    val = data.get("value")
+    models = []
+    if isinstance(val, str):
+        models = [val]
+    elif isinstance(val, (list, tuple)):
+        models = [str(m) for m in val if isinstance(m, str)]
+    if "stock.valuation.layer" in models:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="Model 'stock.valuation.layer' was removed from Odoo 19 core.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="Class inherits or defines removed model 'stock.valuation.layer'.",
+                    details={"model": "stock.valuation.layer", "attribute": attr, "class": (observation.context or {}).get("class")},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Does not reference stock.valuation.layer.")
+
+
+
+def _eval_stock_valuation_layer_view(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XML_RECORD targeting removed model stock.valuation.layer."""
+    if observation.kind != "XML_RECORD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_RECORD observation.")
+    ctx = observation.context or {}
+    data = observation.data or {}
+    view_model = ctx.get("view_model") or ""
+    record_model = data.get("model") or ctx.get("record_model") or ""
+    parent_xmlid = ctx.get("parent_xmlid") or ""
+
+    is_svl = False
+    if view_model == "stock.valuation.layer" or record_model == "stock.valuation.layer":
+        is_svl = True
+    elif "stock_valuation_layer" in parent_xmlid and record_model == "ir.ui.view":
+        is_svl = True
+
+    if is_svl:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="XML record targets or inherits removed model 'stock.valuation.layer' in Odoo 19.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="XML record references removed stock.valuation.layer.",
+                    details={"record_id": data.get("id"), "view_model": view_model, "parent_xmlid": parent_xmlid},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Does not reference stock.valuation.layer.")
+
+
+def _eval_neutralized_stock_valuation_layer(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match NEUTRALIZED_CODE observations where stock.valuation.layer was neutralized for run."""
+    if observation.kind != "NEUTRALIZED_CODE":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a NEUTRALIZED_CODE observation.")
+    data = observation.data or {}
+    if data.get("marker") == "stock.valuation.layer":
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="Neutralized stock.valuation.layer logic requires manual migration to stock.move to preserve expected behavior.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="Neutralized code detected: valuation logic must be manually migrated to stock.move.",
+                    details=data,
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a stock.valuation.layer marker.")
+
+
+
+
 def _eval_field_param_select(
     rule: Any,
     observation: Any,
@@ -1176,6 +1277,86 @@ PY19_WARNING_EXCEPTION_IMPORT = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/py_normal_import.py",),
 )
 
+PY19_MODEL_STOCK_VALUATION_LAYER = RuleDefinition(
+    rule_id="PY19-MODEL-STOCK-VALUATION-LAYER-001",
+    title="Removed 'stock.valuation.layer' model inheritance in Odoo 19",
+    explanation=(
+        "The 'stock.valuation.layer' model was removed in Odoo 19. Inheriting from it "
+        "causes a fatal server registry crash ('Model stock.valuation.layer does not exist in registry'). "
+        "Valuation in Odoo 19 is natively tracked on stock.move."
+    ),
+    suggestion="Neutralize the obsolete stock.valuation.layer class. Valuation is now tracked on stock.move.",
+    observation_kinds=("MODEL_DECLARATION",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="stock_valuation_layer_model",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_stock_valuation_layer.py",),
+    negative_fixtures=("tests/fixtures/negative/py_model_inherit_valid.py",),
+)
+
+XML19_VIEW_STOCK_VALUATION_LAYER = RuleDefinition(
+    rule_id="XML19-VIEW-STOCK-VALUATION-LAYER-001",
+    title="Obsolete view targeting removed model 'stock.valuation.layer' in Odoo 19",
+    explanation=(
+        "An ir.ui.view record targets or inherits a view for 'stock.valuation.layer', "
+        "which was removed in Odoo 19, causing XML view loading errors."
+    ),
+    suggestion="Neutralize the obsolete stock.valuation.layer view record.",
+    observation_kinds=("XML_RECORD",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="stock_valuation_layer_view",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_stock_valuation_layer.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_valid_tree.xml",),
+)
+
+PY19_BEHAVIOR_STOCK_VALUATION_LAYER = RuleDefinition(
+    rule_id="PY19-BEHAVIOR-STOCK-VALUATION-LAYER-001",
+    title="Neutralized stock.valuation.layer requires manual logic migration to stock.move",
+    explanation=(
+        "The model 'stock.valuation.layer' was removed in Odoo 19. It was neutralized to allow the server "
+        "and database restore to boot without crashing, but its custom valuation logic, fields, or SQL queries "
+        "must be manually migrated to 'stock.move' to preserve business behavior."
+    ),
+    suggestion="Manually adapt custom valuation calculations and fields to 'stock.move' (fields: value, remaining_value).",
+    observation_kinds=("NEUTRALIZED_CODE",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BEHAVIOR,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="neutralized_stock_valuation_layer",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_stock_valuation_layer_neutralized.py",),
+    negative_fixtures=("tests/fixtures/negative/py_model_inherit_valid.py",),
+)
+
 PY16_FIELD_PARAM_SELECT = RuleDefinition(
     rule_id="PY16-FIELD-PARAM-SELECT-001",
     title="Deprecated 'select' parameter in fields.* declaration",
@@ -1810,6 +1991,9 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_ORM_SQL_CONSTRAINTS,
     PY19_DECIMAL_PRECISION_IMPORT,
     PY19_WARNING_EXCEPTION_IMPORT,
+    PY19_MODEL_STOCK_VALUATION_LAYER,
+    XML19_VIEW_STOCK_VALUATION_LAYER,
+    PY19_BEHAVIOR_STOCK_VALUATION_LAYER,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -1818,6 +2002,9 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "osv_import": _eval_osv_import,
     "decimal_precision_import": _eval_decimal_precision_import,
     "warning_exception_import": _eval_warning_exception_import,
+    "stock_valuation_layer_model": _eval_stock_valuation_layer_model,
+    "stock_valuation_layer_view": _eval_stock_valuation_layer_view,
+    "neutralized_stock_valuation_layer": _eval_neutralized_stock_valuation_layer,
     "field_param_select": _eval_field_param_select,
     "field_param_states": _eval_field_param_states,
     "tree_view_node": _eval_tree_view_node,
