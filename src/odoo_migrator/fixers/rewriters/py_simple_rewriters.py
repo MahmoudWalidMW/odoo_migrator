@@ -1056,3 +1056,145 @@ def generate_py_api_multi_patch(
         expected_postconditions=("api_multi_decorator_removed",),
         required_validators=("python_ast_parse", "rescan_clears_finding"),
     )
+
+
+def generate_py_decimal_precision_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Migrate removed decimal_precision imports and dp.get_precision(...) calls."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_import: ast.ImportFrom | ast.Import | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.ImportFrom, ast.Import)) and node.lineno == finding.start_line:
+            target_import = node
+            break
+
+    if target_import is None or target_import.lineno is None or target_import.end_lineno is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No decimal_precision import found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    aliases: set[str] = set()
+    if isinstance(target_import, ast.Import):
+        for alias in target_import.names:
+            if alias.name in ("odoo.addons.decimal_precision", "decimal_precision") or alias.name.startswith("odoo.addons.decimal_precision."):
+                aliases.add(alias.asname or alias.name)
+    elif isinstance(target_import, ast.ImportFrom):
+        for alias in target_import.names:
+            if target_import.module == "odoo.addons" and alias.name == "decimal_precision":
+                aliases.add(alias.asname or alias.name)
+            elif target_import.module in ("odoo.addons.decimal_precision", "decimal_precision"):
+                aliases.add(alias.asname or alias.name)
+
+    lines = original_text.splitlines(keepends=True)
+    imp_line_start = sum(len(l) for l in lines[: target_import.lineno - 1])
+    imp_line_end = sum(len(l) for l in lines[: target_import.end_lineno])
+
+    edits: list[SourceEdit] = []
+    unsafe_usage = False
+
+    for node in ast.walk(tree):
+        if node is target_import:
+            continue
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == "get_precision":
+                val = func.value
+                val_name = ""
+                if isinstance(val, ast.Name):
+                    val_name = val.id
+                elif isinstance(val, ast.Attribute):
+                    parts: list[str] = []
+                    curr: ast.AST = val
+                    while isinstance(curr, ast.Attribute):
+                        parts.append(curr.attr)
+                        curr = curr.value
+                    if isinstance(curr, ast.Name):
+                        parts.append(curr.id)
+                    val_name = ".".join(reversed(parts))
+
+                if val_name in aliases:
+                    if node.args and len(node.args) >= 1:
+                        first_arg = node.args[0]
+                        if (
+                            first_arg.lineno is not None
+                            and first_arg.col_offset is not None
+                            and first_arg.end_lineno is not None
+                            and first_arg.end_col_offset is not None
+                            and node.lineno is not None
+                            and node.col_offset is not None
+                            and node.end_lineno is not None
+                            and node.end_col_offset is not None
+                        ):
+                            arg_start = _ast_pos_to_char_offset(lines, first_arg.lineno, first_arg.col_offset)
+                            arg_end = _ast_pos_to_char_offset(lines, first_arg.end_lineno, first_arg.end_col_offset)
+                            arg_text = original_text[arg_start:arg_end]
+                            call_start = _ast_pos_to_char_offset(lines, node.lineno, node.col_offset)
+                            call_end = _ast_pos_to_char_offset(lines, node.end_lineno, node.end_col_offset)
+                            edits.append(
+                                SourceEdit(
+                                    start_byte=call_start,
+                                    end_byte=call_end,
+                                    replacement=arg_text,
+                                    description=f"Replace {val_name}.get_precision({arg_text}) with {arg_text}",
+                                )
+                            )
+                        else:
+                            unsafe_usage = True
+                    else:
+                        unsafe_usage = True
+
+    for node in ast.walk(tree):
+        if node is target_import:
+            continue
+        if isinstance(node, ast.Name) and node.id in aliases:
+            if node.lineno is not None and node.col_offset is not None:
+                node_offset = _ast_pos_to_char_offset(lines, node.lineno, node.col_offset)
+                if not any(e.start_byte <= node_offset < e.end_byte for e in edits):
+                    unsafe_usage = True
+                    break
+
+    if unsafe_usage:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="decimal_precision alias has complex or unsupported non-get_precision usage.",
+            finding_id=finding.id,
+        )
+
+    edits.append(
+        SourceEdit(
+            start_byte=imp_line_start,
+            end_byte=imp_line_end,
+            replacement="",
+            description="Remove deprecated decimal_precision import",
+        )
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("decimal_precision_migrated",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )

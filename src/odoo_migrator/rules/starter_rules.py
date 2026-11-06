@@ -144,6 +144,46 @@ def _eval_osv_import(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an odoo.osv import.")
 
 
+def _eval_decimal_precision_import(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match imports of removed decimal_precision module."""
+    data = observation.data or {}
+    module = data.get("module") or ""
+    name = data.get("name") or ""
+
+    is_dp = False
+    if observation.kind == "IMPORT" and (
+        module in ("odoo.addons.decimal_precision", "decimal_precision")
+        or module.startswith("odoo.addons.decimal_precision.")
+    ):
+        is_dp = True
+    elif observation.kind == "FROM_IMPORT" and (
+        (module == "odoo.addons" and name == "decimal_precision")
+        or module in ("odoo.addons.decimal_precision", "decimal_precision")
+        or module.startswith("odoo.addons.decimal_precision.")
+    ):
+        is_dp = True
+
+    if is_dp:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="odoo.addons.decimal_precision was removed in Odoo 13+ and does not exist in Odoo 19.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="Import of removed decimal_precision module.",
+                    details={"module": module, "name": name},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a decimal_precision import.")
+
+
 def _eval_field_param_select(
     rule: Any,
     observation: Any,
@@ -1050,6 +1090,33 @@ PY19_OSV_IMPORT = RuleDefinition(
     ),
 )
 
+PY19_DECIMAL_PRECISION_IMPORT = RuleDefinition(
+    rule_id="PY19-IMPORT-DECIMAL-PRECISION-001",
+    title="Removed odoo.addons.decimal_precision import",
+    explanation=(
+        "decimal_precision was removed as a standalone module in Odoo 13 and is absent in Odoo 19. "
+        "Importing odoo.addons.decimal_precision raises ModuleNotFoundError. "
+        "Use digits='Precision Name' directly on Float fields."
+    ),
+    suggestion="Remove the decimal_precision import and use digits='...' on fields.Float.",
+    observation_kinds=("FROM_IMPORT", "IMPORT"),
+    packs=("common",),
+    from_min=16,
+    from_max=18,
+    to_min=17,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="decimal_precision_import",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_decimal_precision_import.py",),
+    negative_fixtures=("tests/fixtures/negative/py_normal_import.py",),
+)
+
 PY16_FIELD_PARAM_SELECT = RuleDefinition(
     rule_id="PY16-FIELD-PARAM-SELECT-001",
     title="Deprecated 'select' parameter in fields.* declaration",
@@ -1682,12 +1749,14 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     XML19_KANBAN_BOX,
     PY17_ORM_NAME_GET,
     PY19_ORM_SQL_CONSTRAINTS,
+    PY19_DECIMAL_PRECISION_IMPORT,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "api_decorator": _eval_api_decorator,
     "route_type_json": _eval_route_type_json,
     "osv_import": _eval_osv_import,
+    "decimal_precision_import": _eval_decimal_precision_import,
     "field_param_select": _eval_field_param_select,
     "field_param_states": _eval_field_param_states,
     "tree_view_node": _eval_tree_view_node,

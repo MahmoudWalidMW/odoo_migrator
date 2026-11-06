@@ -28,6 +28,7 @@ SAFE_FIX_ALLOWLIST: frozenset[str] = frozenset({
     "PY19-MODEL-INHERIT-MISSING-001",
     "PY19-IMPORT-OSV-001",
     "PY16-DECO-API-MULTI-001",
+    "PY19-IMPORT-DECIMAL-PRECISION-001",
 })
 
 FixerFn = Callable[[Finding, RuleDefinition, str, dict[str, Any]], PatchPlan | FixResult]
