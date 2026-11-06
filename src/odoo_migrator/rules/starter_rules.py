@@ -316,6 +316,82 @@ def _eval_neutralized_stock_valuation_layer(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a stock.valuation.layer marker.")
 
 
+def _eval_xml_view_model_renamed(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match VIEW_MODEL observations referencing a model renamed in Odoo 19."""
+    if observation.kind != "VIEW_MODEL":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a VIEW_MODEL observation.")
+    old_model = str((observation.data or {}).get("model") or "").strip()
+    from odoo_migrator.fixers.rewriters.py_simple_rewriters import KNOWN_ODOO19_MODEL_RENAMES
+    if old_model in KNOWN_ODOO19_MODEL_RENAMES:
+        new_model = KNOWN_ODOO19_MODEL_RENAMES[old_model]
+        can_auto_remap = target_index is None or target_index.has_model(new_model)
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"View model '{old_model}' was renamed to '{new_model}' in Odoo 19.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"View references renamed model '{old_model}'.",
+                    details={"old_model": old_model, "new_model": new_model},
+                ),
+            ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO if can_auto_remap else FixPolicy.MANUAL,
+                "fix_risk": FixRisk.MECHANICAL if can_auto_remap else FixRisk.SEMANTIC,
+            },
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Model not in rename list.")
+
+
+def _eval_xml_record_ref_remap(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XML_FIELD_REF or XML_ELEMENT_GROUPS referencing obsolete XML IDs with known remappings."""
+    if observation.kind not in ("XML_FIELD_REF", "XML_ELEMENT_GROUPS"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_FIELD_REF or XML_ELEMENT_GROUPS observation.")
+    from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _KNOWN_XML_REF_REMAPS
+    data = observation.data or {}
+    matched_refs: list[tuple[str, str]] = []
+    if observation.kind == "XML_FIELD_REF":
+        ref = data.get("ref", "")
+        if ref in _KNOWN_XML_REF_REMAPS:
+            matched_refs.append((ref, _KNOWN_XML_REF_REMAPS[ref]))
+    elif observation.kind == "XML_ELEMENT_GROUPS":
+        groups = [g.strip() for g in data.get("groups", "").split(",") if g.strip()]
+        for g in groups:
+            if g in _KNOWN_XML_REF_REMAPS:
+                matched_refs.append((g, _KNOWN_XML_REF_REMAPS[g]))
+    if matched_refs:
+        old_ref, new_ref = matched_refs[0]
+        can_auto_remap = target_index is None or target_index.has_xmlid(new_ref)
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"XML reference '{old_ref}' was renamed or moved to '{new_ref}' in Odoo 19.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"XML references obsolete XML ID '{old_ref}'.",
+                    details={"matched_refs": matched_refs},
+                ),
+            ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO if can_auto_remap else FixPolicy.MANUAL,
+                "fix_risk": FixRisk.MECHANICAL if can_auto_remap else FixRisk.SEMANTIC,
+            },
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No obsolete XML reference found.")
+
+
 
 
 def _eval_field_param_select(
@@ -829,8 +905,12 @@ def _eval_model_inherit_missing(
         comodel = data.get("comodel")
         if comodel and isinstance(comodel, str):
             candidate_models.append(comodel)
+    elif observation.kind == "ENV_MODEL_LOOKUP":
+        lookup_model = data.get("model")
+        if lookup_model and isinstance(lookup_model, str):
+            candidate_models.append(lookup_model)
     else:
-        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a MODEL_DECLARATION or FIELD observation.")
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a MODEL_DECLARATION, FIELD, or ENV_MODEL_LOOKUP observation.")
 
     if not candidate_models:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No target model referenced.")
@@ -1705,7 +1785,7 @@ PY19_MODEL_INHERIT_MISSING = RuleDefinition(
         "that is confirmed absent from the complete Odoo 19 target index and custom project addons."
     ),
     suggestion="Update the model reference to its Odoo 19 replacement or remove obsolete extensions.",
-    observation_kinds=("MODEL_DECLARATION", "FIELD"),
+    observation_kinds=("MODEL_DECLARATION", "FIELD", "ENV_MODEL_LOOKUP"),
     packs=("target_19",),
     from_min=16,
     from_max=18,
@@ -1960,6 +2040,61 @@ PY19_ORM_SQL_CONSTRAINTS = RuleDefinition(
 )
 
 
+XML19_VIEW_MODEL_RENAMED = RuleDefinition(
+    rule_id="XML19-VIEW-MODEL-RENAMED-001",
+    title="View model references renamed Odoo 19 model",
+    explanation=(
+        "An ir.ui.view record specifies a model that was renamed in Odoo 19 (e.g. 'hr.contract' -> 'hr.version')."
+    ),
+    suggestion="Update the view model to its Odoo 19 replacement.",
+    observation_kinds=("VIEW_MODEL",),
+    packs=("target_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(
+        EvidenceRequirement.SOURCE_OBSERVATION,
+    ),
+    evaluator_id="xml_view_model_renamed",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_inherit_missing.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_inherit_valid.xml",),
+)
+
+XML19_RECORD_REF_REMAP = RuleDefinition(
+    rule_id="XML19-RECORD-REF-REMAP-001",
+    title="XML record ref or groups attribute references obsolete XML ID",
+    explanation=(
+        "An XML element references an XML ID or group that was moved or renamed in Odoo 19 (e.g. 'hr_contract.model_hr_contract' -> 'hr.model_hr_version')."
+    ),
+    suggestion="Update the ref or groups attribute to the Odoo 19 XML ID.",
+    observation_kinds=("XML_FIELD_REF", "XML_ELEMENT_GROUPS"),
+    packs=("target_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(
+        EvidenceRequirement.SOURCE_OBSERVATION,
+    ),
+    evaluator_id="xml_record_ref_remap",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_inherit_missing.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_inherit_valid.xml",),
+)
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Collections and Registries
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1994,6 +2129,8 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_MODEL_STOCK_VALUATION_LAYER,
     XML19_VIEW_STOCK_VALUATION_LAYER,
     PY19_BEHAVIOR_STOCK_VALUATION_LAYER,
+    XML19_VIEW_MODEL_RENAMED,
+    XML19_RECORD_REF_REMAP,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -2005,6 +2142,8 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "stock_valuation_layer_model": _eval_stock_valuation_layer_model,
     "stock_valuation_layer_view": _eval_stock_valuation_layer_view,
     "neutralized_stock_valuation_layer": _eval_neutralized_stock_valuation_layer,
+    "xml_view_model_renamed": _eval_xml_view_model_renamed,
+    "xml_record_ref_remap": _eval_xml_record_ref_remap,
     "field_param_select": _eval_field_param_select,
     "field_param_states": _eval_field_param_states,
     "tree_view_node": _eval_tree_view_node,

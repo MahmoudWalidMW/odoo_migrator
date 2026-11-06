@@ -15,6 +15,15 @@ _STANDARD_CHATTER_FIELDS = {"message_follower_ids", "activity_ids", "message_ids
 _KNOWN_VIEW_INHERIT_REMAPS: dict[str, str] = {
     "account_asset.view_account_asset_expense_form": "account_asset.view_account_asset_form",
     "hr.res_users_view_form_profile": "hr.res_users_view_form_preferences",
+    "hr_contract.hr_contract_view_form": "hr.hr_contract_template_form_view",
+}
+
+# Known Odoo 16 -> 19 record ref and group XML ID renames
+_KNOWN_XML_REF_REMAPS: dict[str, str] = {
+    "hr_contract.model_hr_contract": "hr.model_hr_version",
+    "hr_contract.structure_type_employee": "hr.structure_type_employee",
+    "hr_contract.group_hr_contract_manager": "hr.group_hr_manager",
+    "hr_contract.group_hr_contract_employee": "hr.group_hr_user",
 }
 
 
@@ -860,5 +869,129 @@ def generate_xml_stock_valuation_layer_patch(
         edits=(edit,),
         expected_postconditions=("xml_record_neutralized", "strict_xml_parse_succeeds"),
         required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_xml_view_model_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remap renamed model in <field name='model'>old_model</field>."""
+    lines = original_text.splitlines(keepends=True)
+    if finding.start_line < 1 or finding.start_line > len(lines):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"Line {finding.start_line} out of range.",
+            finding_id=finding.id,
+        )
+
+    target_line = lines[finding.start_line - 1]
+    from .py_simple_rewriters import KNOWN_ODOO19_MODEL_RENAMES
+    match = re.search(r'(<field\b[^>]*name=["\']model["\'][^>]*>\s*)([^<\s]+)(\s*</field>)', target_line)
+    if not match:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot match <field name='model'> on line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    old_model = match.group(2).strip()
+    if old_model not in KNOWN_ODOO19_MODEL_RENAMES:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Model '{old_model}' has no known replacement in KNOWN_ODOO19_MODEL_RENAMES.",
+            finding_id=finding.id,
+        )
+
+    new_model = KNOWN_ODOO19_MODEL_RENAMES[old_model]
+    line_start_byte = sum(len(lines[i].encode("utf-8")) for i in range(finding.start_line - 1))
+    prefix_bytes = target_line[:match.start(2)].encode("utf-8")
+    val_bytes = match.group(2).encode("utf-8")
+    start_byte = line_start_byte + len(prefix_bytes)
+    end_byte = start_byte + len(val_bytes)
+
+    edit = SourceEdit(
+        start_byte=start_byte,
+        end_byte=end_byte,
+        replacement=new_model,
+        description=f"Remap view model '{old_model}' to '{new_model}'",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("view_model_remapped", "strict_xml_parse_succeeds"),
+        required_validators=("strict_xml_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_xml_record_ref_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remap obsolete XML IDs in ref='...' or groups='...' attributes."""
+    lines = original_text.splitlines(keepends=True)
+    if finding.start_line < 1 or finding.start_line > len(lines):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"Line {finding.start_line} out of range.",
+            finding_id=finding.id,
+        )
+
+    target_line = lines[finding.start_line - 1]
+    line_start_byte = sum(len(lines[i].encode("utf-8")) for i in range(finding.start_line - 1))
+    edits: list[SourceEdit] = []
+
+    for old_ref, new_ref in _KNOWN_XML_REF_REMAPS.items():
+        if old_ref in target_line:
+            idx = 0
+            while True:
+                pos = target_line.find(old_ref, idx)
+                if pos == -1:
+                    break
+                start_byte = line_start_byte + len(target_line[:pos].encode("utf-8"))
+                end_byte = start_byte + len(old_ref.encode("utf-8"))
+                edits.append(
+                    SourceEdit(
+                        start_byte=start_byte,
+                        end_byte=end_byte,
+                        replacement=new_ref,
+                        description=f"Remap XML reference '{old_ref}' to '{new_ref}'",
+                    )
+                )
+                idx = pos + len(old_ref)
+
+    if not edits:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"No matching obsolete XML references found on line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("xml_ref_remapped", "strict_xml_parse_succeeds"),
+        required_validators=("strict_xml_parse", "rescan_clears_finding"),
     )
 

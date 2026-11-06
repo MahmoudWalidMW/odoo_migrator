@@ -57,6 +57,8 @@ from .rewriters.xml_chatter_and_cron import (
     generate_xml_view_inherit_remap_patch,
     generate_xml_xpath_remap_patch,
     generate_xml_stock_valuation_layer_patch,
+    generate_xml_view_model_patch,
+    generate_xml_record_ref_patch,
 )
 from .rewriters.xml_tree_list import generate_xml_tree_list_patch
 from .atomic import (
@@ -94,6 +96,8 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("PY19-IMPORT-WARNING-EXC-001", generate_py_warning_exception_patch)
     registry.register("PY19-MODEL-STOCK-VALUATION-LAYER-001", generate_py_stock_valuation_layer_patch)
     registry.register("XML19-VIEW-STOCK-VALUATION-LAYER-001", generate_xml_stock_valuation_layer_patch)
+    registry.register("XML19-VIEW-MODEL-RENAMED-001", generate_xml_view_model_patch)
+    registry.register("XML19-RECORD-REF-REMAP-001", generate_xml_record_ref_patch)
     return registry
 
 

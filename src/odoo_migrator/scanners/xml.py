@@ -26,12 +26,18 @@ class XmlScanner:
                 add("XML_FIELD",node,{"name":a.get("name"),"position":a.get("position"),"attrs":a.get("attrs"),"states":a.get("states"),"invisible":a.get("invisible"),"readonly":a.get("readonly"),"required":a.get("required"),"groups":a.get("groups"),"domain":a.get("domain"),"context":a.get("context")})
                 parent_rec = next((p for p in node.iterancestors() if p.tag == "record"), None)
                 parent_model = parent_rec.get("model") if parent_rec is not None else None
+                if a.get("name") == "model" and parent_model == "ir.ui.view":
+                    add("VIEW_MODEL", node, {"model": (node.text or "").strip()})
+                if a.get("ref"):
+                    add("XML_FIELD_REF", node, {"name": a.get("name"), "ref": a.get("ref").strip(), "parent_model": parent_model})
                 if a.get("name") == "view_mode" and parent_model in ("ir.actions.act_window", None):
                     val = (node.text or "").strip()
                     if val:
                         add("ACT_WINDOW_VIEW_MODE", node, {"value": val, "record_id": parent_rec.get("id") if parent_rec is not None else None, "record_model": parent_model})
                 if a.get("name") == "numbercall" and parent_model == "ir.cron":
                     add("CRON_FIELD", node, {"name": "numbercall", "record_id": parent_rec.get("id") if parent_rec is not None else None})
+            if "groups" in a and a.get("groups"):
+                add("XML_ELEMENT_GROUPS", node, {"groups": a.get("groups").strip(), "tag": node.tag})
             if node.tag == "xpath": add("XPATH",node,{"selector":a.get("expr"),"position":a.get("position")})
             if node.tag in {"form","list","tree","search"}: add("VIEW_NODE",node,{"tag":node.tag})
             if node.tag != "field" and ("attrs" in a or "states" in a): add("XML_ELEMENT",node,{"tag":node.tag,"attrs":a.get("attrs"),"states":a.get("states")})

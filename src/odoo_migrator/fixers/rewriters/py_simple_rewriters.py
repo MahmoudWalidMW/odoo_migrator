@@ -373,6 +373,7 @@ KNOWN_ODOO19_MODEL_RENAMES: dict[str, str] = {
     "stock.quant.package": "stock.package",
     "procurement.group": "stock.reference",
     "account.analytic.group": "account.analytic.plan",
+    "hr.contract": "hr.version",
 }
 
 
@@ -382,7 +383,7 @@ def generate_py_model_rename_patch(
     original_text: str,
     context: dict[str, Any],
 ) -> PatchPlan | FixResult:
-    """Remap known renamed Odoo 19 models in _inherit or relational field comodel declarations."""
+    """Remap known renamed Odoo 19 models in _inherit, fields, or expressions."""
     try:
         tree = ast.parse(original_text)
     except Exception as exc:
@@ -394,9 +395,9 @@ def generate_py_model_rename_patch(
             finding_id=finding.id,
         )
 
-    target_stmt: ast.Assign | None = None
+    target_stmt: ast.stmt | None = None
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and node.lineno == finding.start_line:
+        if isinstance(node, ast.stmt) and node.lineno == finding.start_line:
             target_stmt = node
             break
 
@@ -405,7 +406,7 @@ def generate_py_model_rename_patch(
             rule_id=rule.rule_id,
             file_path=finding.file_path,
             status=FixStatus.SKIPPED_STALE,
-            reason=f"No assignment statement found at line {finding.start_line}.",
+            reason=f"No statement found at line {finding.start_line}.",
             finding_id=finding.id,
         )
 
@@ -413,7 +414,7 @@ def generate_py_model_rename_patch(
     target_index = context.get("target_index")
     edits: list[SourceEdit] = []
 
-    for sub in ast.walk(target_stmt.value):
+    for sub in ast.walk(target_stmt):
         if (
             isinstance(sub, ast.Constant)
             and isinstance(sub.value, str)
