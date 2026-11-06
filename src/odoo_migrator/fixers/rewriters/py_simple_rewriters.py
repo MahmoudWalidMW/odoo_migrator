@@ -1198,3 +1198,130 @@ def generate_py_decimal_precision_patch(
         expected_postconditions=("decimal_precision_migrated",),
         required_validators=("python_ast_parse", "rescan_clears_finding"),
     )
+
+
+def generate_py_warning_exception_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Migrate removed Warning exception from odoo.exceptions to UserError."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_import: ast.ImportFrom | ast.Import | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.ImportFrom, ast.Import)) and node.lineno == finding.start_line:
+            target_import = node
+            break
+
+    if target_import is None or target_import.lineno is None or target_import.end_lineno is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No Warning import found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    warning_alias = "Warning"
+    has_user_error = False
+    if isinstance(target_import, ast.ImportFrom):
+        for al in target_import.names:
+            if al.name == "Warning":
+                warning_alias = al.asname or al.name
+            elif (al.asname or al.name) == "UserError":
+                has_user_error = True
+
+    lines = original_text.splitlines(keepends=True)
+    imp_line_start = sum(len(l) for l in lines[: target_import.lineno - 1])
+    imp_line_end = sum(len(l) for l in lines[: target_import.end_lineno])
+    imp_line_text = original_text[imp_line_start:imp_line_end]
+
+    edits: list[SourceEdit] = []
+    warning_is_used = False
+
+    for node in ast.walk(tree):
+        if node is target_import:
+            continue
+        if isinstance(node, ast.Name) and node.id == warning_alias:
+            warning_is_used = True
+            if (
+                node.lineno is not None
+                and node.col_offset is not None
+                and node.end_lineno is not None
+                and node.end_col_offset is not None
+            ):
+                n_start = _ast_pos_to_char_offset(lines, node.lineno, node.col_offset)
+                n_end = _ast_pos_to_char_offset(lines, node.end_lineno, node.end_col_offset)
+                edits.append(
+                    SourceEdit(
+                        start_byte=n_start,
+                        end_byte=n_end,
+                        replacement="UserError",
+                        description=f"Replace {warning_alias} with UserError",
+                    )
+                )
+
+    if isinstance(target_import, ast.ImportFrom):
+        if warning_is_used:
+            if has_user_error:
+                new_imp = re.sub(rf'(,\s*{warning_alias}\b|\b{warning_alias}\s*,\s*)', '', imp_line_text)
+            else:
+                new_imp = re.sub(rf'\b{warning_alias}\b', 'UserError', imp_line_text)
+            edits.append(
+                SourceEdit(
+                    start_byte=imp_line_start,
+                    end_byte=imp_line_end,
+                    replacement=new_imp,
+                    description="Update odoo.exceptions import to UserError",
+                )
+            )
+        else:
+            if len(target_import.names) == 1:
+                edits.append(
+                    SourceEdit(
+                        start_byte=imp_line_start,
+                        end_byte=imp_line_end,
+                        replacement="",
+                        description="Remove unused Warning import",
+                    )
+                )
+            else:
+                new_imp = re.sub(rf'(,\s*{warning_alias}\b|\b{warning_alias}\s*,\s*)', '', imp_line_text)
+                edits.append(
+                    SourceEdit(
+                        start_byte=imp_line_start,
+                        end_byte=imp_line_end,
+                        replacement=new_imp,
+                        description="Remove unused Warning from import",
+                    )
+                )
+    else:
+        edits.append(
+            SourceEdit(
+                start_byte=imp_line_start,
+                end_byte=imp_line_end,
+                replacement="",
+                description="Remove Warning import",
+            )
+        )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("warning_exception_migrated",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )

@@ -38,6 +38,7 @@ from .rewriters.py_simple_rewriters import (
     generate_py_sql_constraints_patch,
     generate_py_api_multi_patch,
     generate_py_decimal_precision_patch,
+    generate_py_warning_exception_patch,
 )
 from .rewriters.view_mode_tree_list import (
     generate_py_act_view_mode_patch,
@@ -88,6 +89,7 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("PY19-IMPORT-OSV-001", generate_py_osv_import_patch)
     registry.register("PY16-DECO-API-MULTI-001", generate_py_api_multi_patch)
     registry.register("PY19-IMPORT-DECIMAL-PRECISION-001", generate_py_decimal_precision_patch)
+    registry.register("PY19-IMPORT-WARNING-EXC-001", generate_py_warning_exception_patch)
     return registry
 
 

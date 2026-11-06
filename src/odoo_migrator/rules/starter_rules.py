@@ -184,6 +184,39 @@ def _eval_decimal_precision_import(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a decimal_precision import.")
 
 
+def _eval_warning_exception_import(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match imports of removed Warning exception from odoo.exceptions."""
+    data = observation.data or {}
+    module = data.get("module") or ""
+    name = data.get("name") or ""
+
+    is_warning = False
+    if observation.kind == "FROM_IMPORT" and module == "odoo.exceptions" and name == "Warning":
+        is_warning = True
+    elif observation.kind == "IMPORT" and module == "odoo.exceptions.Warning":
+        is_warning = True
+
+    if is_warning:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="'Warning' was removed from odoo.exceptions in Odoo 19 (use UserError instead).",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="Import of removed Warning exception from odoo.exceptions.",
+                    details={"module": module, "name": name},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a Warning exception import.")
+
+
 def _eval_field_param_select(
     rule: Any,
     observation: Any,
@@ -1117,6 +1150,32 @@ PY19_DECIMAL_PRECISION_IMPORT = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/py_normal_import.py",),
 )
 
+PY19_WARNING_EXCEPTION_IMPORT = RuleDefinition(
+    rule_id="PY19-IMPORT-WARNING-EXC-001",
+    title="Removed Warning exception import from odoo.exceptions",
+    explanation=(
+        "The 'Warning' exception was removed from odoo.exceptions in Odoo 19. "
+        "Use odoo.exceptions.UserError instead."
+    ),
+    suggestion="Replace Warning with UserError from odoo.exceptions.",
+    observation_kinds=("FROM_IMPORT", "IMPORT"),
+    packs=("common",),
+    from_min=16,
+    from_max=18,
+    to_min=17,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="warning_exception_import",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_warning_exception.py",),
+    negative_fixtures=("tests/fixtures/negative/py_normal_import.py",),
+)
+
 PY16_FIELD_PARAM_SELECT = RuleDefinition(
     rule_id="PY16-FIELD-PARAM-SELECT-001",
     title="Deprecated 'select' parameter in fields.* declaration",
@@ -1750,6 +1809,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY17_ORM_NAME_GET,
     PY19_ORM_SQL_CONSTRAINTS,
     PY19_DECIMAL_PRECISION_IMPORT,
+    PY19_WARNING_EXCEPTION_IMPORT,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -1757,6 +1817,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "route_type_json": _eval_route_type_json,
     "osv_import": _eval_osv_import,
     "decimal_precision_import": _eval_decimal_precision_import,
+    "warning_exception_import": _eval_warning_exception_import,
     "field_param_select": _eval_field_param_select,
     "field_param_states": _eval_field_param_states,
     "tree_view_node": _eval_tree_view_node,
