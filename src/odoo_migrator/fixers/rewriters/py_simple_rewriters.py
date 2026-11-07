@@ -11,6 +11,79 @@ from ..models import FixResult, FixStatus, PatchPlan, SourceEdit, compute_source
 _VALID_PY_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 
+def generate_py_stock_quant_apply_inventory_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Add Odoo 19's optional date argument and forward it to super()."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_UNSAFE,
+                         f"Python AST parse failed: {exc}", finding_id=finding.id)
+
+    target = next(
+        (node for node in ast.walk(tree)
+         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+         and node.name == "_apply_inventory" and node.lineno == finding.start_line),
+        None,
+    )
+    if target is None or len(target.args.posonlyargs) + len(target.args.args) != 1:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_STALE,
+                         "_apply_inventory signature is already migrated or differs from the expected legacy form.",
+                         finding_id=finding.id)
+
+    lines = original_text.splitlines(keepends=True)
+    def_start = _ast_pos_to_char_offset(lines, target.lineno, target.col_offset)
+    def_line_end = sum(len(line) for line in lines[:target.lineno])
+    def_text = original_text[def_start:def_line_end]
+    signature = re.search(r"def\s+_apply_inventory\s*\(\s*self\s*\)\s*:", def_text)
+    if not signature:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Could not identify the legacy _apply_inventory signature.", finding_id=finding.id)
+
+    edits = [SourceEdit(
+        start_byte=def_start + signature.start(),
+        end_byte=def_start + signature.end(),
+        replacement="def _apply_inventory(self, date=None):",
+        description="Accept Odoo 19's optional inventory date",
+    )]
+    super_call = next(
+        (node for node in ast.walk(target)
+         if isinstance(node, ast.Call)
+         and isinstance(node.func, ast.Attribute)
+         and node.func.attr == "_apply_inventory"
+         and not node.args and not node.keywords),
+        None,
+    )
+    if super_call is None or super_call.end_col_offset is None or super_call.col_offset is None:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Could not identify the super()._apply_inventory() call.", finding_id=finding.id)
+    call_start = _ast_pos_to_char_offset(lines, super_call.lineno, super_call.col_offset)
+    call_end = _ast_pos_to_char_offset(lines, super_call.end_lineno, super_call.end_col_offset)
+    call_text = original_text[call_start:call_end]
+    if not call_text.endswith("()"):
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Unexpected super()._apply_inventory() call shape.", finding_id=finding.id)
+    edits.append(SourceEdit(
+        start_byte=call_end - 2,
+        end_byte=call_end,
+        replacement="(date)",
+        description="Forward inventory date to the Odoo 19 implementation",
+    ))
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("stock_quant_inventory_signature_updated",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
 def _ast_pos_to_char_offset(lines: list[str], lineno: int, col_offset: int) -> int:
     line_start = sum(len(line) for line in lines[:lineno - 1])
     char_col = len(lines[lineno - 1].encode("utf-8")[:col_offset].decode("utf-8"))

@@ -509,6 +509,23 @@ def _eval_method_override_signature(
     )
 
 
+def _eval_stock_quant_apply_inventory_signature(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Detect the Odoo 19 stock.quant inventory date parameter drift."""
+    if observation.kind != "FUNCTION":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a function observation.")
+    obs_context = observation.context or {}
+    if obs_context.get("model_name") != "stock.quant":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a stock.quant method.")
+    if (observation.data or {}).get("name") != "_apply_inventory":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not _apply_inventory.")
+    return _eval_method_override_signature(rule, observation, target_index, context)
+
+
 REMOVED_OR_MOVED_METHODS: dict[str, str] = {
     "_attendance_action_change": "Review the Odoo 19 attendance action API.",
     "_prepare_reconciliation_single_partial": "Review the reconciliation API replacement.",
@@ -2803,6 +2820,32 @@ PY19_METHOD_OVERRIDE_SIGNATURE = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
+PY19_STOCK_QUANT_APPLY_INVENTORY = RuleDefinition(
+    rule_id="PY19-STOCK-QUANT-APPLY-INVENTORY-001",
+    title="Update stock.quant inventory apply signature",
+    explanation=(
+        "Odoo 19 passes an optional date to stock.quant._apply_inventory(). "
+        "A legacy override without that parameter raises TypeError at runtime."
+    ),
+    suggestion="Add date=None to the override and pass date through to super().",
+    observation_kinds=("FUNCTION",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="stock_quant_apply_inventory_signature",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_method_signature_drift.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
 PY19_DIRECT_RENAMED_FIELD_ACCESS = RuleDefinition(
     rule_id="PY19-DIRECT-RENAMED-FIELD-001",
     title="Direct access to a renamed Odoo 19 core field",
@@ -3800,6 +3843,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_PAYSLIP_CONTRACT_ID,
     PY19_EMPLOYEE_CONTRACT_ID,
     PY19_METHOD_OVERRIDE_SIGNATURE,
+    PY19_STOCK_QUANT_APPLY_INVENTORY,
     PY19_DIRECT_RENAMED_FIELD_ACCESS,
     PY19_AMBIGUOUS_RENAMED_FIELD,
     PY19_SQL_SCHEMA_REFERENCE,
@@ -3822,6 +3866,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "payslip_contract_id": _eval_payslip_contract_id,
     "employee_contract_id": _eval_employee_contract_id,
     "method_override_signature": _eval_method_override_signature,
+    "stock_quant_apply_inventory_signature": _eval_stock_quant_apply_inventory_signature,
     "direct_renamed_field_access": _eval_direct_renamed_field_access,
     "ambiguous_renamed_field": _eval_ambiguous_renamed_field,
     "sql_schema_reference": _eval_sql_schema_reference,

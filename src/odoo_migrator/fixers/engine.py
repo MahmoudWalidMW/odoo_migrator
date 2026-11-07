@@ -47,6 +47,7 @@ from .rewriters.py_simple_rewriters import (
     generate_py_renamed_field_path_patch,
     generate_py_stock_move_line_qty_patch,
     generate_py_purchase_order_line_uom_patch,
+    generate_py_stock_quant_apply_inventory_patch,
 )
 from .rewriters.view_mode_tree_list import (
     generate_py_act_view_mode_patch,
@@ -114,6 +115,7 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("PY19-API-DEPENDS-RENAMED-PATH-001", generate_py_renamed_field_path_patch)
     registry.register("PY17-STOCK-MOVE-LINE-QTY-DONE-001", generate_py_stock_move_line_qty_patch)
     registry.register("PY19-PURCHASE-ORDER-LINE-UOM-001", generate_py_purchase_order_line_uom_patch)
+    registry.register("PY19-STOCK-QUANT-APPLY-INVENTORY-001", generate_py_stock_quant_apply_inventory_patch)
     return registry
 
 

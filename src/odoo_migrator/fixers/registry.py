@@ -42,6 +42,7 @@ SAFE_FIX_ALLOWLIST: frozenset[str] = frozenset({
     "PY19-API-DEPENDS-RENAMED-PATH-001",
     "PY17-STOCK-MOVE-LINE-QTY-DONE-001",
     "PY19-PURCHASE-ORDER-LINE-UOM-001",
+    "PY19-STOCK-QUANT-APPLY-INVENTORY-001",
 })
 
 FixerFn = Callable[[Finding, RuleDefinition, str, dict[str, Any]], PatchPlan | FixResult]
