@@ -1465,3 +1465,203 @@ def generate_py_stock_valuation_layer_patch(
         required_validators=("python_ast_parse", "rescan_clears_finding"),
     )
 
+
+MOVED_TOOLS_SYMBOLS: frozenset[str] = frozenset({
+    "email_re",
+    "email_escape_char",
+    "email_split_tuples",
+    "email_addr_escapes_re",
+    "mail_header_msgid_re",
+})
+
+
+def generate_py_tools_email_re_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Migrate removed email_re (and unexported mail regexes) from odoo.tools to odoo.tools.mail or remove if unused."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+
+    # 1. Check for ImportFrom (e.g. from odoo.tools import email_re)
+    target_import: ast.ImportFrom | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "odoo.tools":
+            start = node.lineno
+            end = node.end_lineno or node.lineno
+            if start <= finding.start_line <= end and any(al.name in MOVED_TOOLS_SYMBOLS for al in node.names):
+                target_import = node
+                break
+
+    if target_import is not None and target_import.lineno is not None and target_import.end_lineno is not None:
+        target_aliases = {
+            al.name: (al.asname or al.name)
+            for al in target_import.names
+            if al.name in MOVED_TOOLS_SYMBOLS
+        }
+
+        # Check if any target alias is used in the module outside the target import
+        used_syms: set[str] = set()
+        for node in ast.walk(tree):
+            if node is target_import:
+                continue
+            if isinstance(node, ast.Name):
+                node_line = node.lineno or 0
+                if target_import.lineno <= node_line <= target_import.end_lineno:
+                    continue
+                for sym_name, alias_name in target_aliases.items():
+                    if node.id == alias_name:
+                        used_syms.add(sym_name)
+
+        imp_line_start = sum(len(l) for l in lines[: target_import.lineno - 1])
+        imp_line_end = sum(len(l) for l in lines[: target_import.end_lineno])
+        imp_text = original_text[imp_line_start:imp_line_end]
+        first_line = lines[target_import.lineno - 1]
+        indent = first_line[: len(first_line) - len(first_line.lstrip(" \t"))]
+
+        edits: list[SourceEdit] = []
+
+        if len(target_import.names) == len(target_aliases):
+            if not used_syms:
+                edits.append(
+                    SourceEdit(
+                        start_byte=imp_line_start,
+                        end_byte=imp_line_end,
+                        replacement="",
+                        description="Remove unused deprecated odoo.tools import",
+                    )
+                )
+            else:
+                new_import_parts = []
+                for al in target_import.names:
+                    if al.name in used_syms:
+                        if al.asname:
+                            new_import_parts.append(f"{al.name} as {al.asname}")
+                        else:
+                            new_import_parts.append(al.name)
+                replacement = f"{indent}from odoo.tools.mail import {', '.join(new_import_parts)}\n"
+                edits.append(
+                    SourceEdit(
+                        start_byte=imp_line_start,
+                        end_byte=imp_line_end,
+                        replacement=replacement,
+                        description="Migrate import from odoo.tools to odoo.tools.mail",
+                    )
+                )
+        else:
+            def _remove_symbols(text: str, sym_names: set[str]) -> str:
+                res = text
+                text_lines = res.splitlines(keepends=True)
+                if len(text_lines) > 1:
+                    filtered = []
+                    for line in text_lines:
+                        clean = re.sub(r"#.*$", "", line).strip()
+                        matched = False
+                        for sym in sym_names:
+                            if re.fullmatch(rf"{sym}(\s+as\s+\w+)?\s*,?", clean):
+                                matched = True
+                                break
+                        if not matched:
+                            filtered.append(line)
+                    candidate = "".join(filtered)
+                    try:
+                        ast.parse(candidate)
+                        res = candidate
+                    except Exception:
+                        pass
+                for sym in sym_names:
+                    pattern = rf"(\s*,\s*{sym}(\s+as\s+\w+)?\b|\b{sym}(\s+as\s+\w+)?\s*,\s*)"
+                    res = re.sub(pattern, "", res)
+                return res
+
+            new_imp = _remove_symbols(imp_text, set(target_aliases.keys()))
+
+            if used_syms:
+                mail_parts = []
+                for sym in sorted(used_syms):
+                    alias = target_aliases[sym]
+                    if alias != sym:
+                        mail_parts.append(f"{sym} as {alias}")
+                    else:
+                        mail_parts.append(sym)
+                new_imp = f"{indent}from odoo.tools.mail import {', '.join(mail_parts)}\n" + new_imp
+
+            edits.append(
+                SourceEdit(
+                    start_byte=imp_line_start,
+                    end_byte=imp_line_end,
+                    replacement=new_imp,
+                    description="Remove unexported symbol from odoo.tools import and import from odoo.tools.mail if used",
+                )
+            )
+
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=tuple(edits),
+            expected_postconditions=("tools_email_re_migrated",),
+            required_validators=("python_ast_parse", "rescan_clears_finding"),
+        )
+
+    # 2. Check for Attribute access (e.g. tools.email_re or odoo.tools.email_re)
+    target_attr: ast.Attribute | None = None
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr in MOVED_TOOLS_SYMBOLS
+            and node.lineno == finding.start_line
+        ):
+            target_attr = node
+            break
+
+    if (
+        target_attr is not None
+        and target_attr.lineno is not None
+        and target_attr.col_offset is not None
+        and target_attr.end_lineno is not None
+        and target_attr.end_col_offset is not None
+    ):
+        start_char = _ast_pos_to_char_offset(lines, target_attr.lineno, target_attr.col_offset)
+        end_char = _ast_pos_to_char_offset(lines, target_attr.end_lineno, target_attr.end_col_offset)
+        raw_expr = original_text[start_char:end_char]
+        if raw_expr in ("tools.email_re", "odoo.tools.email_re"):
+            replacement = raw_expr.replace(f".{target_attr.attr}", f".mail.{target_attr.attr}")
+            edit = SourceEdit(
+                start_byte=start_char,
+                end_byte=end_char,
+                replacement=replacement,
+                description=f"Replace '{raw_expr}' with '{replacement}'",
+            )
+            return PatchPlan(
+                finding_id=finding.id,
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                source_digest=compute_source_digest(original_text),
+                edits=(edit,),
+                expected_postconditions=("tools_email_re_migrated",),
+                required_validators=("python_ast_parse", "rescan_clears_finding"),
+            )
+
+    return FixResult(
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        status=FixStatus.SKIPPED_STALE,
+        reason=f"No odoo.tools import or attribute access found at line {finding.start_line}.",
+        finding_id=finding.id,
+    )
+
+

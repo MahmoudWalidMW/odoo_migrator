@@ -39,6 +39,7 @@ from .rewriters.py_simple_rewriters import (
     generate_py_api_multi_patch,
     generate_py_decimal_precision_patch,
     generate_py_warning_exception_patch,
+    generate_py_tools_email_re_patch,
     generate_py_stock_valuation_layer_patch,
 )
 from .rewriters.view_mode_tree_list import (
@@ -94,6 +95,7 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("PY16-DECO-API-MULTI-001", generate_py_api_multi_patch)
     registry.register("PY19-IMPORT-DECIMAL-PRECISION-001", generate_py_decimal_precision_patch)
     registry.register("PY19-IMPORT-WARNING-EXC-001", generate_py_warning_exception_patch)
+    registry.register("PY19-IMPORT-TOOLS-EMAIL-RE-001", generate_py_tools_email_re_patch)
     registry.register("PY19-MODEL-STOCK-VALUATION-LAYER-001", generate_py_stock_valuation_layer_patch)
     registry.register("XML19-VIEW-STOCK-VALUATION-LAYER-001", generate_xml_stock_valuation_layer_patch)
     registry.register("XML19-VIEW-MODEL-RENAMED-001", generate_xml_view_model_patch)

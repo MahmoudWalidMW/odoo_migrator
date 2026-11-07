@@ -217,6 +217,57 @@ def _eval_warning_exception_import(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a Warning exception import.")
 
 
+def _eval_tools_email_re_import(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match imports of symbols no longer exported from odoo.tools in Odoo 19 (e.g. email_re)."""
+    data = observation.data or {}
+    module = data.get("module") or ""
+    name = data.get("name") or ""
+
+    MOVED_SYMBOLS = {
+        "email_re",
+        "email_escape_char",
+        "email_split_tuples",
+        "email_addr_escapes_re",
+        "mail_header_msgid_re",
+    }
+
+    if observation.kind == "FROM_IMPORT" and module == "odoo.tools" and name in MOVED_SYMBOLS:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"'{name}' is no longer exported directly from 'odoo.tools' in Odoo 19 (import from 'odoo.tools.mail' instead).",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"Import of unexported '{name}' from odoo.tools.",
+                    details={"module": module, "name": name},
+                ),
+            ),
+        )
+    if observation.kind == "ATTRIBUTE_ACCESS":
+        base = data.get("base") or ""
+        attr = data.get("attribute") or ""
+        if attr in MOVED_SYMBOLS and base in ("tools", "odoo.tools"):
+            return RuleEvaluationResult(
+                state=EvaluationState.MATCH,
+                reason=f"'{attr}' is no longer accessible on '{base}' in Odoo 19 (use 'odoo.tools.mail.{attr}' instead).",
+                evidence=(
+                    EvidenceResolution(
+                        state=EvidenceState.SATISFIED,
+                        requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                        reason=f"Attribute access of '{attr}' on '{base}'.",
+                        details={"base": base, "attribute": attr},
+                    ),
+                ),
+            )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an unexported odoo.tools import.")
+
+
 def _eval_stock_valuation_layer_model(
     rule: Any,
     observation: Any,
@@ -1365,6 +1416,34 @@ PY19_WARNING_EXCEPTION_IMPORT = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/py_normal_import.py",),
 )
 
+PY19_TOOLS_EMAIL_RE_IMPORT = RuleDefinition(
+    rule_id="PY19-IMPORT-TOOLS-EMAIL-RE-001",
+    title="Removed email_re from odoo.tools in Odoo 19",
+    explanation=(
+        "In Odoo 19 (and 18), 'email_re' is no longer exported directly from 'odoo.tools' "
+        "due to __all__ restrictions in odoo.tools.mail. Importing 'email_re' from 'odoo.tools' "
+        "raises 'ImportError: cannot import name email_re from odoo.tools'. "
+        "It must be imported from 'odoo.tools.mail' or removed if unused."
+    ),
+    suggestion="Import 'email_re' from 'odoo.tools.mail' instead or remove the unused import.",
+    observation_kinds=("FROM_IMPORT", "ATTRIBUTE_ACCESS"),
+    packs=("common",),
+    from_min=16,
+    from_max=18,
+    to_min=17,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="tools_email_re_import",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_tools_email_re.py",),
+    negative_fixtures=("tests/fixtures/negative/py_normal_import.py",),
+)
+
 PY19_MODEL_STOCK_VALUATION_LAYER = RuleDefinition(
     rule_id="PY19-MODEL-STOCK-VALUATION-LAYER-001",
     title="Removed 'stock.valuation.layer' model inheritance in Odoo 19",
@@ -2134,6 +2213,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_ORM_SQL_CONSTRAINTS,
     PY19_DECIMAL_PRECISION_IMPORT,
     PY19_WARNING_EXCEPTION_IMPORT,
+    PY19_TOOLS_EMAIL_RE_IMPORT,
     PY19_MODEL_STOCK_VALUATION_LAYER,
     XML19_VIEW_STOCK_VALUATION_LAYER,
     PY19_BEHAVIOR_STOCK_VALUATION_LAYER,
@@ -2147,6 +2227,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "osv_import": _eval_osv_import,
     "decimal_precision_import": _eval_decimal_precision_import,
     "warning_exception_import": _eval_warning_exception_import,
+    "tools_email_re_import": _eval_tools_email_re_import,
     "stock_valuation_layer_model": _eval_stock_valuation_layer_model,
     "stock_valuation_layer_view": _eval_stock_valuation_layer_view,
     "neutralized_stock_valuation_layer": _eval_neutralized_stock_valuation_layer,
