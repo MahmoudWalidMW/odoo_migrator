@@ -781,6 +781,15 @@ def resolve_target_xmlid_absent_certain(
                 reason=f"XMLID '{xmlid}' is confirmed absent from custom module '{module_name}'.",
                 target_context={"xmlid": xmlid, "module": module_name, "absent": True},
             )
+        if not target_index.has_module(module_name):
+            mod_cov = target_index.check_module_coverage()
+            if mod_cov is IndexCoverage.COMPLETE_FOR_QUERY:
+                return EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement="target_xmlid_absent_certain",
+                    reason=f"Module '{module_name}' is confirmed absent from complete target index.",
+                    target_context={"xmlid": xmlid, "module": module_name, "absent": True},
+                )
         coverage = target_index.check_module_xml_coverage(module_name)
         if coverage is not IndexCoverage.COMPLETE_FOR_QUERY:
             return EvidenceResolution(
@@ -864,6 +873,15 @@ def resolve_direct_parent_view_available(
         )
     if "." in parent_xmlid:
         module_name = parent_xmlid.split(".", 1)[0]
+        if not target_index.has_module(module_name):
+            mod_cov = target_index.check_module_coverage()
+            if mod_cov is IndexCoverage.COMPLETE_FOR_QUERY:
+                return EvidenceResolution(
+                    state=EvidenceState.UNSATISFIED,
+                    requirement="direct_parent_view_available",
+                    reason=f"Module '{module_name}' is confirmed absent from complete target index.",
+                    details={"module": module_name},
+                )
         coverage = target_index.check_module_xml_coverage(module_name)
         if coverage is IndexCoverage.COMPLETE_FOR_QUERY:
             return EvidenceResolution(

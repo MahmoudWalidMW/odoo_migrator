@@ -376,6 +376,10 @@ KNOWN_ODOO19_MODEL_RENAMES: dict[str, str] = {
     "hr.contract": "hr.version",
 }
 
+KNOWN_ODOO19_RELATED_RENAMES: dict[str, str] = {
+    "employee_id.contract_id": "employee_id.version_id",
+}
+
 
 def generate_py_model_rename_patch(
     finding: Finding,
@@ -438,6 +442,29 @@ def generate_py_model_rename_patch(
                     end_byte=end_char,
                     replacement=f"{quote}{new_model}{quote}",
                     description=f"Remap model '{old_model}' to Odoo 19 '{new_model}'",
+                )
+            )
+        elif (
+            isinstance(sub, ast.Constant)
+            and isinstance(sub.value, str)
+            and sub.value in KNOWN_ODOO19_RELATED_RENAMES
+            and sub.lineno is not None
+            and sub.col_offset is not None
+            and sub.end_lineno is not None
+            and sub.end_col_offset is not None
+        ):
+            old_rel = sub.value
+            new_rel = KNOWN_ODOO19_RELATED_RENAMES[old_rel]
+            start_char = _ast_pos_to_char_offset(lines, sub.lineno, sub.col_offset)
+            end_char = _ast_pos_to_char_offset(lines, sub.end_lineno, sub.end_col_offset)
+            raw_lit = original_text[start_char:end_char]
+            quote = "'" if raw_lit.startswith("'") else '"'
+            edits.append(
+                SourceEdit(
+                    start_byte=start_char,
+                    end_byte=end_char,
+                    replacement=f"{quote}{new_rel}{quote}",
+                    description=f"Remap related field path '{old_rel}' to '{new_rel}'",
                 )
             )
 

@@ -372,7 +372,15 @@ def _eval_xml_record_ref_remap(
                 matched_refs.append((g, _KNOWN_XML_REF_REMAPS[g]))
     if matched_refs:
         old_ref, new_ref = matched_refs[0]
-        can_auto_remap = target_index is None or target_index.has_xmlid(new_ref)
+        can_auto_remap = (
+            target_index is None
+            or target_index.has_xmlid(new_ref)
+            or (
+                "." in new_ref
+                and new_ref.split(".", 1)[-1].startswith("model_")
+                and target_index.has_model(new_ref.split(".", 1)[-1][len("model_"):].replace("_", "."))
+            )
+        )
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason=f"XML reference '{old_ref}' was renamed or moved to '{new_ref}' in Odoo 19.",
@@ -736,7 +744,7 @@ def _eval_view_inherit_missing(
     if res.state is EvidenceState.SATISFIED:
         from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _KNOWN_VIEW_INHERIT_REMAPS
         mapped_view = _KNOWN_VIEW_INHERIT_REMAPS.get(parent_xmlid)
-        can_auto_remap = bool(mapped_view and target_index is not None and target_index.has_xmlid(mapped_view))
+        can_auto_remap = bool(mapped_view and (target_index is None or target_index.has_xmlid(mapped_view)))
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason=f"Inherited view references missing parent XML ID '{parent_xmlid}'.",

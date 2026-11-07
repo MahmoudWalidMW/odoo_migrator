@@ -57,11 +57,7 @@ def build_project_context(
         data = getattr(obs, "data", {}) or {}
         ctx = getattr(obs, "context", {}) or {}
 
-        if kind == "CLASS":
-            model_name = ctx.get("model_name")
-            if isinstance(model_name, str) and model_name:
-                project_models.add(model_name)
-        elif kind == "MODEL_DECLARATION" and data.get("attribute") in ("_name", "_inherit"):
+        if kind == "MODEL_DECLARATION" and data.get("attribute") == "_name":
             val = data.get("value")
             if isinstance(val, str) and val:
                 project_models.add(val)
