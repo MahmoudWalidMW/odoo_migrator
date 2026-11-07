@@ -135,6 +135,7 @@ def test_console_report_rendering():
 
     out = render_console_report(report)
     assert "Odoo Migration Analysis (v16 -> v19)" in out
-    assert "CONFIRMED BLOCKERS" in out
-    assert "SAFE FIXES AVAILABLE" in out
+    assert "Confirmed migration blockers" in out
+    assert "Auto-fix candidates" in out
+    assert "Manual review or unsupported fix" in out
     assert "f-blk-conf" in out or "RULE-BLK-01" in out

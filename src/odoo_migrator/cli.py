@@ -571,10 +571,20 @@ def _run_operation(command: str, args: argparse.Namespace) -> int:
         )
         table.add_column("Metric", style="bold")
         table.add_column("Count", justify="right")
-        for key, label in (("findings_detected", "Findings detected"), ("patches_proposed", "Patches proposed"),
+        propose_mode = bool(getattr(args, "propose", False))
+        detected_label = "Findings analyzed"
+        proposed_label = "Automatic patches proposed" if propose_mode else "Automatic patches generated"
+        files_label = "Files that would change" if propose_mode else "Files modified"
+        for key, label in (("findings_detected", detected_label), ("patches_proposed", proposed_label),
                            ("patches_applied", "Patches applied"), ("patches_validated", "Patches validated"),
-                           ("patches_rejected", "Patches rejected"), ("files_modified_count", "Files modified")):
+                           ("patches_rejected", "Patches rejected"), ("files_modified_count", files_label)):
             table.add_row(label, str(result["accounting"][key]))
+        if propose_mode:
+            skipped_after_check = sum(
+                item.get("status") in {"skipped_stale", "skipped_ambiguous", "skipped_already_fixed"}
+                for item in result.get("results", [])
+            )
+            table.add_row("Skipped candidates", str(skipped_after_check))
         console.print(table)
     elif command == "doctor":
         table = Table(

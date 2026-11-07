@@ -17,9 +17,10 @@ from odoo_migrator.domain.finding import Finding
 
 def classify_finding_group(f: Finding) -> str:
     """
-    Classify an active finding into exactly one of the 9 canonical report groups.
-    Precedence enforces that CONFIRMED BLOCKERS strictly dominates SAFE FIXES AVAILABLE,
-    and non-runtime scopes are isolated first.
+    Classify an active finding into one legacy risk/scope group.
+
+    Automatic-fix availability is reported as an independent facet by
+    :func:`has_safe_automatic_fix`; it must not be inferred from this group.
     """
     # 1. TEST-ONLY
     if f.scope == Scope.TEST:
@@ -60,6 +61,19 @@ def classify_finding_group(f: Finding) -> str:
 
     # 9. LOW-CONFIDENCE
     return "low_confidence"
+
+
+def has_safe_automatic_fix(f: Finding) -> bool:
+    """Return whether a finding has an allowlisted mechanical automatic fixer.
+
+    This is intentionally a separate facet from the risk group.  A finding can
+    be a confirmed blocker *and* have a safe mechanical codemod; neither fact
+    should hide the other in the report.
+    """
+    if f.fix_policy is not FixPolicy.SAFE_AUTO or f.fix_risk is not FixRisk.MECHANICAL:
+        return False
+    from odoo_migrator.fixers.registry import SAFE_FIX_ALLOWLIST
+    return f.rule_id in SAFE_FIX_ALLOWLIST
 
 
 @dataclass

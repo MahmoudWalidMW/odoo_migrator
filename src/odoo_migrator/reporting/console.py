@@ -6,7 +6,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from odoo_migrator.domain.enums import FindingStatus
-from odoo_migrator.domain.report import MigrationReport
+from odoo_migrator.domain.report import MigrationReport, has_safe_automatic_fix
 
 
 def render_console_report(
@@ -15,7 +15,8 @@ def render_console_report(
     show_waived: bool = False,
 ) -> str:
     """
-    Render a human-readable, deterministic console report grouped into the 9 canonical categories.
+    Render a human-readable deterministic report with separate risk and
+    remediation summaries.
     """
     report.sort_findings()
     summary = report.compute_summary()
@@ -101,9 +102,12 @@ def render_console_report(
             msg = diag.get("message", "")
             output_console.print(f"  - [{code}] {msg}")
 
-    # 3. 9-Group Summary Table (displayed at the very end for immediate visibility)
+    # 3. Clear, non-overlapping risk and remediation summaries.  Risk groups
+    # are mutually exclusive; fixability is an independent facet and is shown
+    # separately so a blocker with an automatic fixer is not misleadingly
+    # reported as having no safe fix.
     summary_table = Table(
-        title="Migration Summary",
+        title="Migration Risk Summary",
         show_header=True,
         header_style="bold cyan",
         border_style="dim",
@@ -119,39 +123,54 @@ def render_console_report(
     demo_only = summary.get("demo_only", 0)
     vendor = summary.get("vendor_description", 0)
     low_conf = summary.get("low_confidence", 0)
-    safe_fixes = summary.get("safe_fixes_available", 0)
     total_active = summary.get("total_active", 0)
+    active_findings = [f for f in report.findings if f.status != FindingStatus.WAIVED]
+    safe_auto_fix_candidates = sum(has_safe_automatic_fix(f) for f in active_findings)
 
     summary_table.add_row(
-        "CONFIRMED BLOCKERS",
+        "Confirmed migration blockers",
         f"[bold red]{blockers}[/bold red]" if blockers else "0",
     )
     summary_table.add_row(
-        "HIGH-CONFIDENCE REVIEW",
+        "High-confidence review",
         f"[yellow]{high_conf}[/yellow]" if high_conf else "0",
     )
     summary_table.add_row(
-        "BEHAVIOR / SECURITY REVIEW",
+        "Behavior or security review",
         f"[yellow]{behavior}[/yellow]" if behavior else "0",
     )
-    summary_table.add_row("DEPRECATIONS", str(deprecations))
-    summary_table.add_row("TEST-ONLY", str(test_only))
-    summary_table.add_row("DEMO-ONLY", str(demo_only))
-    summary_table.add_row("VENDOR / DESCRIPTION", str(vendor))
-    summary_table.add_row("LOW-CONFIDENCE", str(low_conf))
+    summary_table.add_row("Deprecated API or behavior", str(deprecations))
+    summary_table.add_row("Test-only findings", str(test_only))
+    summary_table.add_row("Demo-only findings", str(demo_only))
+    summary_table.add_row("Vendor/generated findings", str(vendor))
+    summary_table.add_row("Low-confidence findings", str(low_conf))
     summary_table.add_row(
-        "SAFE FIXES AVAILABLE",
-        f"[bold green]{safe_fixes}[/bold green]" if safe_fixes else "0",
-    )
-    summary_table.add_row(
-        "TOTAL ACTIVE FINDINGS",
+        "Total active findings",
         f"[bold]{total_active}[/bold]",
         style="bold underline",
     )
 
     if summary.get("total_waived", 0) > 0:
-        summary_table.add_row("WAIVED FINDINGS", str(summary.get("total_waived", 0)), style="yellow")
+        summary_table.add_row("Waived findings", str(summary.get("total_waived", 0)), style="yellow")
 
     output_console.print(summary_table)
+
+    remediation_table = Table(
+        title="Remediation Summary",
+        show_header=True,
+        header_style="bold green",
+        border_style="dim",
+    )
+    remediation_table.add_column("Remediation status")
+    remediation_table.add_column("Count", justify="right")
+    remediation_table.add_row(
+        "Auto-fix candidates",
+        f"[bold green]{safe_auto_fix_candidates}[/bold green]",
+    )
+    remediation_table.add_row(
+        "Manual review or unsupported fix",
+        str(total_active - safe_auto_fix_candidates),
+    )
+    output_console.print(remediation_table)
 
     return string_io.getvalue()

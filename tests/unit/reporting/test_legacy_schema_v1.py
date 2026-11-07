@@ -37,6 +37,6 @@ def test_load_legacy_schema_v1_fixture():
 
     # Renders to console without errors
     text = render_console_report(report)
-    assert "CONFIRMED BLOCKERS" in text
-    assert "BEHAVIOR / SECURITY REVIEW" in text
-    assert "TOTAL ACTIVE FINDINGS" in text
+    assert "Confirmed migration blockers" in text
+    assert "Behavior or security review" in text
+    assert "Total active findings" in text
