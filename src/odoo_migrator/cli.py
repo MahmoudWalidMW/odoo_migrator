@@ -580,11 +580,7 @@ def _run_operation(command: str, args: argparse.Namespace) -> int:
                            ("patches_rejected", "Patches rejected"), ("files_modified_count", files_label)):
             table.add_row(label, str(result["accounting"][key]))
         if propose_mode:
-            skipped_after_check = sum(
-                item.get("status") in {"skipped_stale", "skipped_ambiguous", "skipped_already_fixed"}
-                for item in result.get("results", [])
-            )
-            table.add_row("Skipped candidates", str(skipped_after_check))
+            table.add_row("Skipped candidates", str(result["accounting"].get("skipped_candidates", 0)))
         console.print(table)
     elif command == "doctor":
         table = Table(

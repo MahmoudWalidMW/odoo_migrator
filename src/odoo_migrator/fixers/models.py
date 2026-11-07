@@ -130,6 +130,7 @@ class FixAccounting:
     patches_applied: int = 0
     patches_validated: int = 0
     patches_rejected: int = 0
+    skipped_candidates: int = 0
     files_modified: set[str] = field(default_factory=set)
 
     def record(self, result: FixResult) -> None:
@@ -152,6 +153,7 @@ class FixAccounting:
             "patches_applied": self.patches_applied,
             "patches_validated": self.patches_validated,
             "patches_rejected": self.patches_rejected,
+            "skipped_candidates": self.skipped_candidates,
             "files_modified_count": self.files_modified_count,
             "files_modified": sorted(self.files_modified),
         }

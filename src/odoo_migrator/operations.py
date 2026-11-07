@@ -13,10 +13,11 @@ from .analysis import run_migration_scan, build_project_context, resolve_configu
 from .baseline import apply_baseline, create_baseline, load_and_validate_baseline
 from .config import load_config, merge_cli_overrides
 from .discovery.addons import discover_addons
-from .domain.enums import Confidence, FindingStatus, Impact
+from .domain.enums import Confidence, FindingStatus, Impact, FixPolicy, FixRisk
 from .domain.report import MigrationReport
 from .doctor import run_doctor
 from .fixers import FixEngine, FixStatus
+from .fixers.registry import SAFE_FIX_ALLOWLIST
 from .fixers.models import FixAccounting, FixResult, compute_source_digest
 from .fixers.atomic import atomic_write_text
 from .fixers.git import check_git_clean, _is_readonly_reference_tree
@@ -155,6 +156,17 @@ def fix_operation(cfg, options):
     else:
         accounting.patches_proposed = sum(r.status == FixStatus.APPLIED for r in results)
         accounting.patches_validated = accounting.patches_proposed
+        candidate_ids = {
+            f.id for f in findings
+            if f.fix_policy is FixPolicy.SAFE_AUTO
+            and f.fix_risk is FixRisk.MECHANICAL
+            and f.rule_id in SAFE_FIX_ALLOWLIST
+        }
+        accounting.skipped_candidates = sum(
+            r.finding_id in candidate_ids
+            and r.status in (FixStatus.SKIPPED_STALE, FixStatus.SKIPPED_AMBIGUOUS, FixStatus.SKIPPED_ALREADY_FIXED)
+            for r in results
+        )
     failed = any(r.status in (FixStatus.FAILED_WRITE, FixStatus.FAILED_VALIDATION) for r in results)
     return {"exit_code": 4 if failed else 0, "results": [r.to_dict() for r in results],
             "accounting": accounting.to_dict(), "diffs": diffs}
