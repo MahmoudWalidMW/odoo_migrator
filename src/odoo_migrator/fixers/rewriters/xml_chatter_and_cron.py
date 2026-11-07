@@ -491,6 +491,8 @@ def _candidate_xpath_replacements(expr: str, parent_xmlid: str) -> list[tuple[st
     _VIEW_FIELD_RENAMES = (
         ("ref", "memo", "account."),
         ("group_id", "plan_id", "analytic."),
+        ("qty_done", "quantity", "stock."),
+        ("contract_id", "version_id", "hr_payroll."),
     )
     for old_fname, new_fname, view_prefix in _VIEW_FIELD_RENAMES:
         if parent_xmlid.startswith(view_prefix) and (
@@ -1069,6 +1071,29 @@ def generate_xml_uom_category_field_patch(
                 expected_postconditions=("product_uom_category_id_field_removed",),
                 required_validators=("strict_xml_parse", "rescan_clears_finding"),
             )
+        else:
+            # Handle multi-line <field ... /> tags
+            start_idx = line_idx
+            while start_idx >= 0 and "<field" not in lines[start_idx]:
+                start_idx -= 1
+            if start_idx >= 0 and "product_uom_category_id" in "".join(lines[start_idx : line_idx + 1]):
+                start_char = sum(len(line) for line in lines[:start_idx])
+                end_char = sum(len(line) for line in lines[: line_idx + 1])
+                edit = SourceEdit(
+                    start_byte=start_char,
+                    end_byte=end_char,
+                    replacement="",
+                    description="Remove obsolete multi-line <field name='product_uom_category_id'/> element",
+                )
+                return PatchPlan(
+                    finding_id=finding.id,
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    source_digest=compute_source_digest(original_text),
+                    edits=(edit,),
+                    expected_postconditions=("product_uom_category_id_field_removed",),
+                    required_validators=("strict_xml_parse", "rescan_clears_finding"),
+                )
 
     # Case 2: domain="[('category_id', ...)]" on a field tag
     if "category_id" in domain_val:

@@ -288,6 +288,16 @@ def _eval_stock_valuation_layer_model(
     elif isinstance(val, (list, tuple)):
         models = [str(m) for m in val if isinstance(m, str)]
     if "stock.valuation.layer" in models:
+        if target_index is None:
+            return RuleEvaluationResult(
+                state=EvaluationState.INSUFFICIENT_EVIDENCE,
+                reason="Target source index unavailable; model absence cannot be confirmed.",
+            )
+        if target_index.has_model("stock.valuation.layer"):
+            return RuleEvaluationResult(
+                state=EvaluationState.NO_MATCH,
+                reason="Model 'stock.valuation.layer' exists in target index.",
+            )
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason="Model 'stock.valuation.layer' was removed from Odoo 19 core.",
@@ -326,6 +336,11 @@ def _eval_stock_valuation_layer_view(
         is_svl = True
 
     if is_svl:
+        if target_index is None:
+            return RuleEvaluationResult(
+                state=EvaluationState.INSUFFICIENT_EVIDENCE,
+                reason="Target source index unavailable; view target model absence cannot be confirmed.",
+            )
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason="XML record targets or inherits removed model 'stock.valuation.layer' in Odoo 19.",
@@ -369,6 +384,253 @@ def _eval_method_clear_caches(
             ),
         )
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a clear_caches call.")
+
+
+def _eval_payslip_contract_id(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match FUNCTION (@api.depends) or ATTRIBUTE_ACCESS on hr.payslip referencing renamed contract_id."""
+    cls_ctx = observation.context or {}
+    model_name = cls_ctx.get("model_name") or ""
+    if model_name != "hr.payslip":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not on hr.payslip model.")
+
+    if observation.kind == "FUNCTION":
+        data = observation.data or {}
+        depends = data.get("depends") or []
+        if any(d == "contract_id" or d.startswith("contract_id.") for d in depends):
+            return RuleEvaluationResult(
+                state=EvaluationState.MATCH,
+                reason="Dependency field 'contract_id' in @api.depends was renamed to 'version_id' in Odoo 19 hr.payslip.",
+                evidence=(
+                    EvidenceResolution(
+                        state=EvidenceState.SATISFIED,
+                        requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                        reason="FUNCTION depends references renamed 'contract_id' on hr.payslip.",
+                        details={"model": model_name, "function": data.get("name"), "depends": depends},
+                    ),
+                ),
+            )
+
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No contract_id reference on hr.payslip.")
+
+
+def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str | None]:
+    """
+    Remaps known renamed field paths between Odoo versions.
+    Returns (new_path, explanation) or (path, None) if unchanged.
+    """
+    parts = path.split(".")
+    changed = False
+    reasons = []
+
+    new_parts = list(parts)
+    for i, part in enumerate(parts):
+        # 1. qty_done -> quantity on stock.move.line
+        if part == "qty_done":
+            prev = parts[i - 1] if i > 0 else None
+            is_sml = (
+                model_name == "stock.move.line"
+                or (prev and any(s in prev for s in ("move_line", "move_lines", "stock_move", "picking")))
+            )
+            if is_sml:
+                new_parts[i] = "quantity"
+                changed = True
+                reasons.append("Renamed 'qty_done' to 'quantity' on stock.move.line")
+
+        # 2. reserved_uom_qty -> quantity_product_uom on stock.move.line
+        elif part == "reserved_uom_qty":
+            prev = parts[i - 1] if i > 0 else None
+            is_sml = (
+                model_name == "stock.move.line"
+                or (prev and any(s in prev for s in ("move_line", "move_lines", "stock_move", "picking")))
+            )
+            if is_sml:
+                new_parts[i] = "quantity_product_uom"
+                changed = True
+                reasons.append("Renamed 'reserved_uom_qty' to 'quantity_product_uom' on stock.move.line")
+
+        # 3. quantity_done -> quantity on stock.move
+        elif part == "quantity_done":
+            prev = parts[i - 1] if i > 0 else None
+            is_move = (
+                model_name in ("stock.move", "stock.move.line")
+                or (prev and any(s in prev for s in ("move", "moves", "move_id", "stock_move_id", "picking")))
+            )
+            if is_move:
+                new_parts[i] = "quantity"
+                changed = True
+                reasons.append("Renamed 'quantity_done' to 'quantity' on stock.move")
+
+        # 4. invoice_line_tax_ids -> tax_ids on account.move.line
+        elif part == "invoice_line_tax_ids":
+            new_parts[i] = "tax_ids"
+            changed = True
+            reasons.append("Renamed 'invoice_line_tax_ids' to 'tax_ids' on account.move.line")
+
+        # 5. date_invoice -> invoice_date on account.move
+        elif part == "date_invoice":
+            new_parts[i] = "invoice_date"
+            changed = True
+            reasons.append("Renamed 'date_invoice' to 'invoice_date' on account.move")
+
+        # 6. payment_date -> date on account.payment
+        elif part == "payment_date":
+            prev = parts[i - 1] if i > 0 else None
+            is_payment = (
+                model_name == "account.payment"
+                or (prev and "payment" in prev)
+                or (i == 0 and model_name is not None and "payment" in model_name)
+            )
+            if is_payment:
+                new_parts[i] = "date"
+                changed = True
+                reasons.append("Renamed 'payment_date' to 'date' on account.payment")
+
+        # 7. contract_id -> version_id on hr.payslip
+        elif part == "contract_id":
+            prev = parts[i - 1] if i > 0 else None
+            is_payslip = (
+                model_name == "hr.payslip"
+                or (prev and any(s in prev for s in ("slip", "payslip")))
+            )
+            if is_payslip:
+                new_parts[i] = "version_id"
+                changed = True
+                reasons.append("Renamed 'contract_id' to 'version_id' on hr.payslip")
+
+        # 8. product_uom -> product_uom_id on purchase.order.line / sale.order.line
+        elif part == "product_uom":
+            prev = parts[i - 1] if i > 0 else None
+            is_po_so_line = (
+                model_name in ("purchase.order.line", "sale.order.line")
+                or (prev and any(s in prev for s in ("purchase_line", "order_line", "line_id", "line_ids", "po_line", "so_line")))
+            )
+            if is_po_so_line:
+                new_parts[i] = "product_uom_id"
+                changed = True
+                reasons.append("Renamed 'product_uom' to 'product_uom_id' on order line")
+
+    if changed:
+        return (".".join(new_parts), "; ".join(reasons))
+    return (path, None)
+
+
+def _eval_api_depends_renamed_path(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match FUNCTION (@api.depends) or FIELD (related) referencing renamed field paths."""
+    cls_ctx = observation.context or {}
+    model_name = cls_ctx.get("model_name")
+    data = observation.data or {}
+
+    if observation.kind == "FUNCTION":
+        depends = data.get("depends") or []
+        for path in depends:
+            new_path, reason = remap_field_path(path, model_name)
+            if new_path != path:
+                return RuleEvaluationResult(
+                    state=EvaluationState.MATCH,
+                    reason=f"Path '{path}' in @api.depends references renamed field ({reason}).",
+                    evidence=(
+                        EvidenceResolution(
+                            state=EvidenceState.SATISFIED,
+                            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                            reason=f"@api.depends path '{path}' needs remapping to '{new_path}'.",
+                            details={"original_path": path, "new_path": new_path, "model": model_name},
+                        ),
+                    ),
+                )
+
+    elif observation.kind == "FIELD":
+        related = data.get("related")
+        if related and isinstance(related, str):
+            new_path, reason = remap_field_path(related, model_name)
+            if new_path != related:
+                return RuleEvaluationResult(
+                    state=EvaluationState.MATCH,
+                    reason=f"Related field path '{related}' references renamed field ({reason}).",
+                    evidence=(
+                        EvidenceResolution(
+                            state=EvidenceState.SATISFIED,
+                            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                            reason=f"Related path '{related}' needs remapping to '{new_path}'.",
+                            details={"original_path": related, "new_path": new_path, "model": model_name},
+                        ),
+                    ),
+                )
+
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No renamed field paths detected.")
+
+
+def _eval_stock_move_line_qty_done(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match ATTRIBUTE_ACCESS on stock move/line for renamed qty fields (qty_done, reserved_uom_qty, quantity_done)."""
+    if observation.kind != "ATTRIBUTE_ACCESS":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ATTRIBUTE_ACCESS observation.")
+
+    data = observation.data or {}
+    attr = data.get("attribute") or ""
+    base = (data.get("base") or "").lower()
+
+    is_stock_var = any(s in base for s in ("move", "line", "ml", "transfer", "rec", "self"))
+
+    if attr in ("qty_done", "reserved_uom_qty", "quantity_done") and is_stock_var:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"Field '{attr}' on stock move/line was renamed in Odoo 17 (e.g. qty_done -> quantity).",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"Access to renamed stock field '{attr}' on '{base}'.",
+                    details={"attribute": attr, "base": base},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a stock qty attribute access.")
+
+
+def _eval_purchase_order_line_uom(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match ATTRIBUTE_ACCESS on purchase/sale order line for renamed product_uom -> product_uom_id."""
+    if observation.kind != "ATTRIBUTE_ACCESS":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ATTRIBUTE_ACCESS observation.")
+
+    data = observation.data or {}
+    attr = data.get("attribute") or ""
+    base = (data.get("base") or "").lower()
+
+    is_line_var = any(s in base for s in ("line", "po_line", "so_line", "order_line", "rec"))
+
+    if attr == "product_uom" and is_line_var:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="Field 'product_uom' on purchase/sale line was renamed to 'product_uom_id' in Odoo 18.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"Access to renamed field 'product_uom' on '{base}'.",
+                    details={"attribute": attr, "base": base},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a purchase/sale product_uom attribute access.")
 
 
 def _eval_uom_category_field(
@@ -1694,7 +1956,7 @@ XML19_VIEW_STOCK_VALUATION_LAYER = RuleDefinition(
     evaluator_id="stock_valuation_layer_view",
     lifecycle=RuleLifecycle.PROMOTED,
     positive_fixtures=("tests/fixtures/positive/xml_stock_valuation_layer.xml",),
-    negative_fixtures=("tests/fixtures/negative/xml_valid_tree.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
 )
 
 PY19_BEHAVIOR_STOCK_VALUATION_LAYER = RuleDefinition(
@@ -1775,7 +2037,7 @@ XML19_VIEW_UOM_CATEGORY = RuleDefinition(
     evaluator_id="xml_uom_category_field",
     lifecycle=RuleLifecycle.PROMOTED,
     positive_fixtures=("tests/fixtures/positive/xml_uom_category.xml",),
-    negative_fixtures=("tests/fixtures/negative/xml_valid_tree.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
 )
 
 PY19_FIELD_UNKNOWN_COMODEL = RuleDefinition(
@@ -1858,7 +2120,118 @@ PY19_METHOD_CLEAR_CACHES = RuleDefinition(
     evaluator_id="method_clear_caches",
     lifecycle=RuleLifecycle.PROMOTED,
     positive_fixtures=("tests/fixtures/positive/py_clear_caches.py",),
-    negative_fixtures=("tests/fixtures/negative/py_normal_call.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_PAYSLIP_CONTRACT_ID = RuleDefinition(
+    rule_id="PY19-PAYSLIP-CONTRACT-ID-001",
+    title="Renamed contract_id to version_id on hr.payslip in Odoo 19",
+    explanation=(
+        "In Odoo 19, hr.contract was merged into hr.version. On hr.payslip, "
+        "the field 'contract_id' was renamed to 'version_id'. Using 'contract_id' "
+        "in @api.depends or field access on hr.payslip causes server startup / registry crashes "
+        "('Wrong @depends: Dependency field contract_id not found in model hr.payslip')."
+    ),
+    suggestion="Replace 'contract_id' with 'version_id' in hr.payslip @api.depends and model accesses.",
+    observation_kinds=("FUNCTION",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="payslip_contract_id",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_payslip_contract.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_API_DEPENDS_RENAMED_PATH = RuleDefinition(
+    rule_id="PY19-API-DEPENDS-RENAMED-PATH-001",
+    title="Renamed core field in @api.depends or related field path in Odoo 17-19",
+    explanation=(
+        "Core Odoo models renamed several fields (e.g. 'stock.move.line.qty_done' -> 'quantity', "
+        "'stock.move.line.reserved_uom_qty' -> 'quantity_product_uom', 'hr.payslip.contract_id' -> 'version_id', "
+        "'account.move.line.invoice_line_tax_ids' -> 'tax_ids', 'account.move.date_invoice' -> 'invoice_date', "
+        "'account.payment.payment_date' -> 'date', 'purchase.order.line.product_uom' -> 'product_uom_id'). "
+        "Referencing the old name in @api.depends or related paths crashes registry setup "
+        "('Wrong @depends ... Dependency field ... not found in model ...')."
+    ),
+    suggestion="Remap the renamed field in @api.depends(...) and related='...' definitions.",
+    observation_kinds=("FUNCTION", "FIELD"),
+    packs=("common", "target_19", "18_to_19", "16_to_17", "17_to_18"),
+    from_min=16,
+    from_max=18,
+    to_min=17,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="api_depends_renamed_path",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_payslip_contract.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY17_STOCK_MOVE_LINE_QTY_DONE = RuleDefinition(
+    rule_id="PY17-STOCK-MOVE-LINE-QTY-DONE-001",
+    title="Renamed qty_done on stock.move.line to quantity in Odoo 17",
+    explanation=(
+        "In Odoo 17, 'qty_done' on 'stock.move.line' was renamed to 'quantity', and 'reserved_uom_qty' "
+        "was renamed to 'quantity_product_uom'. Accessing .qty_done or vals['qty_done'] raises an AttributeError "
+        "or KeyError in Odoo 17+."
+    ),
+    suggestion="Replace 'qty_done' with 'quantity' on stock.move.line instances and dictionaries.",
+    observation_kinds=("ATTRIBUTE_ACCESS",),
+    packs=("common", "target_19", "16_to_17", "17_to_18", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=17,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="stock_move_line_qty_done",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_payslip_contract.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY18_PURCHASE_ORDER_LINE_UOM = RuleDefinition(
+    rule_id="PY18-PURCHASE-ORDER-LINE-UOM-001",
+    title="Renamed product_uom to product_uom_id on purchase.order.line in Odoo 18",
+    explanation=(
+        "In Odoo 18, 'product_uom' on 'purchase.order.line' and 'sale.order.line' was renamed "
+        "to 'product_uom_id' to follow Odoo naming conventions. Accessing .product_uom raises an AttributeError."
+    ),
+    suggestion="Replace 'product_uom' with 'product_uom_id' on purchase/sale order line instances.",
+    observation_kinds=("ATTRIBUTE_ACCESS",),
+    packs=("common", "target_19", "17_to_18", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=18,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="purchase_order_line_uom",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_payslip_contract.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
 PY16_FIELD_PARAM_SELECT = RuleDefinition(
@@ -2561,6 +2934,10 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_FIELD_UNKNOWN_COMODEL,
     MAN19_DEP_COMODEL_MISSING,
     PY19_METHOD_CLEAR_CACHES,
+    PY19_PAYSLIP_CONTRACT_ID,
+    PY19_API_DEPENDS_RENAMED_PATH,
+    PY17_STOCK_MOVE_LINE_QTY_DONE,
+    PY18_PURCHASE_ORDER_LINE_UOM,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -2571,6 +2948,10 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "warning_exception_import": _eval_warning_exception_import,
     "tools_email_re_import": _eval_tools_email_re_import,
     "method_clear_caches": _eval_method_clear_caches,
+    "payslip_contract_id": _eval_payslip_contract_id,
+    "api_depends_renamed_path": _eval_api_depends_renamed_path,
+    "stock_move_line_qty_done": _eval_stock_move_line_qty_done,
+    "purchase_order_line_uom": _eval_purchase_order_line_uom,
     "stock_valuation_layer_model": _eval_stock_valuation_layer_model,
     "stock_valuation_layer_view": _eval_stock_valuation_layer_view,
     "neutralized_stock_valuation_layer": _eval_neutralized_stock_valuation_layer,

@@ -1899,4 +1899,426 @@ def generate_py_method_clear_caches_patch(
     )
 
 
+def generate_py_payslip_contract_id_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """
+    Replace renamed 'contract_id' with 'version_id' in hr.payslip methods,
+    specifically in @api.depends('contract_id', ...) and method bodies.
+    """
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    target_fn: ast.FunctionDef | None = None
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.FunctionDef)
+            and (node.lineno == finding.start_line or abs(node.lineno - finding.start_line) <= 5)
+        ):
+            target_fn = node
+            break
+
+    if target_fn is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No function found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    edits: list[SourceEdit] = []
+
+    # 1. Look for @api.depends args
+    for deco in target_fn.decorator_list:
+        if isinstance(deco, ast.Call) and getattr(deco.func, "attr", None) == "depends":
+            for arg in deco.args:
+                if (
+                    isinstance(arg, ast.Constant)
+                    and isinstance(arg.value, str)
+                    and (arg.value == "contract_id" or arg.value.startswith("contract_id."))
+                ):
+                    old_val = arg.value
+                    new_val = old_val.replace("contract_id", "version_id", 1)
+                    s = _ast_pos_to_char_offset(lines, arg.lineno, arg.col_offset)
+                    e = _ast_pos_to_char_offset(lines, arg.end_lineno, arg.end_col_offset)
+                    raw_quote = original_text[s:e]
+                    quote = "'" if raw_quote.startswith("'") else '"'
+                    edits.append(
+                        SourceEdit(
+                            start_byte=s,
+                            end_byte=e,
+                            replacement=f"{quote}{new_val}{quote}",
+                            description=f"Rename @api.depends('{old_val}') to '{new_val}' on hr.payslip",
+                        )
+                    )
+
+    # 2. Look for contract_id attribute accesses inside the function body
+    for sub in ast.walk(target_fn):
+        if (
+            isinstance(sub, ast.Attribute)
+            and sub.attr == "contract_id"
+            and sub.lineno is not None
+            and sub.col_offset is not None
+        ):
+            # verify base is a variable name like self or record or slip or line
+            base_name = getattr(sub.value, "id", None)
+            if base_name in ("self", "record", "rec", "line", "slip", "payslip"):
+                # replace .contract_id with .version_id
+                # Calculate offset of .contract_id attribute
+                sub_s = _ast_pos_to_char_offset(lines, sub.lineno, sub.col_offset)
+                sub_e = _ast_pos_to_char_offset(lines, sub.end_lineno, sub.end_col_offset)
+                sub_slice = original_text[sub_s:sub_e]
+                if sub_slice.endswith("contract_id"):
+                    attr_s = sub_e - len("contract_id")
+                    edits.append(
+                        SourceEdit(
+                            start_byte=attr_s,
+                            end_byte=sub_e,
+                            replacement="version_id",
+                            description=f"Rename '{base_name}.contract_id' to '{base_name}.version_id' on hr.payslip",
+                        )
+                    )
+
+    if not edits:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="No 'contract_id' occurrences found to patch in target function.",
+            finding_id=finding.id,
+        )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("payslip_contract_id_replaced",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
+_STOCK_QTY_ATTR_MAP: dict[str, str] = {
+    "qty_done": "quantity",
+    "reserved_uom_qty": "quantity_product_uom",
+    "quantity_done": "quantity",
+}
+
+
+def generate_py_renamed_field_path_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remap renamed core fields in @api.depends(...) and related='...' paths."""
+    from odoo_migrator.rules.starter_rules import remap_field_path
+
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    edits: list[SourceEdit] = []
+
+    # Extract model_name from finding evidence if present
+    model_name = None
+    for ev in (finding.evidence or ()):
+        meta = getattr(ev, "metadata", None) or getattr(ev, "details", None) or {}
+        if isinstance(meta, dict) and "model" in meta:
+            model_name = meta["model"]
+            break
+
+    target_node: ast.AST | None = None
+    best_dist = 999
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.Assign, ast.AnnAssign)):
+            node_lines = [node.lineno]
+            if isinstance(node, ast.FunctionDef):
+                node_lines.extend(d.lineno for d in node.decorator_list if hasattr(d, "lineno"))
+            dist = min(abs(l - finding.start_line) for l in node_lines if l is not None)
+            if dist < best_dist:
+                best_dist = dist
+                target_node = node
+
+    scope_nodes = [target_node] if (target_node is not None and best_dist <= 5) else [tree]
+
+    for scope in scope_nodes:
+        for node in ast.walk(scope):
+            # 1. @api.depends(...) arguments
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "depends":
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        new_path, _ = remap_field_path(arg.value, model_name)
+                        if new_path != arg.value and arg.lineno is not None and arg.col_offset is not None:
+                            s = _ast_pos_to_char_offset(lines, arg.lineno, arg.col_offset)
+                            e = _ast_pos_to_char_offset(lines, arg.end_lineno, arg.end_col_offset)
+                            raw = original_text[s:e]
+                            quote = "'" if raw.startswith("'") else '"'
+                            edits.append(
+                                SourceEdit(
+                                    start_byte=s,
+                                    end_byte=e,
+                                    replacement=f"{quote}{new_path}{quote}",
+                                    description=f"Remap @api.depends('{arg.value}') to '{new_path}'",
+                                )
+                            )
+
+            # 2. related='...' in field declarations
+            if isinstance(node, ast.Call):
+                for kw in node.keywords:
+                    if kw.arg == "related" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        new_path, _ = remap_field_path(kw.value.value, model_name)
+                        if new_path != kw.value.value and kw.value.lineno is not None and kw.value.col_offset is not None:
+                            s = _ast_pos_to_char_offset(lines, kw.value.lineno, kw.value.col_offset)
+                            e = _ast_pos_to_char_offset(lines, kw.value.end_lineno, kw.value.end_col_offset)
+                            raw = original_text[s:e]
+                            quote = "'" if raw.startswith("'") else '"'
+                            edits.append(
+                                SourceEdit(
+                                    start_byte=s,
+                                    end_byte=e,
+                                    replacement=f"{quote}{new_path}{quote}",
+                                    description=f"Remap related='{kw.value.value}' to '{new_path}'",
+                                )
+                            )
+
+    unique_edits: list[SourceEdit] = []
+    seen_starts: set[int] = set()
+    for edit in edits:
+        if edit.start_byte not in seen_starts:
+            seen_starts.add(edit.start_byte)
+            unique_edits.append(edit)
+
+    if not unique_edits:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No renamed field paths found to patch around line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(unique_edits),
+        expected_postconditions=("api_depends_renamed_path_replaced",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_py_stock_move_line_qty_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Replace renamed qty fields (.qty_done, .reserved_uom_qty, .quantity_done) on stock moves/lines."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    edits: list[SourceEdit] = []
+
+    for node in ast.walk(tree):
+        lineno = getattr(node, "lineno", None)
+        if lineno is not None and abs(lineno - finding.start_line) <= 1:
+            # Attribute access: e.g. line.qty_done -> line.quantity
+            if isinstance(node, ast.Attribute) and node.attr in _STOCK_QTY_ATTR_MAP:
+                new_attr = _STOCK_QTY_ATTR_MAP[node.attr]
+                s = _ast_pos_to_char_offset(lines, node.lineno, node.col_offset)
+                e = _ast_pos_to_char_offset(lines, node.end_lineno, node.end_col_offset)
+                raw = original_text[s:e]
+                if raw.endswith(node.attr):
+                    attr_start = e - len(node.attr)
+                    edits.append(
+                        SourceEdit(
+                            start_byte=attr_start,
+                            end_byte=e,
+                            replacement=new_attr,
+                            description=f"Rename '{node.attr}' to '{new_attr}' on stock move/line",
+                        )
+                    )
+
+            # Subscript access: vals['qty_done'] -> vals['quantity']
+            elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+                val = node.slice.value
+                if val in _STOCK_QTY_ATTR_MAP and node.slice.lineno is not None and node.slice.col_offset is not None:
+                    new_key = _STOCK_QTY_ATTR_MAP[val]
+                    s = _ast_pos_to_char_offset(lines, node.slice.lineno, node.slice.col_offset)
+                    e = _ast_pos_to_char_offset(lines, node.slice.end_lineno, node.slice.end_col_offset)
+                    raw = original_text[s:e]
+                    quote = "'" if raw.startswith("'") else '"'
+                    edits.append(
+                        SourceEdit(
+                            start_byte=s,
+                            end_byte=e,
+                            replacement=f"{quote}{new_key}{quote}",
+                            description=f"Rename dict key '{val}' to '{new_key}'",
+                        )
+                    )
+
+            # Call: vals.get('qty_done') -> vals.get('quantity')
+            elif isinstance(node, ast.Call):
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and arg.value in _STOCK_QTY_ATTR_MAP and arg.lineno is not None and arg.col_offset is not None:
+                        new_val = _STOCK_QTY_ATTR_MAP[arg.value]
+                        s = _ast_pos_to_char_offset(lines, arg.lineno, arg.col_offset)
+                        e = _ast_pos_to_char_offset(lines, arg.end_lineno, arg.end_col_offset)
+                        raw = original_text[s:e]
+                        quote = "'" if raw.startswith("'") else '"'
+                        edits.append(
+                            SourceEdit(
+                                start_byte=s,
+                                end_byte=e,
+                                replacement=f"{quote}{new_val}{quote}",
+                                description=f"Rename dict key arg '{arg.value}' to '{new_val}'",
+                            )
+                        )
+
+    unique_edits: list[SourceEdit] = []
+    seen_starts: set[int] = set()
+    for edit in edits:
+        if edit.start_byte not in seen_starts:
+            seen_starts.add(edit.start_byte)
+            unique_edits.append(edit)
+
+    if not unique_edits:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No stock qty attribute/subscript found to patch around line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(unique_edits),
+        expected_postconditions=("stock_move_line_qty_renamed",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_py_purchase_order_line_uom_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Replace renamed 'product_uom' with 'product_uom_id' on purchase/sale order lines."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    edits: list[SourceEdit] = []
+
+    for node in ast.walk(tree):
+        lineno = getattr(node, "lineno", None)
+        if lineno is not None and abs(lineno - finding.start_line) <= 1:
+            # Attribute access: line.product_uom -> line.product_uom_id
+            if isinstance(node, ast.Attribute) and node.attr == "product_uom":
+                s = _ast_pos_to_char_offset(lines, node.lineno, node.col_offset)
+                e = _ast_pos_to_char_offset(lines, node.end_lineno, node.end_col_offset)
+                raw = original_text[s:e]
+                if raw.endswith("product_uom"):
+                    attr_start = e - len("product_uom")
+                    edits.append(
+                        SourceEdit(
+                            start_byte=attr_start,
+                            end_byte=e,
+                            replacement="product_uom_id",
+                            description="Rename 'product_uom' to 'product_uom_id' on order line",
+                        )
+                    )
+
+            # Subscript access: vals['product_uom'] -> vals['product_uom_id']
+            elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+                if node.slice.value == "product_uom" and node.slice.lineno is not None and node.slice.col_offset is not None:
+                    s = _ast_pos_to_char_offset(lines, node.slice.lineno, node.slice.col_offset)
+                    e = _ast_pos_to_char_offset(lines, node.slice.end_lineno, node.slice.end_col_offset)
+                    raw = original_text[s:e]
+                    quote = "'" if raw.startswith("'") else '"'
+                    edits.append(
+                        SourceEdit(
+                            start_byte=s,
+                            end_byte=e,
+                            replacement=f"{quote}product_uom_id{quote}",
+                            description="Rename dict key 'product_uom' to 'product_uom_id'",
+                        )
+                    )
+
+    unique_edits: list[SourceEdit] = []
+    seen_starts: set[int] = set()
+    for edit in edits:
+        if edit.start_byte not in seen_starts:
+            seen_starts.add(edit.start_byte)
+            unique_edits.append(edit)
+
+    if not unique_edits:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No 'product_uom' attribute/subscript found to patch around line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(unique_edits),
+        expected_postconditions=("purchase_order_line_uom_renamed",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
+
+
 

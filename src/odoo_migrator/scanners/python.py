@@ -12,6 +12,7 @@ def _literal(node):
 def _name(node):
     if isinstance(node, ast.Name): return node.id
     if isinstance(node, ast.Attribute): return f"{_name(node.value)}.{node.attr}"
+    if isinstance(node, ast.Call): return _name(node.func)
     return None
 
 
@@ -128,7 +129,26 @@ class PythonScanner(ast.NodeVisitor):
 
     def visit_FunctionDef(self, node):
         args = [arg.arg for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
-        self.add("FUNCTION", node, {"name": node.name, "parameters": args, "vararg": node.args.vararg.arg if node.args.vararg else None, "kwarg": node.args.kwarg.arg if node.args.kwarg else None, "decorators": [_name(x) for x in node.decorator_list]}, context=self.current_context)
+        depends_fields: list[str] = []
+        for deco in node.decorator_list:
+            if isinstance(deco, ast.Call) and _name(deco.func) in ("api.depends", "depends"):
+                for a in deco.args:
+                    val = _literal(a)
+                    if isinstance(val, str) and val.strip():
+                        depends_fields.append(val.strip())
+        self.add(
+            "FUNCTION",
+            node,
+            {
+                "name": node.name,
+                "parameters": args,
+                "vararg": node.args.vararg.arg if node.args.vararg else None,
+                "kwarg": node.args.kwarg.arg if node.args.kwarg else None,
+                "decorators": [_name(x) for x in node.decorator_list],
+                "depends": depends_fields,
+            },
+            context=self.current_context,
+        )
         self.generic_visit(node)
     visit_AsyncFunctionDef = visit_FunctionDef
     def visit_Assign(self, node):

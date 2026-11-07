@@ -44,6 +44,10 @@ from .rewriters.py_simple_rewriters import (
     generate_py_stock_valuation_layer_patch,
     generate_py_uom_category_field_patch,
     generate_py_method_clear_caches_patch,
+    generate_py_payslip_contract_id_patch,
+    generate_py_renamed_field_path_patch,
+    generate_py_stock_move_line_qty_patch,
+    generate_py_purchase_order_line_uom_patch,
 )
 from .rewriters.view_mode_tree_list import (
     generate_py_act_view_mode_patch,
@@ -108,6 +112,10 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-VIEW-UOM-CATEGORY-001", generate_xml_uom_category_field_patch)
     registry.register("MAN19-DEP-COMODEL-001", generate_manifest_add_comodel_depend_patch)
     registry.register("PY19-METHOD-CLEAR-CACHES-001", generate_py_method_clear_caches_patch)
+    registry.register("PY19-PAYSLIP-CONTRACT-ID-001", generate_py_payslip_contract_id_patch)
+    registry.register("PY19-API-DEPENDS-RENAMED-PATH-001", generate_py_renamed_field_path_patch)
+    registry.register("PY17-STOCK-MOVE-LINE-QTY-DONE-001", generate_py_stock_move_line_qty_patch)
+    registry.register("PY18-PURCHASE-ORDER-LINE-UOM-001", generate_py_purchase_order_line_uom_patch)
     return registry
 
 
