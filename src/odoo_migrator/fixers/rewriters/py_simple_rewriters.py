@@ -84,6 +84,85 @@ def generate_py_stock_quant_apply_inventory_patch(
     )
 
 
+def generate_py_stock_quant_inventory_move_values_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Migrate stock.quant's legacy ``out`` argument to Odoo 19 package args."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_UNSAFE,
+                         f"Python AST parse failed: {exc}", finding_id=finding.id)
+    target = next(
+        (node for node in ast.walk(tree)
+         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+         and node.name == "_get_inventory_move_values" and node.lineno == finding.start_line),
+        None,
+    )
+    if target is None:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_STALE,
+                         "Inventory move helper is already migrated or not found.", finding_id=finding.id)
+    lines = original_text.splitlines(keepends=True)
+    start = _ast_pos_to_char_offset(lines, target.lineno, target.col_offset)
+    line_end = sum(len(line) for line in lines[:target.lineno])
+    header = original_text[start:line_end]
+    match = re.search(
+        r"def\s+_get_inventory_move_values\s*\(\s*self\s*,\s*qty\s*,\s*location_id\s*,\s*location_dest_id\s*,\s*out\s*=\s*False\s*\)\s*:",
+        header,
+    )
+    if not match:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_STALE,
+                         "Legacy out signature not found.", finding_id=finding.id)
+    edits = [SourceEdit(
+        start_byte=start + match.start(),
+        end_byte=start + match.end(),
+        replacement="def _get_inventory_move_values(self, qty, location_id, location_dest_id, package_id=False, package_dest_id=False):",
+        description="Migrate inventory move package arguments",
+    )]
+    for node in ast.walk(target):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "_get_inventory_move_values":
+            continue
+        call_start = _ast_pos_to_char_offset(lines, node.lineno, node.col_offset)
+        call_end = _ast_pos_to_char_offset(lines, node.end_lineno, node.end_col_offset)
+        call_text = original_text[call_start:call_end]
+        replacement = None
+        suffix_len = 0
+        if len(node.args) == 4 and not node.keywords and call_text.endswith(", out)"):
+            replacement = ", package_id, package_dest_id)"
+            suffix_len = len(", out)")
+        elif not node.args and {kw.arg for kw in node.keywords} >= {
+            "qty", "location_id", "location_dest_id", "out"
+        } and "out=out" in call_text:
+            replacement = call_text.replace("out=out", "package_id=package_id, package_dest_id=package_dest_id")
+            suffix_len = len(call_text)
+        if replacement is None:
+            continue
+        edits.append(SourceEdit(
+            start_byte=call_end - suffix_len,
+            end_byte=call_end,
+            replacement=replacement,
+            description="Forward Odoo 19 package arguments",
+        ))
+        break
+    if len(edits) != 2:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Could not identify the legacy super() call.", finding_id=finding.id)
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("stock_quant_inventory_move_signature_updated",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
 def _ast_pos_to_char_offset(lines: list[str], lineno: int, col_offset: int) -> int:
     line_start = sum(len(line) for line in lines[:lineno - 1])
     char_col = len(lines[lineno - 1].encode("utf-8")[:col_offset].decode("utf-8"))

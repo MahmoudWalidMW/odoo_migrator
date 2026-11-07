@@ -526,6 +526,23 @@ def _eval_stock_quant_apply_inventory_signature(
     return _eval_method_override_signature(rule, observation, target_index, context)
 
 
+def _eval_stock_quant_inventory_move_values_signature(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Detect the Odoo 19 package-argument drift in stock.quant helpers."""
+    if observation.kind != "FUNCTION":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a function observation.")
+    obs_context = observation.context or {}
+    if obs_context.get("model_name") != "stock.quant":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a stock.quant method.")
+    if (observation.data or {}).get("name") != "_get_inventory_move_values":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not _get_inventory_move_values.")
+    return _eval_method_override_signature(rule, observation, target_index, context)
+
+
 REMOVED_OR_MOVED_METHODS: dict[str, str] = {
     "_attendance_action_change": "Review the Odoo 19 attendance action API.",
     "_prepare_reconciliation_single_partial": "Review the reconciliation API replacement.",
@@ -572,8 +589,14 @@ REMOVED_CORE_FIELDS: dict[tuple[str, str], str] = {
     ("stock.rule", "group_propagation_option"): "Review procurement group propagation behavior.",
     ("stock.rule", "group_id"): "Review procurement group assignment behavior.",
     ("account.group", "parent_path"): "Review account group hierarchy fields.",
-    ("sale.order", "analytic_account_id"): "Review analytic distribution migration on sale orders.",
-    ("sale.order.line", "analytic_account_id"): "Review analytic distribution migration on sale order lines.",
+    ("sale.order", "analytic_account_id"): (
+        "Odoo 19 uses analytic_distribution instead of sale.order.analytic_account_id; "
+        "migrate the business logic to the distribution map."
+    ),
+    ("sale.order.line", "analytic_account_id"): (
+        "Odoo 19 stores line analytics in analytic_distribution; "
+        "replace the old account-id lookup with the appropriate distribution handling."
+    ),
 }
 
 
@@ -605,6 +628,63 @@ def _eval_removed_core_field(
             requirement=EvidenceRequirement.SOURCE_OBSERVATION,
             reason="A known removed core field is referenced on a proven model.",
             details={"model": model, "field": name, "remediation": remediation},
+        ),),
+    )
+
+
+ODOO19_UNKNOWN_FIELD_PARAMETERS = frozenset({
+    "track_visibility", "states", "auto_join", "website_form_blacklisted",
+    "password", "strin", "String",
+})
+
+
+def _eval_unknown_field_parameter(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    if observation.kind != "FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a field declaration.")
+    keywords = observation.data.get("keywords") or {}
+    unknown = sorted(set(keywords) & ODOO19_UNKNOWN_FIELD_PARAMETERS)
+    if not unknown:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No known Odoo 19-invalid field parameter.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Field uses parameter(s) not accepted by Odoo 19: {', '.join(unknown)}.",
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="The field declaration contains a known invalid Odoo 19 parameter.",
+            details={"parameters": unknown, "field": observation.data.get("name")},
+        ),),
+    )
+
+
+def _eval_inconsistent_compute_store(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    if observation.kind != "FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a field declaration.")
+    data = observation.data or {}
+    keywords = data.get("keywords") or {}
+    compute_name = keywords.get("compute")
+    model_name = (observation.context or {}).get("model_name")
+    modes = (context.get("computed_field_store_modes") or {}).get((model_name, compute_name), frozenset())
+    if not isinstance(compute_name, str) or len(modes) < 2:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No mixed stored/non-stored compute group.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Compute method '{compute_name}' mixes stored and non-stored fields on {model_name}.",
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="The project defines both store=True and store=False fields using the same compute method.",
+            details={"model": model_name, "compute": compute_name, "store_modes": sorted(modes)},
         ),),
     )
 
@@ -2846,6 +2926,32 @@ PY19_STOCK_QUANT_APPLY_INVENTORY = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
+PY19_STOCK_QUANT_INVENTORY_MOVE_VALUES = RuleDefinition(
+    rule_id="PY19-STOCK-QUANT-INVENTORY-MOVE-VALUES-001",
+    title="Update stock.quant inventory move signature",
+    explanation=(
+        "Odoo 19 replaced the legacy out argument with package_id and package_dest_id "
+        "when building inventory moves."
+    ),
+    suggestion="Replace out=False with package_id/package_dest_id and forward both arguments to super().",
+    observation_kinds=("FUNCTION",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="stock_quant_inventory_move_values_signature",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_method_signature_drift.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
 PY19_DIRECT_RENAMED_FIELD_ACCESS = RuleDefinition(
     rule_id="PY19-DIRECT-RENAMED-FIELD-001",
     title="Direct access to a renamed Odoo 19 core field",
@@ -2970,6 +3076,38 @@ PY19_REMOVED_CORE_FIELD = RuleDefinition(
     evaluator_id="removed_core_field",
     lifecycle=RuleLifecycle.PROMOTED,
     positive_fixtures=("tests/fixtures/positive/py_removed_core_fields.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_UNKNOWN_FIELD_PARAMETER = RuleDefinition(
+    rule_id="PY19-FIELD-UNKNOWN-PARAM-001",
+    title="Field uses an invalid Odoo 19 parameter",
+    explanation="Odoo 19 ignores or rejects several legacy/unknown field constructor parameters.",
+    suggestion="Remove the invalid parameter or migrate it to the supported Odoo 19 field API.",
+    observation_kinds=("FIELD",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16, from_max=18, to_min=19, to_max=19,
+    scopes=(Scope.RUNTIME,), impact=Impact.BLOCKER, confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL, fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="unknown_field_parameter", lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_unknown_field_parameter.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_INCONSISTENT_COMPUTE_STORE = RuleDefinition(
+    rule_id="PY19-ORM-INCONSISTENT-COMPUTE-STORE-001",
+    title="Computed fields mix stored and non-stored values",
+    explanation="Odoo 19 warns when one compute method serves fields with inconsistent store settings.",
+    suggestion="Split the compute methods or align the store settings for all fields using the method.",
+    observation_kinds=("FIELD",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16, from_max=18, to_min=19, to_max=19,
+    scopes=(Scope.RUNTIME,), impact=Impact.BEHAVIOR, confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL, fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="inconsistent_compute_store", lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_inconsistent_compute_store.py",),
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
@@ -3844,12 +3982,15 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_EMPLOYEE_CONTRACT_ID,
     PY19_METHOD_OVERRIDE_SIGNATURE,
     PY19_STOCK_QUANT_APPLY_INVENTORY,
+    PY19_STOCK_QUANT_INVENTORY_MOVE_VALUES,
     PY19_DIRECT_RENAMED_FIELD_ACCESS,
     PY19_AMBIGUOUS_RENAMED_FIELD,
     PY19_SQL_SCHEMA_REFERENCE,
     PY19_REMOVED_OR_MOVED_METHOD,
     XML19_VIEW_FIELD_MISSING,
     PY19_REMOVED_CORE_FIELD,
+    PY19_UNKNOWN_FIELD_PARAMETER,
+    PY19_INCONSISTENT_COMPUTE_STORE,
     PY19_API_DEPENDS_RENAMED_PATH,
     PY17_STOCK_MOVE_LINE_QTY_DONE,
     PY18_PURCHASE_ORDER_LINE_UOM,
@@ -3867,12 +4008,15 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "employee_contract_id": _eval_employee_contract_id,
     "method_override_signature": _eval_method_override_signature,
     "stock_quant_apply_inventory_signature": _eval_stock_quant_apply_inventory_signature,
+    "stock_quant_inventory_move_values_signature": _eval_stock_quant_inventory_move_values_signature,
     "direct_renamed_field_access": _eval_direct_renamed_field_access,
     "ambiguous_renamed_field": _eval_ambiguous_renamed_field,
     "sql_schema_reference": _eval_sql_schema_reference,
     "removed_or_moved_method": _eval_removed_or_moved_method,
     "xml_missing_field": _eval_xml_missing_field,
     "removed_core_field": _eval_removed_core_field,
+    "unknown_field_parameter": _eval_unknown_field_parameter,
+    "inconsistent_compute_store": _eval_inconsistent_compute_store,
     "api_depends_renamed_path": _eval_api_depends_renamed_path,
     "stock_move_line_qty_done": _eval_stock_move_line_qty_done,
     "purchase_order_line_uom": _eval_purchase_order_line_uom,
