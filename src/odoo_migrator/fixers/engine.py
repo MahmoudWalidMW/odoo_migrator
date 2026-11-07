@@ -28,6 +28,7 @@ from .registry import FixerRegistry
 from .rewriters.manifest_version import (
     generate_manifest_dep_remap_patch,
     generate_manifest_version_patch,
+    generate_manifest_add_comodel_depend_patch,
 )
 from .rewriters.py_simple_rewriters import (
     generate_py_field_select_patch,
@@ -41,6 +42,8 @@ from .rewriters.py_simple_rewriters import (
     generate_py_warning_exception_patch,
     generate_py_tools_email_re_patch,
     generate_py_stock_valuation_layer_patch,
+    generate_py_uom_category_field_patch,
+    generate_py_method_clear_caches_patch,
 )
 from .rewriters.view_mode_tree_list import (
     generate_py_act_view_mode_patch,
@@ -60,6 +63,7 @@ from .rewriters.xml_chatter_and_cron import (
     generate_xml_stock_valuation_layer_patch,
     generate_xml_view_model_patch,
     generate_xml_record_ref_patch,
+    generate_xml_uom_category_field_patch,
 )
 from .rewriters.xml_tree_list import generate_xml_tree_list_patch
 from .atomic import (
@@ -100,6 +104,10 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-VIEW-STOCK-VALUATION-LAYER-001", generate_xml_stock_valuation_layer_patch)
     registry.register("XML19-VIEW-MODEL-RENAMED-001", generate_xml_view_model_patch)
     registry.register("XML19-RECORD-REF-REMAP-001", generate_xml_record_ref_patch)
+    registry.register("PY19-FIELD-UOM-CATEGORY-001", generate_py_uom_category_field_patch)
+    registry.register("XML19-VIEW-UOM-CATEGORY-001", generate_xml_uom_category_field_patch)
+    registry.register("MAN19-DEP-COMODEL-001", generate_manifest_add_comodel_depend_patch)
+    registry.register("PY19-METHOD-CLEAR-CACHES-001", generate_py_method_clear_caches_patch)
     return registry
 
 
@@ -404,6 +412,15 @@ class FixEngine:
     ) -> bool:
         """Rescan candidate text to ensure the target finding is resolved and no parse errors arose."""
         try:
+            if finding.rule_id == "MAN19-DEP-COMODEL-001":
+                try:
+                    m_data = ast.literal_eval(candidate_text)
+                    req_dep = (finding.metadata or {}).get("dependency") or "point_of_sale"
+                    if isinstance(m_data, dict) and req_dep in m_data.get("depends", []):
+                        return True
+                except Exception:
+                    return False
+
             new_findings = self._scan_findings_for_text(finding, candidate_text)
             if original_content is not None and (
                 original_content.count("\n") != candidate_text.count("\n")

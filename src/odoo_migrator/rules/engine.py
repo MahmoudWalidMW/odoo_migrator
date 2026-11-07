@@ -58,6 +58,14 @@ class RuleEngine:
         obs_list = list(observations)
         active_rules = self.registry.active(source_version, target_version)
 
+        # Precompute module-level referenced comodels for manifest dependency checking
+        module_comodels: dict[str, set[str]] = {}
+        for obs in obs_list:
+            if obs.kind == "FIELD" and obs.data:
+                comodel = obs.data.get("comodel")
+                if comodel and isinstance(comodel, str):
+                    module_comodels.setdefault(obs.module, set()).add(comodel)
+
         for rule in active_rules:
             evaluator = self.evaluators.get(rule.evaluator_id)
             for observation in obs_list:
@@ -71,6 +79,7 @@ class RuleEngine:
                 eval_context: dict[str, Any] = {
                     "source_version": source_version,
                     "target_version": target_version,
+                    "module_comodels": module_comodels,
                 }
                 if project_context:
                     eval_context.update(project_context)

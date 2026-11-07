@@ -356,3 +356,110 @@ def generate_manifest_dep_remap_patch(
         expected_postconditions=("manifest_dep_remapped",),
         required_validators=("manifest_literal_eval", "rescan_clears_finding"),
     )
+
+
+def generate_manifest_add_comodel_depend_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Add missing core module dependency (e.g. 'point_of_sale') to that module's __manifest__.py 'depends'."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Manifest AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    dict_node: ast.Dict | None = None
+    for node in tree.body:
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Dict):
+            dict_node = node.value
+            break
+
+    if dict_node is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Could not locate top-level dictionary AST node in manifest.",
+            finding_id=finding.id,
+        )
+
+    depends_node: ast.List | ast.Tuple | None = None
+    for key_node, val_node in zip(dict_node.keys, dict_node.values):
+        if isinstance(key_node, ast.Constant) and key_node.value == "depends":
+            if isinstance(val_node, (ast.List, ast.Tuple)):
+                depends_node = val_node
+                break
+
+    if depends_node is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="No list/tuple 'depends' key found in manifest dictionary.",
+            finding_id=finding.id,
+        )
+
+    required_dep = (
+        (finding.metadata or {}).get("dependency")
+        or (finding.metadata or {}).get("missing_dependency")
+        or (context or {}).get("dependency")
+        or "point_of_sale"
+    )
+    for elt in depends_node.elts:
+        if isinstance(elt, ast.Constant) and elt.value == required_dep:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_ALREADY_FIXED,
+                reason=f"Dependency '{required_dep}' already in manifest depends.",
+                finding_id=finding.id,
+            )
+
+    lines = original_text.splitlines(keepends=True)
+    if depends_node.elts:
+        last_elt = depends_node.elts[-1]
+        last_end = _ast_pos_to_char_offset(lines, last_elt.end_lineno or last_elt.lineno, last_elt.end_col_offset or last_elt.col_offset)
+        rest_after_elt = original_text[last_end:]
+        m_comma = re.match(r"^[ \t]*,", rest_after_elt)
+        if m_comma:
+            insert_pos = last_end + m_comma.end()
+            line_idx = (last_elt.end_lineno or last_elt.lineno) - 1
+            indent_len = len(lines[line_idx]) - len(lines[line_idx].lstrip())
+            indent = lines[line_idx][:indent_len]
+            replacement = f"\n{indent}'{required_dep}',"
+        else:
+            line_idx = (last_elt.end_lineno or last_elt.lineno) - 1
+            indent_len = len(lines[line_idx]) - len(lines[line_idx].lstrip())
+            indent = lines[line_idx][:indent_len]
+            insert_pos = last_end
+            replacement = f",\n{indent}'{required_dep}',"
+    else:
+        # Empty list e.g. 'depends': []
+        start_char = _ast_pos_to_char_offset(lines, depends_node.lineno, depends_node.col_offset)
+        insert_pos = start_char + 1
+        replacement = f"'{required_dep}'"
+
+    edit = SourceEdit(
+        start_byte=insert_pos,
+        end_byte=insert_pos,
+        replacement=replacement,
+        description=f"Add missing dependency '{required_dep}' to manifest depends",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("manifest_dep_added",),
+        required_validators=("manifest_literal_eval", "rescan_clears_finding"),
+    )

@@ -995,3 +995,115 @@ def generate_xml_record_ref_patch(
         required_validators=("strict_xml_parse", "rescan_clears_finding"),
     )
 
+
+def generate_xml_uom_category_field_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remove obsolete <field name='product_uom_category_id'/> or strip domain='[(\"category_id\", ...)]'."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    if finding.start_line > len(lines):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="Finding line exceeds file length.",
+            finding_id=finding.id,
+        )
+
+    target_field = None
+    for field in root.xpath(".//field"):
+        if field.sourceline == finding.start_line:
+            target_field = field
+            break
+
+    if target_field is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <field> found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    field_name = target_field.get("name") or ""
+    domain_val = target_field.get("domain") or ""
+
+    # Case 1: <field name="product_uom_category_id" .../>
+    if field_name == "product_uom_category_id":
+        line_idx = finding.start_line - 1
+        line_text = lines[line_idx]
+        pattern = re.compile(
+            r"^[ \t]*<field\b[^>]*\bname\s*=\s*['\"]product_uom_category_id['\"][^>]*(?:/>|>[^<]*</field>)[ \t]*\r?\n?"
+        )
+        m = pattern.search(line_text)
+        if m:
+            start_char = sum(len(line) for line in lines[:line_idx]) + m.start()
+            end_char = sum(len(line) for line in lines[:line_idx]) + m.end()
+            edit = SourceEdit(
+                start_byte=start_char,
+                end_byte=end_char,
+                replacement="",
+                description="Remove obsolete <field name='product_uom_category_id'/> element",
+            )
+            return PatchPlan(
+                finding_id=finding.id,
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                source_digest=compute_source_digest(original_text),
+                edits=(edit,),
+                expected_postconditions=("product_uom_category_id_field_removed",),
+                required_validators=("strict_xml_parse", "rescan_clears_finding"),
+            )
+
+    # Case 2: domain="[('category_id', ...)]" on a field tag
+    if "category_id" in domain_val:
+        tag_span = _find_opening_tag_span(original_text, finding.start_line, "field")
+        if tag_span is not None:
+            tag_open, tag_close = tag_span
+            tag_text = original_text[tag_open:tag_close]
+            attr_slice = _find_attr_span_in_tag(tag_text, "domain")
+            if attr_slice is not None:
+                a_start, a_end = attr_slice
+                prefix = tag_text[:a_start]
+                m_ws = re.search(r"[ \t]+$", prefix)
+                start_byte = tag_open + (m_ws.start() if m_ws else a_start)
+                end_byte = tag_open + a_end
+                edit = SourceEdit(
+                    start_byte=start_byte,
+                    end_byte=end_byte,
+                    replacement="",
+                    description="Remove obsolete domain attribute referencing category_id",
+                )
+                return PatchPlan(
+                    finding_id=finding.id,
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    source_digest=compute_source_digest(original_text),
+                    edits=(edit,),
+                    expected_postconditions=("category_id_domain_removed",),
+                    required_validators=("strict_xml_parse", "rescan_clears_finding"),
+                )
+
+    return FixResult(
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        status=FixStatus.SKIPPED_AMBIGUOUS,
+        reason=f"Unable to safely locate target slice in <field> at line {finding.start_line}.",
+        finding_id=finding.id,
+    )
+

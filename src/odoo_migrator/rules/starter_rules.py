@@ -341,6 +341,206 @@ def _eval_stock_valuation_layer_view(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Does not reference stock.valuation.layer.")
 
 
+def _eval_method_clear_caches(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match deprecated/removed BaseModel.clear_caches() calls in Odoo 19."""
+    if observation.kind != "CALL":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a CALL observation.")
+
+    data = observation.data or {}
+    callee = data.get("callee") or ""
+    method = data.get("method") or ""
+
+    if method == "clear_caches" or (callee and callee.endswith(".clear_caches")):
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="BaseModel.clear_caches() was removed in Odoo 19. Use env.registry.clear_cache() instead.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="Call to removed clear_caches() method.",
+                    details={"callee": callee, "method": method},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a clear_caches call.")
+
+
+def _eval_uom_category_field(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match FIELD observations defining product_uom_category_id, related uom category_id, or obsolete comodel uom.category."""
+    if observation.kind != "FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a FIELD observation.")
+    data = observation.data or {}
+    name = data.get("name") or ""
+    comodel = data.get("comodel") or ""
+    related = str(data.get("related") or "")
+    keywords = data.get("keywords") or {}
+    domain = str(keywords.get("domain") or "")
+
+    is_match = False
+    match_reason = ""
+    if name == "product_uom_category_id":
+        is_match = True
+        match_reason = "Field 'product_uom_category_id' references obsolete uom.category model in Odoo 19."
+    elif comodel == "uom.category":
+        is_match = True
+        match_reason = "Field comodel 'uom.category' was removed in Odoo 19."
+    elif related and ("uom_id.category_id" in related or "product_uom_id.category_id" in related or related.endswith(".category_id")):
+        is_match = True
+        match_reason = f"Related field path '{related}' references removed category_id on uom.uom in Odoo 19."
+    elif "category_id" in domain and ("uom" in name.lower() or comodel == "uom.uom"):
+        is_match = True
+        match_reason = f"Field '{name}' domain references removed category_id on uom.uom."
+
+    if is_match:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=match_reason,
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=match_reason,
+                    details={"name": name, "related": related, "comodel": comodel, "domain": domain},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Field does not reference obsolete uom.category.")
+
+
+def _eval_xml_uom_category_field(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XML_FIELD observations referencing product_uom_category_id or category_id domain."""
+    if observation.kind != "XML_FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_FIELD observation.")
+    data = observation.data or {}
+    name = data.get("name") or ""
+    domain = data.get("domain") or ""
+
+    is_match = False
+    match_reason = ""
+    if name == "product_uom_category_id":
+        is_match = True
+        match_reason = "XML field 'product_uom_category_id' references obsolete model field removed in Odoo 19."
+    elif "category_id" in domain and ("uom" in name.lower() or "qty" in name.lower() or name == "product_uom_id"):
+        is_match = True
+        match_reason = f"XML field '{name}' domain references removed 'category_id' on uom.uom."
+
+    if is_match:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=match_reason,
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=match_reason,
+                    details={"name": name, "domain": domain},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="XML field does not reference obsolete uom.category.")
+
+
+KNOWN_COMODEL_MODULE_MAP: dict[str, str] = {
+    "pos.config": "point_of_sale",
+    "pos.order": "point_of_sale",
+    "pos.session": "point_of_sale",
+    "pos.payment": "point_of_sale",
+}
+
+
+def _eval_field_unknown_comodel(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match FIELD observations referencing undeclared or missing comodel like pos.config."""
+    if observation.kind != "FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a FIELD observation.")
+    data = observation.data or {}
+    comodel = data.get("comodel")
+    if not comodel or not isinstance(comodel, str):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No string comodel.")
+
+    if comodel in KNOWN_COMODEL_MODULE_MAP:
+        req_mod = KNOWN_COMODEL_MODULE_MAP[comodel]
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"Field comodel '{comodel}' requires undeclared module '{req_mod}' in depends.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"Field references comodel '{comodel}'.",
+                    details={"field": data.get("name"), "comodel": comodel, "required_module": req_mod},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Comodel is not in undeclared comodel map.")
+
+
+def _eval_manifest_comodel_depend(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match MANIFEST_DEPENDS observations where a module referenced by a field comodel is missing from that module's depends."""
+    if observation.kind != "MANIFEST_DEPENDS":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a MANIFEST_DEPENDS observation.")
+    data = observation.data or {}
+    declared_deps = set(data.get("value") or [])
+
+    module_comodels = context.get("module_comodels", {}).get(observation.module, set())
+    missing_deps: dict[str, list[str]] = {}
+    for comodel in sorted(module_comodels):
+        if comodel in KNOWN_COMODEL_MODULE_MAP:
+            required_mod = KNOWN_COMODEL_MODULE_MAP[comodel]
+            if required_mod not in declared_deps and required_mod != observation.module:
+                missing_deps.setdefault(required_mod, []).append(comodel)
+
+    if not missing_deps:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="All field comodels have declared dependencies.")
+
+    items = []
+    for req_mod, comodels in missing_deps.items():
+        items.append({
+            "dependency": req_mod,
+            "comodels": comodels,
+            "reason": f"Module '{observation.module}' defines fields referencing comodels {comodels} which require '{req_mod}' in manifest 'depends'.",
+        })
+
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Manifest 'depends' lacks required module dependencies: {list(missing_deps.keys())}.",
+        items=items,
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="Manifest depends lacks module required by relational field comodel.",
+                details={"missing_dependencies": missing_deps},
+            ),
+        ),
+    )
+
+
 def _eval_neutralized_stock_valuation_layer(
     rule: Any,
     observation: Any,
@@ -1524,6 +1724,143 @@ PY19_BEHAVIOR_STOCK_VALUATION_LAYER = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/py_model_inherit_valid.py",),
 )
 
+PY19_FIELD_UOM_CATEGORY = RuleDefinition(
+    rule_id="PY19-FIELD-UOM-CATEGORY-001",
+    title="Removed 'uom.category' model and 'category_id' on 'uom.uom' in Odoo 19",
+    explanation=(
+        "In Odoo 19, 'uom.category' was removed and units of measure are organized "
+        "hierarchically via 'relative_uom_id'. Fields referencing 'uom.category' or related "
+        "to '...uom_id.category_id' fail during server registry loading with "
+        "'Field category_id referenced in related field definition does not exist'."
+    ),
+    suggestion="Neutralize the obsolete uom category related field to allow registry loading.",
+    observation_kinds=("FIELD",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="uom_category_field",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_uom_category.py",),
+    negative_fixtures=("tests/fixtures/negative/py_normal_import.py",),
+)
+
+XML19_VIEW_UOM_CATEGORY = RuleDefinition(
+    rule_id="XML19-VIEW-UOM-CATEGORY-001",
+    title="Obsolete view field referencing removed product_uom_category_id or category_id domain in Odoo 19",
+    explanation=(
+        "In Odoo 19, 'uom.category' was removed. Views referencing '<field name=\"product_uom_category_id\"/>' "
+        "or using domain='[(\"category_id\", ...)]' fail during view validation because the field and category_id do not exist."
+    ),
+    suggestion="Remove the obsolete product_uom_category_id field and category_id domain from the view.",
+    observation_kinds=("XML_FIELD",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_uom_category_field",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_uom_category.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_valid_tree.xml",),
+)
+
+PY19_FIELD_UNKNOWN_COMODEL = RuleDefinition(
+    rule_id="PY19-FIELD-UNKNOWN-COMODEL-001",
+    title="Field references comodel requiring undeclared module dependency",
+    explanation=(
+        "A relational field references a comodel (such as 'pos.config') whose providing "
+        "module ('point_of_sale') is not declared in the addon's manifest 'depends'. "
+        "During database restore or registry loading, Odoo fails with "
+        "'Field ... with unknown comodel_name'."
+    ),
+    suggestion="Verify whether the required module should be added to __manifest__.py 'depends', or if the custom field/model is deprecated and should be refactored or removed.",
+    observation_kinds=("FIELD",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="field_unknown_comodel",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_unknown_comodel.py",),
+    negative_fixtures=("tests/fixtures/negative/py_normal_import.py",),
+)
+
+MAN19_DEP_COMODEL_MISSING = RuleDefinition(
+    rule_id="MAN19-DEP-COMODEL-001",
+    title="Manifest missing module dependency required by relational field comodel",
+    explanation=(
+        "The module defines relational fields with comodels (e.g. 'pos.config') but omits "
+        "the providing module ('point_of_sale') from 'depends' in that module's __manifest__.py. "
+        "This causes server crashes during registry setup ('Field ... with unknown comodel_name')."
+    ),
+    suggestion="Add the required module to 'depends' in that module's __manifest__.py.",
+    observation_kinds=("MANIFEST_DEPENDS",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="manifest_comodel_depend",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/manifest_comodel_dep.py",),
+    negative_fixtures=("tests/fixtures/negative/manifest_valid_dep.py",),
+)
+
+PY19_METHOD_CLEAR_CACHES = RuleDefinition(
+    rule_id="PY19-METHOD-CLEAR-CACHES-001",
+    title="Removed BaseModel.clear_caches() in Odoo 19",
+    explanation=(
+        "In Odoo 19 (and 18), 'BaseModel.clear_caches()' has been removed. "
+        "Calling 'self.clear_caches()' or '<model>.clear_caches()' raises an AttributeError "
+        "('object has no attribute clear_caches'). "
+        "It should be replaced by 'self.env.registry.clear_cache()' (or '<rec>.env.registry.clear_cache()')."
+    ),
+    suggestion="Replace with 'self.env.registry.clear_cache()'.",
+    observation_kinds=("CALL",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=18,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="method_clear_caches",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_clear_caches.py",),
+    negative_fixtures=("tests/fixtures/negative/py_normal_call.py",),
+)
+
 PY16_FIELD_PARAM_SELECT = RuleDefinition(
     rule_id="PY16-FIELD-PARAM-SELECT-001",
     title="Deprecated 'select' parameter in fields.* declaration",
@@ -2219,6 +2556,11 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_BEHAVIOR_STOCK_VALUATION_LAYER,
     XML19_VIEW_MODEL_RENAMED,
     XML19_RECORD_REF_REMAP,
+    PY19_FIELD_UOM_CATEGORY,
+    XML19_VIEW_UOM_CATEGORY,
+    PY19_FIELD_UNKNOWN_COMODEL,
+    MAN19_DEP_COMODEL_MISSING,
+    PY19_METHOD_CLEAR_CACHES,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -2228,9 +2570,14 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "decimal_precision_import": _eval_decimal_precision_import,
     "warning_exception_import": _eval_warning_exception_import,
     "tools_email_re_import": _eval_tools_email_re_import,
+    "method_clear_caches": _eval_method_clear_caches,
     "stock_valuation_layer_model": _eval_stock_valuation_layer_model,
     "stock_valuation_layer_view": _eval_stock_valuation_layer_view,
     "neutralized_stock_valuation_layer": _eval_neutralized_stock_valuation_layer,
+    "uom_category_field": _eval_uom_category_field,
+    "xml_uom_category_field": _eval_xml_uom_category_field,
+    "field_unknown_comodel": _eval_field_unknown_comodel,
+    "manifest_comodel_depend": _eval_manifest_comodel_depend,
     "xml_view_model_renamed": _eval_xml_view_model_renamed,
     "xml_record_ref_remap": _eval_xml_record_ref_remap,
     "field_param_select": _eval_field_param_select,

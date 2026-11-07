@@ -152,7 +152,14 @@ class PythonScanner(ast.NodeVisitor):
                 self.add("FIELD", node, {"name": target.id, "type": field_type, "arguments": positional, "keywords": kwargs, "comodel": comodel, "related": kwargs.get("related")}, context=self.current_context, certainty=certainty)
         self.generic_visit(node)
     def visit_Call(self, node):
-        name = _name(node.func); data = {"callee": name, "arguments": [_literal(x) for x in node.args], "keywords": {x.arg: _literal(x.value) for x in node.keywords if x.arg}}
+        name = _name(node.func)
+        method = node.func.attr if isinstance(node.func, ast.Attribute) else (name.split(".")[-1] if name else None)
+        data = {
+            "callee": name,
+            "method": method,
+            "arguments": [_literal(x) for x in node.args],
+            "keywords": {x.arg: _literal(x.value) for x in node.keywords if x.arg},
+        }
         self.add("CALL", node, data)
         self.generic_visit(node)
     def visit_Attribute(self, node):

@@ -1665,3 +1665,238 @@ def generate_py_tools_email_re_patch(
     )
 
 
+def _safe_literal(node: ast.AST | None) -> Any:
+    if node is None:
+        return None
+    try:
+        return ast.literal_eval(node)
+    except Exception:
+        return None
+
+
+def generate_py_uom_category_field_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Neutralize obsolete product_uom_category_id / uom category related fields or strip category_id domains."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+
+    target_assign: ast.Assign | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            start = node.lineno
+            end = node.end_lineno or node.lineno
+            if start <= finding.start_line <= end:
+                target_assign = node
+                break
+
+    if target_assign is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No field assignment found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    target_names = [t.id for t in target_assign.targets if isinstance(t, ast.Name)]
+    is_category_field = any(name == "product_uom_category_id" for name in target_names)
+
+    call_node: ast.Call | None = target_assign.value if isinstance(target_assign.value, ast.Call) else None
+    domain_kw: ast.keyword | None = None
+    if call_node:
+        for kw in call_node.keywords:
+            val = _safe_literal(kw.value)
+            if kw.arg == "related":
+                if isinstance(val, str) and ("category_id" in val or "uom.category" in val):
+                    is_category_field = True
+            elif kw.arg == "comodel_name":
+                if val == "uom.category":
+                    is_category_field = True
+            elif kw.arg == "domain":
+                if isinstance(val, (str, list)) and "category_id" in str(val):
+                    domain_kw = kw
+        if not is_category_field and call_node.args and _safe_literal(call_node.args[0]) == "uom.category":
+            is_category_field = True
+
+    # Case 1: Obsolete category field
+    if is_category_field:
+        start_lineno = target_assign.lineno
+        end_lineno = target_assign.end_lineno or target_assign.lineno
+        start_char = sum(len(lines[i]) for i in range(start_lineno - 1))
+        end_char = sum(len(lines[i]) for i in range(end_lineno))
+
+        assign_lines = lines[start_lineno - 1 : end_lineno]
+        commented = []
+        for line in assign_lines:
+            if line.strip():
+                indent_len = len(line) - len(line.lstrip())
+                indent = line[:indent_len]
+                rest = line[indent_len:]
+                commented.append(f"{indent}# [Odoo 19 Migration: removed uom.category] {rest}")
+            else:
+                commented.append(line)
+        replacement = "".join(commented)
+
+        edit = SourceEdit(
+            start_byte=start_char,
+            end_byte=end_char,
+            replacement=replacement,
+            description="Comment out obsolete uom category related field",
+        )
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=(edit,),
+            expected_postconditions=("uom_category_field_neutralized",),
+            required_validators=("python_ast_parse", "rescan_clears_finding"),
+        )
+
+    # Case 2: Strip category_id domain parameter
+    if domain_kw is not None and domain_kw.lineno is not None and domain_kw.end_lineno is not None:
+        kw_start = _ast_pos_to_char_offset(lines, domain_kw.lineno, domain_kw.col_offset)
+        kw_end = _ast_pos_to_char_offset(lines, domain_kw.end_lineno, domain_kw.end_col_offset)
+
+        trailing = original_text[kw_end:]
+        m_comma = re.match(r"^[ \t]*,[ \t]*\r?\n?", trailing)
+        if m_comma:
+            end_char = kw_end + m_comma.end()
+            start_char = kw_start
+        else:
+            leading = original_text[:kw_start]
+            m_lead = re.search(r",[ \t]*\r?\n?[ \t]*$", leading)
+            if m_lead:
+                start_char = m_lead.start()
+                end_char = kw_end
+            else:
+                start_char = kw_start
+                end_char = kw_end
+
+        edit = SourceEdit(
+            start_byte=start_char,
+            end_byte=end_char,
+            replacement="",
+            description="Remove obsolete category_id domain parameter from uom field",
+        )
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=(edit,),
+            expected_postconditions=("uom_domain_stripped",),
+            required_validators=("python_ast_parse", "rescan_clears_finding"),
+        )
+
+    return FixResult(
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        status=FixStatus.SKIPPED_AMBIGUOUS,
+        reason=f"Unable to safely determine patch pattern for field at line {finding.start_line}.",
+        finding_id=finding.id,
+    )
+
+
+def generate_py_method_clear_caches_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """
+    Replace deprecated/removed BaseModel.clear_caches() with env.registry.clear_cache().
+    In Odoo 19 (and 18), BaseModel.clear_caches() is removed.
+    """
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    target_call: ast.Call | None = None
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "clear_caches"
+            and node.lineno == finding.start_line
+        ):
+            target_call = node
+            break
+
+    if target_call is None:
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "clear_caches"
+                and abs(node.lineno - finding.start_line) <= 1
+            ):
+                target_call = node
+                break
+
+    if target_call is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No clear_caches() call found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    caller_expr = ast.unparse(target_call.func.value).strip()
+    args_items = [ast.unparse(a).strip() for a in target_call.args]
+    if target_call.keywords:
+        args_items.extend(f"{kw.arg}={ast.unparse(kw.value).strip()}" for kw in target_call.keywords if kw.arg)
+    args_str = ", ".join(args_items)
+
+    if caller_expr == "self":
+        replacement = f"self.env.registry.clear_cache({args_str})"
+    elif caller_expr.startswith("self.env[") or caller_expr.startswith("self.env.") or caller_expr == "self.env":
+        replacement = f"self.env.registry.clear_cache({args_str})"
+    else:
+        replacement = f"{caller_expr}.env.registry.clear_cache({args_str})"
+
+    start_byte = _ast_pos_to_char_offset(lines, target_call.lineno, target_call.col_offset)
+    end_byte = _ast_pos_to_char_offset(lines, target_call.end_lineno, target_call.end_col_offset)
+
+    edit = SourceEdit(
+        start_byte=start_byte,
+        end_byte=end_byte,
+        replacement=replacement,
+        description=f"Replace '{original_text[start_byte:end_byte]}' with '{replacement}'",
+    )
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("clear_caches_replaced",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
+

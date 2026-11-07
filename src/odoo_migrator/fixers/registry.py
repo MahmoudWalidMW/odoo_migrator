@@ -35,6 +35,10 @@ SAFE_FIX_ALLOWLIST: frozenset[str] = frozenset({
     "XML19-VIEW-STOCK-VALUATION-LAYER-001",
     "XML19-VIEW-MODEL-RENAMED-001",
     "XML19-RECORD-REF-REMAP-001",
+    "PY19-FIELD-UOM-CATEGORY-001",
+    "XML19-VIEW-UOM-CATEGORY-001",
+    "MAN19-DEP-COMODEL-001",
+    "PY19-METHOD-CLEAR-CACHES-001",
 })
 
 FixerFn = Callable[[Finding, RuleDefinition, str, dict[str, Any]], PatchPlan | FixResult]
