@@ -49,23 +49,29 @@ class PythonScanner(ast.NodeVisitor):
         has_dynamic_inherit = False
 
         for stmt in node.body:
+            targets = []
+            value = None
             if isinstance(stmt, ast.Assign):
-                for target in stmt.targets:
-                    if isinstance(target, ast.Name):
-                        if target.id == "_name":
-                            val = _literal(stmt.value)
-                            if isinstance(val, str) and val.strip():
-                                raw_name = val.strip()
-                            else:
-                                has_dynamic_name = True
-                        elif target.id == "_inherit":
-                            val = _literal(stmt.value)
-                            if isinstance(val, str) and val.strip():
-                                raw_inherit = val.strip()
-                            elif isinstance(val, list):
-                                raw_inherit = val
-                            else:
-                                has_dynamic_inherit = True
+                targets = [target for target in stmt.targets if isinstance(target, ast.Name)]
+                value = stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                targets = [stmt.target]
+                value = stmt.value
+            for target in targets:
+                if target.id == "_name":
+                    val = _literal(value)
+                    if isinstance(val, str) and val.strip():
+                        raw_name = val.strip()
+                    else:
+                        has_dynamic_name = True
+                elif target.id == "_inherit":
+                    val = _literal(value)
+                    if isinstance(val, str) and val.strip():
+                        raw_inherit = val.strip()
+                    elif isinstance(val, list):
+                        raw_inherit = val
+                    else:
+                        has_dynamic_inherit = True
 
         if raw_name:
             return raw_name, ResolutionCertainty.KNOWN
@@ -171,6 +177,35 @@ class PythonScanner(ast.NodeVisitor):
                         certainty = ResolutionCertainty.UNKNOWN
                 self.add("FIELD", node, {"name": target.id, "type": field_type, "arguments": positional, "keywords": kwargs, "comodel": comodel, "related": kwargs.get("related")}, context=self.current_context, certainty=certainty)
         self.generic_visit(node)
+
+    def visit_AnnAssign(self, node):
+        """Scan annotated assignments used by newer Odoo code and type-aware addons."""
+        target = node.target
+        if isinstance(target, ast.Name) and isinstance(node.value, ast.Call) and (_name(node.value.func) or "").startswith("fields."):
+            kwargs = {k.arg: _literal(k.value) for k in node.value.keywords if k.arg}
+            positional = [_literal(x) for x in node.value.args]
+            field_type = _name(node.value.func).split(".")[-1]
+            comodel = kwargs.get("comodel_name")
+            certainty = ResolutionCertainty.KNOWN
+            if field_type in RELATIONAL_FIELDS:
+                comodel = comodel or (positional[0] if positional else None)
+                if not isinstance(comodel, str):
+                    certainty = ResolutionCertainty.UNKNOWN
+            self.add(
+                "FIELD",
+                node,
+                {
+                    "name": target.id,
+                    "type": field_type,
+                    "arguments": positional,
+                    "keywords": kwargs,
+                    "comodel": comodel,
+                    "related": kwargs.get("related"),
+                },
+                context=self.current_context,
+                certainty=certainty,
+            )
+        self.generic_visit(node)
     def visit_Call(self, node):
         name = _name(node.func)
         method = node.func.attr if isinstance(node.func, ast.Attribute) else (name.split(".")[-1] if name else None)
@@ -183,7 +218,14 @@ class PythonScanner(ast.NodeVisitor):
         self.add("CALL", node, data)
         self.generic_visit(node)
     def visit_Attribute(self, node):
-        if isinstance(node.ctx, ast.Load): self.add("ATTRIBUTE_ACCESS", node, {"attribute": node.attr, "base": _name(node.value)}, {"resolved_model": "unknown"}, ResolutionCertainty.UNKNOWN)
+        if isinstance(node.ctx, ast.Load):
+            self.add(
+                "ATTRIBUTE_ACCESS",
+                node,
+                {"attribute": node.attr, "base": _name(node.value)},
+                context=self.current_context,
+                certainty=ResolutionCertainty.UNKNOWN,
+            )
         self.generic_visit(node)
     def visit_Subscript(self, node):
         key = _literal(node.slice)

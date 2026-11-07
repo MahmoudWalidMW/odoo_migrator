@@ -197,17 +197,23 @@ def index_python_file(
 
         # Scan class body for _name, _inherit, _inherits, _description
         for stmt in node.body:
+            targets = []
+            value = None
             if isinstance(stmt, ast.Assign):
-                for target in stmt.targets:
-                    if isinstance(target, ast.Name):
-                        if target.id == "_name":
-                            raw_name = _extract_literal_str(stmt.value)
-                        elif target.id == "_inherit":
-                            raw_inherit.extend(_extract_inherit_list(stmt.value))
-                        elif target.id == "_inherits":
-                            raw_inherits = _extract_inherits_dict(stmt.value)
-                        elif target.id == "_description":
-                            description = _extract_literal_str(stmt.value) or ""
+                targets = [target for target in stmt.targets if isinstance(target, ast.Name)]
+                value = stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                targets = [stmt.target]
+                value = stmt.value
+            for target in targets:
+                if target.id == "_name":
+                    raw_name = _extract_literal_str(value)
+                elif target.id == "_inherit":
+                    raw_inherit.extend(_extract_inherit_list(value))
+                elif target.id == "_inherits":
+                    raw_inherits = _extract_inherits_dict(value)
+                elif target.id == "_description":
+                    description = _extract_literal_str(value) or ""
 
         # Determine effective model names
         effective_models: list[str] = []
@@ -246,14 +252,15 @@ def index_python_file(
         # Scan class body for fields and methods
         for stmt in node.body:
             # Field assignments
-            if isinstance(stmt, ast.Assign):
+            if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
                 call_info = None
                 if isinstance(stmt.value, ast.Call):
                     call_info = _extract_field_call_info(stmt.value)
 
                 if call_info:
                     f_type, f_meta = call_info
-                    for target in stmt.targets:
+                    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+                    for target in targets:
                         if isinstance(target, ast.Name):
                             field_name = target.id
                             f_loc = TargetLocation(

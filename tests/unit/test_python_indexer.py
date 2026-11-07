@@ -116,3 +116,36 @@ def test_index_python_syntax_error(tmp_path: Path):
 
     assert len(diagnostics) == 1
     assert diagnostics[0]["code"] == "TARGET_PYTHON_SYNTAX_ERROR"
+
+
+def test_index_python_annotated_model_and_field_assignments(tmp_path: Path):
+    code = '''
+from odoo import fields, models
+
+class Employee(models.Model):
+    _name: str = "hr.employee"
+    _inherit: str = "hr.employee.base"
+    version_id: fields.Many2one = fields.Many2one("hr.version", related="employee_id.version_id")
+'''
+    py_file = tmp_path / "employee.py"
+    py_file.write_text(code, encoding="utf-8")
+    models: dict = {}
+    fields: dict = {}
+    methods: dict = {}
+    diagnostics: list = []
+
+    index_python_file(
+        file_path=py_file,
+        rel_path="hr/models/employee.py",
+        module_name="hr",
+        origin=SourceOrigin.COMMUNITY,
+        models=models,
+        fields=fields,
+        methods=methods,
+        diagnostics=diagnostics,
+    )
+
+    assert diagnostics == []
+    assert "hr.employee" in models
+    assert fields["hr.employee"]["version_id"][0].comodel == "hr.version"
+    assert fields["hr.employee"]["version_id"][0].related == "employee_id.version_id"

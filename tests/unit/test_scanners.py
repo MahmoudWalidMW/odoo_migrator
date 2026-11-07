@@ -33,6 +33,19 @@ def test_field_comodel_and_domain_safety():
     assert fields["b"].certainty.value == "unknown"
     assert len([x for x in found if x.kind == "DOMAIN"]) == 1
 
+
+def test_python_scanner_supports_annotated_fields_and_model_identity():
+    source = '''
+class Employee(models.Model):
+    _name: str = "hr.employee"
+    version_id: fields.Many2one = fields.Many2one("hr.version")
+'''
+    found = PythonScanner.scan_text(source, "hr_custom", "models/employee.py")
+    field = next(item for item in found if item.kind == "FIELD")
+    assert field.context["model_name"] == "hr.employee"
+    assert field.data["name"] == "version_id"
+    assert field.data["comodel"] == "hr.version"
+
 def test_js_literals_comments_and_lines_are_ignored():
     source='// odoo.define("fake")\n/* require("fake") */\nconst a = "odoo.define(\\\'fake\\\')";\nconst url="https://x";\n/* multi\n line */\nodoo.define("real", function () {});'
     found=JavaScriptScanner.scan_text(source,"x","static/src/js/x.js", "runtime")

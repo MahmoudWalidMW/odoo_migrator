@@ -418,6 +418,46 @@ def _eval_payslip_contract_id(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No contract_id reference on hr.payslip.")
 
 
+def _eval_employee_contract_id(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Report contract_id references proven to belong to hr.employee in Odoo 19."""
+    model_name = (observation.context or {}).get("model_name") or ""
+    data = observation.data or {}
+    if model_name != "hr.employee":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not on hr.employee.")
+
+    matched = False
+    details: dict[str, Any] = {"model": model_name}
+    if observation.kind == "FUNCTION":
+        depends = data.get("depends") or []
+        matched = any(d == "contract_id" or d.startswith("contract_id.") for d in depends)
+        details["depends"] = depends
+    elif observation.kind == "FIELD":
+        related = data.get("related") or ""
+        matched = related == "contract_id" or related.startswith("contract_id.")
+        details["related"] = related
+    elif observation.kind == "ATTRIBUTE_ACCESS":
+        matched = data.get("attribute") == "contract_id"
+        details["base"] = data.get("base")
+
+    if not matched:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No hr.employee contract_id reference.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason="hr.employee.contract_id was replaced by version_id in Odoo 19.",
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="A contract_id reference is attached to hr.employee.",
+            details=details,
+        ),),
+    )
+
+
 def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str | None]:
     """
     Remaps known renamed field paths between Odoo versions.
@@ -529,10 +569,13 @@ def _eval_api_depends_renamed_path(
     cls_ctx = observation.context or {}
     model_name = cls_ctx.get("model_name")
     data = observation.data or {}
+    target_version = int(context.get("target_version") or 19)
 
     if observation.kind == "FUNCTION":
         depends = data.get("depends") or []
         for path in depends:
+            if target_version < 19 and "product_uom" in path:
+                continue
             new_path, reason = remap_field_path(path, model_name)
             if new_path != path:
                 return RuleEvaluationResult(
@@ -551,6 +594,8 @@ def _eval_api_depends_renamed_path(
     elif observation.kind == "FIELD":
         related = data.get("related")
         if related and isinstance(related, str):
+            if target_version < 19 and "product_uom" in related:
+                return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="product_uom remains valid before Odoo 19.")
             new_path, reason = remap_field_path(related, model_name)
             if new_path != related:
                 return RuleEvaluationResult(
@@ -620,7 +665,7 @@ def _eval_purchase_order_line_uom(
     if attr == "product_uom" and is_line_var:
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
-            reason="Field 'product_uom' on purchase/sale line was renamed to 'product_uom_id' in Odoo 18.",
+            reason="Field 'product_uom' on purchase/sale line was renamed to 'product_uom_id' in Odoo 19.",
             evidence=(
                 EvidenceResolution(
                     state=EvidenceState.SATISFIED,
@@ -1623,6 +1668,64 @@ def _eval_xml_cron_numbercall(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a numbercall cron field.")
 
 
+def _eval_xml_cron_doall(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match the removed ir.cron.doall field while preserving its manual semantics."""
+    if observation.kind != "CRON_FIELD" or (observation.data or {}).get("name") != "doall":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ir.cron doall field.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason="The ir.cron.doall field is not available in the Odoo 19 target model.",
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="An ir.cron record contains the removed doall field.",
+            details=dict(observation.data or {}),
+        ),),
+    )
+
+
+def _eval_xml_removed_groups_fields(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Report Odoo 19 groups/category field changes without applying semantic rewrites."""
+    if observation.kind != "XML_FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML field.")
+    data = observation.data or {}
+    name = data.get("name")
+    model = (observation.context or {}).get("record_model")
+    if name == "groups_id" and model in {"res.users", "ir.ui.view", "ir.ui.menu", "ir.actions.act_window", "ir.actions.server", "ir.actions.report", "website.page.properties"}:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"{model}.groups_id was renamed to group_ids in Odoo 19.",
+            evidence=(EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="An affected technical model uses groups_id.",
+                details={"model": model, "field": name, "replacement": "group_ids"},
+            ),),
+        )
+    if name == "category_id" and model == "res.groups":
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="res.groups.category_id was replaced by privilege_id in Odoo 19 and requires privilege migration.",
+            evidence=(EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="A res.groups record uses the removed category_id field.",
+                details={"model": model, "field": name, "replacement": "privilege_id"},
+            ),),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an affected Odoo 19 groups field.")
+
+
 def _eval_xml_kanban_box(
     rule: Any,
     observation: Any,
@@ -2151,6 +2254,32 @@ PY19_PAYSLIP_CONTRACT_ID = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
+PY19_EMPLOYEE_CONTRACT_ID = RuleDefinition(
+    rule_id="PY19-EMPLOYEE-CONTRACT-ID-001",
+    title="Renamed contract_id on hr.employee in Odoo 19",
+    explanation=(
+        "Odoo 19 replaced the contract relationship on hr.employee with the version relationship. "
+        "References proven to resolve to hr.employee.contract_id require a semantic review before using version_id."
+    ),
+    suggestion="Review the reference and migrate it to hr.employee.version_id where the business meaning is equivalent.",
+    observation_kinds=("FUNCTION", "FIELD", "ATTRIBUTE_ACCESS"),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="employee_contract_id",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_employee_contract.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
 PY19_API_DEPENDS_RENAMED_PATH = RuleDefinition(
     rule_id="PY19-API-DEPENDS-RENAMED-PATH-001",
     title="Renamed core field in @api.depends or related field path in Odoo 17-19",
@@ -2210,17 +2339,17 @@ PY17_STOCK_MOVE_LINE_QTY_DONE = RuleDefinition(
 
 PY18_PURCHASE_ORDER_LINE_UOM = RuleDefinition(
     rule_id="PY18-PURCHASE-ORDER-LINE-UOM-001",
-    title="Renamed product_uom to product_uom_id on purchase.order.line in Odoo 18",
+    title="Renamed product_uom to product_uom_id on purchase.order.line in Odoo 19",
     explanation=(
-        "In Odoo 18, 'product_uom' on 'purchase.order.line' and 'sale.order.line' was renamed "
+        "In Odoo 19, 'product_uom' on 'purchase.order.line' and 'sale.order.line' was renamed "
         "to 'product_uom_id' to follow Odoo naming conventions. Accessing .product_uom raises an AttributeError."
     ),
     suggestion="Replace 'product_uom' with 'product_uom_id' on purchase/sale order line instances.",
     observation_kinds=("ATTRIBUTE_ACCESS",),
-    packs=("common", "target_19", "17_to_18", "18_to_19"),
+    packs=("common", "target_19", "18_to_19"),
     from_min=16,
     from_max=18,
-    to_min=18,
+    to_min=19,
     to_max=19,
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
@@ -2230,7 +2359,7 @@ PY18_PURCHASE_ORDER_LINE_UOM = RuleDefinition(
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="purchase_order_line_uom",
     lifecycle=RuleLifecycle.PROMOTED,
-    positive_fixtures=("tests/fixtures/positive/py_payslip_contract.py",),
+    positive_fixtures=("tests/fixtures/positive/py_purchase_order_line_uom.py",),
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
@@ -2750,6 +2879,59 @@ XML19_CRON_NUMBERCALL = RuleDefinition(
     ),
 )
 
+XML19_CRON_DOALL = RuleDefinition(
+    rule_id="XML19-CRON-DOALL-001",
+    title="Removed ir.cron.doall field in Odoo 19",
+    explanation=(
+        "The ir.cron.doall field is not available in the Odoo 19 target model. "
+        "Its removal changes missed-execution behavior, so the source must be reviewed manually."
+    ),
+    suggestion="Review the cron's missed-execution requirement and remove or redesign the field manually.",
+    observation_kinds=("CRON_FIELD",),
+    packs=("18_to_19",),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_cron_doall",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_cron_doall.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_cron_modern.xml",),
+)
+
+XML19_REMOVED_GROUP_FIELDS = RuleDefinition(
+    rule_id="XML19-REMOVED-GROUP-FIELDS-001",
+    title="Odoo 19 groups field migration requires review",
+    explanation=(
+        "Odoo 19 renamed groups_id to group_ids on affected technical models. "
+        "res.groups.category_id was replaced by privilege_id and a res.groups.privilege record, "
+        "so category migration is semantic rather than a blind field rename."
+    ),
+    suggestion="Use group_ids for proven technical-model mappings; manually migrate res.groups categories to privileges.",
+    observation_kinds=("XML_FIELD",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_removed_groups_fields",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_removed_group_fields.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
+)
+
 XML19_KANBAN_BOX = RuleDefinition(
     rule_id="XML19-KANBAN-BOX-001",
     title="Legacy Kanban t-name='kanban-box' QWeb template",
@@ -2918,6 +3100,8 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     XML18_VIEW_CHATTER,
     XML19_SEARCH_GROUP,
     XML19_CRON_NUMBERCALL,
+    XML19_CRON_DOALL,
+    XML19_REMOVED_GROUP_FIELDS,
     XML19_KANBAN_BOX,
     PY17_ORM_NAME_GET,
     PY19_ORM_SQL_CONSTRAINTS,
@@ -2935,6 +3119,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     MAN19_DEP_COMODEL_MISSING,
     PY19_METHOD_CLEAR_CACHES,
     PY19_PAYSLIP_CONTRACT_ID,
+    PY19_EMPLOYEE_CONTRACT_ID,
     PY19_API_DEPENDS_RENAMED_PATH,
     PY17_STOCK_MOVE_LINE_QTY_DONE,
     PY18_PURCHASE_ORDER_LINE_UOM,
@@ -2949,6 +3134,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "tools_email_re_import": _eval_tools_email_re_import,
     "method_clear_caches": _eval_method_clear_caches,
     "payslip_contract_id": _eval_payslip_contract_id,
+    "employee_contract_id": _eval_employee_contract_id,
     "api_depends_renamed_path": _eval_api_depends_renamed_path,
     "stock_move_line_qty_done": _eval_stock_move_line_qty_done,
     "purchase_order_line_uom": _eval_purchase_order_line_uom,
@@ -2978,6 +3164,8 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "xml_view_chatter": _eval_xml_view_chatter,
     "xml_search_group": _eval_xml_search_group,
     "xml_cron_numbercall": _eval_xml_cron_numbercall,
+    "xml_cron_doall": _eval_xml_cron_doall,
+    "xml_removed_groups_fields": _eval_xml_removed_groups_fields,
     "xml_kanban_box": _eval_xml_kanban_box,
     "py_name_get": _eval_py_name_get,
     "py_sql_constraints": _eval_py_sql_constraints,

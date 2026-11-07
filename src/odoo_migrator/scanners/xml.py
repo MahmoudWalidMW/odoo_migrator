@@ -9,7 +9,7 @@ class XmlScanner:
             return [Observation("SOURCE_PARSE_ERROR", module, file, scope, {"message": str(error.error_log.last_error.message)}, SourceSpan(error.position[0], error.position[1]), {}, ResolutionCertainty.UNKNOWN, "xml_lxml")]
         result=[]
         def context(node):
-            record = node if node.tag == "record" else next((parent for parent in node.iterancestors() if parent.tag == "record" and parent.get("model") == "ir.ui.view"), None)
+            record = node if node.tag == "record" else next((parent for parent in node.iterancestors() if parent.tag == "record"), None)
             if record is None: return {}
             values = {"view_xmlid": record.get("id"), "record_model": record.get("model")}
             for field in record.findall("field"):
@@ -34,8 +34,8 @@ class XmlScanner:
                     val = (node.text or "").strip()
                     if val:
                         add("ACT_WINDOW_VIEW_MODE", node, {"value": val, "record_id": parent_rec.get("id") if parent_rec is not None else None, "record_model": parent_model})
-                if a.get("name") == "numbercall" and parent_model == "ir.cron":
-                    add("CRON_FIELD", node, {"name": "numbercall", "record_id": parent_rec.get("id") if parent_rec is not None else None})
+                if a.get("name") in {"numbercall", "doall"} and parent_model == "ir.cron":
+                    add("CRON_FIELD", node, {"name": a.get("name"), "record_id": parent_rec.get("id") if parent_rec is not None else None})
             if "groups" in a and a.get("groups"):
                 add("XML_ELEMENT_GROUPS", node, {"groups": a.get("groups").strip(), "tag": node.tag})
             if node.tag == "xpath": add("XPATH",node,{"selector":a.get("expr"),"position":a.get("position")})
