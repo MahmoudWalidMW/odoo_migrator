@@ -73,9 +73,9 @@ def incomplete_target_index():
 # ---------------------------------------------------------------------------
 
 def test_starter_rules_count_and_promotion(starter_registry):
-    assert len(STARTER_RULES) == 44
+    assert len(STARTER_RULES) == 51
     active_16_19 = starter_registry.active(16, 19)
-    assert len(active_16_19) == 44
+    assert len(active_16_19) == 51
     for rule in active_16_19:
         assert rule.rule_id
         assert rule.positive_fixtures
@@ -120,7 +120,7 @@ def test_rule_meta_invariants(starter_registry, starter_evaluators):
 def test_version_transition_and_pack_filtering(starter_registry):
     # Transition 16 -> 19 activates all starter rules
     active_16_19 = starter_registry.active(16, 19)
-    assert len(active_16_19) == 44
+    assert len(active_16_19) == 51
 
     # Transition 17 -> 19 activates common, 17_to_18, 18_to_19, target_19 (not 16_to_17)
     active_17_19 = starter_registry.active(17, 19)
@@ -135,7 +135,7 @@ def test_version_transition_and_pack_filtering(starter_registry):
     assert "PY19-HTTP-ROUTE-JSON-001" in active_ids_17_19
     assert "MAN19-DEP-MISSING-001" in active_ids_17_19
     assert "PY19-IMPORT-DECIMAL-PRECISION-001" in active_ids_17_19
-    assert len(active_17_19) == 38
+    assert len(active_17_19) == 45
 
     # Transition 18 -> 19 activates common, 18_to_19, target_19
     active_18_19 = starter_registry.active(18, 19)
@@ -146,7 +146,7 @@ def test_version_transition_and_pack_filtering(starter_registry):
     assert "PY19-IMPORT-OSV-001" in active_ids_18_19
     assert "PY19-IMPORT-DECIMAL-PRECISION-001" in active_ids_18_19
     assert "MAN19-DEP-MISSING-001" in active_ids_18_19
-    assert len(active_18_19) == 33
+    assert len(active_18_19) == 40
 
     # Transition 19 -> 19 has no source-migration rules active
     active_19_19 = starter_registry.active(19, 19)

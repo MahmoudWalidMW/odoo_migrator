@@ -1,0 +1,6 @@
+<odoo>
+    <record id="broken_partner" model="res.partner">
+        <field name="name">Partner</field>
+        <field name="removed_from_target">legacy</field>
+    </record>
+</odoo>

@@ -162,6 +162,23 @@ class TargetFieldInfo:
         )
 
 
+@dataclass(frozen=True)
+class FieldPathResolution:
+    """Result of resolving a dotted field path through target comodels."""
+
+    status: str
+    start_model: str
+    path: str
+    resolved_models: tuple[str, ...] = ()
+    failed_model: str | None = None
+    failed_field: str | None = None
+    reason: str = ""
+
+    @property
+    def is_resolved(self) -> bool:
+        return self.status == "resolved"
+
+
 @dataclass
 class TargetMethodInfo:
     name: str
@@ -300,6 +317,7 @@ class TargetIndexMetadata:
     built_at: str = ""
     fingerprint_strategy: str = "git_head"
     is_complete_target: bool = False
+    core_models_indexed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -312,6 +330,7 @@ class TargetIndexMetadata:
             "built_at": self.built_at,
             "fingerprint_strategy": self.fingerprint_strategy,
             "is_complete_target": self.is_complete_target,
+            "core_models_indexed": self.core_models_indexed,
         }
 
     @classmethod
@@ -326,6 +345,7 @@ class TargetIndexMetadata:
             built_at=data.get("built_at", ""),
             fingerprint_strategy=data.get("fingerprint_strategy", "git_head"),
             is_complete_target=data.get("is_complete_target", False),
+            core_models_indexed=data.get("core_models_indexed", False),
         )
 
 

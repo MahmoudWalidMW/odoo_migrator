@@ -73,12 +73,25 @@ def test_deterministic_findings_and_fingerprints():
     assert len(second_run) == 1
     finding = first_run[0]
 
-    expected_fp = compute_fingerprint("TEST-SYNTHETIC-001", "models/order.py", "TEST_KIND:15")
+    expected_fp = compute_fingerprint("TEST-SYNTHETIC-001", "symbol/models/order.py", "TEST_KIND:15")
     assert finding.fingerprint == expected_fp
     assert finding.fingerprint == second_run[0].fingerprint
     assert finding.title == rule.title
     assert finding.message == rule.explanation
     assert finding.suggestion == rule.suggestion
+
+
+def test_module_relative_identity_prevents_cross_addon_dedup_and_matches_absolute_paths():
+    rule = _make_synthetic_rule()
+    engine = RuleEngine(RuleRegistry([rule]))
+    relative = Observation("TEST_KIND", "mod_a", "__manifest__.py", "runtime", span=SourceSpan(1), scanner="python_ast")
+    absolute = Observation("TEST_KIND", "mod_a", "/tmp/project/mod_a/__manifest__.py", "runtime", span=SourceSpan(1), scanner="python_ast")
+    other = Observation("TEST_KIND", "mod_b", "__manifest__.py", "runtime", span=SourceSpan(1), scanner="python_ast")
+    first = engine.evaluate([relative])[0]
+    second = engine.evaluate([absolute])[0]
+    both = engine.evaluate([relative, other])
+    assert first.fingerprint == second.fingerprint
+    assert len(both) == 2
 
 
 def test_observation_match_alone_generates_no_finding_when_evaluator_rejects():

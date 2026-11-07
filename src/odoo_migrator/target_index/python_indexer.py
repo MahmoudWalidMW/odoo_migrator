@@ -289,7 +289,12 @@ def index_python_file(
             # Methods
             elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 method_name = stmt.name
-                param_names = [a.arg for a in stmt.args.args]
+                param_names = [a.arg for a in stmt.args.posonlyargs + stmt.args.args]
+                if stmt.args.posonlyargs:
+                    param_names.insert(len(stmt.args.posonlyargs), "/")
+                if stmt.args.args and stmt.args.kwonlyargs:
+                    param_names.append("*")
+                param_names.extend(a.arg for a in stmt.args.kwonlyargs)
                 if stmt.args.vararg:
                     param_names.append(f"*{stmt.args.vararg.arg}")
                 if stmt.args.kwarg:

@@ -54,6 +54,10 @@ class ResPartner(models.Model):
     (mail_dir / "models" / "mail_thread.py").write_text("""
 from odoo import models, fields
 
+class MailMessage(models.Model):
+    _name = 'mail.message'
+    res_id = fields.Integer()
+
 class MailThread(models.AbstractModel):
     _name = 'mail.thread'
     message_ids = fields.One2many('mail.message', 'res_id', 'Messages')
@@ -123,6 +127,7 @@ def test_build_and_query_target_index(tmp_path: Path):
     assert index.has_module("account_reports")
     assert index.modules["account_reports"].origin == SourceOrigin.ENTERPRISE
     assert index.module_dependencies("account_reports") == ["base", "mail"]
+    assert index.module_dependency_closure("account_reports") == {"account_reports", "base", "mail"}
 
     # 2. Models
     assert index.has_model("res.partner")
@@ -152,10 +157,24 @@ def test_build_and_query_target_index(tmp_path: Path):
     assert len(defs_msg) == 1
     assert defs_msg[0].model_name == "res.partner"
 
+    visible_msg, _ = index.effective_field_definitions("account_reports", "res.partner", "message_ids")
+    assert visible_msg
+    hidden_msg, hidden_cert = index.effective_field_definitions("base", "res.partner", "message_ids")
+    assert hidden_msg == []
+    assert hidden_cert == InheritanceCertainty.DIRECTLY_DECLARED
+
     # Confirmed absent field (all parents resolved)
     has_fake, cert_fake, _ = index.model_has_field("res.partner", "non_existent_field")
     assert has_fake is False
     assert cert_fake == InheritanceCertainty.DIRECTLY_DECLARED
+
+    resolved_path = index.resolve_field_path("res.partner", "message_ids.res_id")
+    assert resolved_path.status == "resolved"
+    assert resolved_path.resolved_models == ("res.partner", "mail.message")
+
+    missing_path = index.resolve_field_path("res.partner", "message_ids.not_a_field")
+    assert missing_path.status == "missing"
+    assert missing_path.failed_model == "mail.message"
 
     # 4. Incomplete inheritance safety:
     # Model inherits from unindexed model -> absence must be UNKNOWN, not confirmed absent!

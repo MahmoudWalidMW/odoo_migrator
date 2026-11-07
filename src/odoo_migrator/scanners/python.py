@@ -1,4 +1,5 @@
 import ast
+import re
 from pathlib import Path
 from typing import Any
 from .models import Observation, ResolutionCertainty, SourceSpan, normalized
@@ -33,10 +34,47 @@ class PythonScanner(ast.NodeVisitor):
     def __init__(self, module: str, file: str, scope: str = "runtime"):
         self.module, self.file, self.scope, self.observations = module, file.replace("\\", "/"), scope, []
         self.class_context_stack: list[dict[str, Any]] = []
+        self.recordset_alias_stack: list[dict[str, str]] = []
 
     @property
     def current_context(self) -> dict[str, Any]:
         return dict(self.class_context_stack[-1]) if self.class_context_stack else {}
+
+    @property
+    def current_recordset_aliases(self) -> dict[str, str]:
+        return self.recordset_alias_stack[-1] if self.recordset_alias_stack else {}
+
+    def _infer_recordset_model(self, node) -> str | None:
+        """Infer only explicit env/model recordsets; never infer from variable names."""
+        if isinstance(node, ast.Name):
+            return self.current_recordset_aliases.get(node.id)
+        if isinstance(node, ast.Subscript) and (
+            (isinstance(node.value, ast.Attribute) and node.value.attr == "env")
+            or (isinstance(node.value, ast.Name) and node.value.id == "env")
+        ):
+            key = _literal(node.slice)
+            return key if isinstance(key, str) else None
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in {"browse", "search", "search_count", "sudo", "with_context", "with_company", "with_user"}:
+                return self._infer_recordset_model(node.func.value)
+        if isinstance(node, ast.Attribute):
+            return self._infer_recordset_model(node.value)
+        return None
+
+    def _collect_recordset_aliases(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, str]:
+        aliases: dict[str, str] = {}
+        for item in ast.walk(node):
+            if isinstance(item, ast.Assign):
+                model = self._infer_recordset_model(item.value)
+                if model:
+                    for target in item.targets:
+                        if isinstance(target, ast.Name):
+                            aliases[target.id] = model
+            elif isinstance(item, (ast.For, ast.AsyncFor)):
+                model = self._infer_recordset_model(item.iter)
+                if model and isinstance(item.target, ast.Name):
+                    aliases[item.target.id] = model
+        return aliases
 
     def _inspect_class_model(self, node: ast.ClassDef) -> tuple[str | None, ResolutionCertainty]:
         """
@@ -134,14 +172,29 @@ class PythonScanner(ast.NodeVisitor):
         self.class_context_stack.pop()
 
     def visit_FunctionDef(self, node):
-        args = [arg.arg for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
+        args = [arg.arg for arg in node.args.posonlyargs + node.args.args]
+        if node.args.posonlyargs:
+            args.insert(len(node.args.posonlyargs), "/")
+        if node.args.args and node.args.kwonlyargs:
+            args.append("*")
+        args.extend(arg.arg for arg in node.args.kwonlyargs)
+        if node.args.vararg:
+            args.append(f"*{node.args.vararg.arg}")
+        if node.args.kwarg:
+            args.append(f"**{node.args.kwarg.arg}")
         depends_fields: list[str] = []
+        decorator_paths: list[dict[str, str]] = []
         for deco in node.decorator_list:
-            if isinstance(deco, ast.Call) and _name(deco.func) in ("api.depends", "depends"):
+            if isinstance(deco, ast.Call) and _name(deco.func) in ("api.depends", "depends", "api.onchange", "onchange", "api.constrains", "constrains"):
+                decorator_name = _name(deco.func) or ""
                 for a in deco.args:
                     val = _literal(a)
                     if isinstance(val, str) and val.strip():
-                        depends_fields.append(val.strip())
+                        if decorator_name in ("api.depends", "depends"):
+                            depends_fields.append(val.strip())
+                        else:
+                            decorator_paths.append({"decorator": decorator_name, "path": val.strip()})
+        self.recordset_alias_stack.append(self._collect_recordset_aliases(node))
         self.add(
             "FUNCTION",
             node,
@@ -152,10 +205,12 @@ class PythonScanner(ast.NodeVisitor):
                 "kwarg": node.args.kwarg.arg if node.args.kwarg else None,
                 "decorators": [_name(x) for x in node.decorator_list],
                 "depends": depends_fields,
+                "decorator_paths": decorator_paths,
             },
             context=self.current_context,
         )
         self.generic_visit(node)
+        self.recordset_alias_stack.pop()
     visit_AsyncFunctionDef = visit_FunctionDef
     def visit_Assign(self, node):
         for target in node.targets:
@@ -216,19 +271,78 @@ class PythonScanner(ast.NodeVisitor):
             "keywords": {x.arg: _literal(x.value) for x in node.keywords if x.arg},
         }
         self.add("CALL", node, data)
+        if method == "execute" and node.args:
+            query_node = node.args[0]
+            query = _literal(query_node)
+            dynamic = query is None and isinstance(query_node, (ast.JoinedStr, ast.BinOp, ast.Call, ast.Name))
+            self.add(
+                "SQL_EXECUTE",
+                node,
+                {
+                    "query": query if isinstance(query, str) else None,
+                    "dynamic": dynamic,
+                    "expression": ast.unparse(query_node) if dynamic else None,
+                    "tables": sorted(set(re.findall(r"\b(?:from|join|update|into)\s+([a-zA-Z_][\w.]*)", (query or ""), re.IGNORECASE))),
+                },
+                context=self.current_context,
+                certainty=ResolutionCertainty.KNOWN if isinstance(query, str) else ResolutionCertainty.UNKNOWN,
+            )
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            self.add(
+                "DICT_ACCESS",
+                node,
+                {
+                    "key": node.args[0].value,
+                    "base": _name(node.func.value),
+                    "access": "get",
+                },
+                context=self.current_context,
+            )
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"mapped", "filtered"}
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            self.add(
+                "FIELD_PATH_ACCESS",
+                node,
+                {
+                    "path": node.args[0].value,
+                    "base": _name(node.func.value),
+                    "method": node.func.attr,
+                    "resolved_model": self._infer_recordset_model(node.func.value),
+                },
+                context=self.current_context,
+            )
         self.generic_visit(node)
     def visit_Attribute(self, node):
         if isinstance(node.ctx, ast.Load):
+            resolved_model = self._infer_recordset_model(node.value)
             self.add(
                 "ATTRIBUTE_ACCESS",
                 node,
-                {"attribute": node.attr, "base": _name(node.value)},
+                {"attribute": node.attr, "base": _name(node.value), "resolved_model": resolved_model},
                 context=self.current_context,
                 certainty=ResolutionCertainty.UNKNOWN,
             )
         self.generic_visit(node)
     def visit_Subscript(self, node):
         key = _literal(node.slice)
+        if isinstance(key, str):
+            self.add(
+                "DICT_ACCESS",
+                node,
+                {"key": key, "base": _name(node.value), "access": "subscript", "resolved_model": self._infer_recordset_model(node.value)},
+                context=self.current_context,
+            )
         if isinstance(node.value, ast.Attribute) and node.value.attr == "env" and isinstance(key, str): self.add("ENV_MODEL_LOOKUP", node, {"model": key})
         elif isinstance(node.value, ast.Name) and node.value.id == "env" and isinstance(key, str): self.add("ENV_MODEL_LOOKUP", node, {"model": key})
         self.generic_visit(node)
@@ -242,5 +356,5 @@ class PythonScanner(ast.NodeVisitor):
         self.generic_visit(node)
     def visit_List(self, node):
         value = _literal(node)
-        if _domain(value): self.add("DOMAIN", node, {"value": value})
+        if _domain(value): self.add("DOMAIN", node, {"value": value}, context=self.current_context)
         self.generic_visit(node)

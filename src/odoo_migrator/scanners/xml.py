@@ -11,7 +11,14 @@ class XmlScanner:
         def context(node):
             record = node if node.tag == "record" else next((parent for parent in node.iterancestors() if parent.tag == "record"), None)
             if record is None: return {}
-            values = {"view_xmlid": record.get("id"), "record_model": record.get("model")}
+            values = {
+                "view_xmlid": record.get("id"),
+                "record_model": record.get("model"),
+                "view_arch": node.tag != "record" and any(
+                    parent.tag == "field" and parent.get("name") == "arch"
+                    for parent in node.iterancestors()
+                ),
+            }
             for field in record.findall("field"):
                 if field.get("name") == "model": values["view_model"] = (field.text or "").strip()
                 elif field.get("name") == "name": values["view_name"] = (field.text or "").strip()
@@ -23,7 +30,7 @@ class XmlScanner:
             a=node.attrib
             if node.tag == "record": add("XML_RECORD",node,{"id":a.get("id"),"model":a.get("model")})
             if node.tag == "field":
-                add("XML_FIELD",node,{"name":a.get("name"),"position":a.get("position"),"attrs":a.get("attrs"),"states":a.get("states"),"invisible":a.get("invisible"),"readonly":a.get("readonly"),"required":a.get("required"),"groups":a.get("groups"),"domain":a.get("domain"),"context":a.get("context")})
+                add("XML_FIELD",node,{"name":a.get("name"),"position":a.get("position"),"attrs":a.get("attrs"),"states":a.get("states"),"invisible":a.get("invisible"),"readonly":a.get("readonly"),"required":a.get("required"),"groups":a.get("groups"),"domain":a.get("domain"),"context":a.get("context"),"ref":a.get("ref"),"eval":a.get("eval"),"text":(node.text or "").strip() or None})
                 parent_rec = next((p for p in node.iterancestors() if p.tag == "record"), None)
                 parent_model = parent_rec.get("model") if parent_rec is not None else None
                 if a.get("name") == "model" and parent_model == "ir.ui.view":

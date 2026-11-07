@@ -49,6 +49,8 @@ def build_project_context(
     project_models: set[str] = set()
     project_xmlids: set[str] = set()
     project_views: dict[str, dict[str, Any]] = {}
+    project_fields: dict[str, set[str]] = {}
+    project_dependencies: dict[str, set[str]] = {}
 
     for obs in observations:
         if getattr(obs, "module", None):
@@ -65,6 +67,15 @@ def build_project_context(
                 for item in val:
                     if isinstance(item, str) and item:
                         project_models.add(item)
+        elif kind == "FIELD":
+            model_name = ctx.get("model_name")
+            field_name = data.get("name")
+            if isinstance(model_name, str) and isinstance(field_name, str):
+                project_fields.setdefault(model_name, set()).add(field_name)
+        elif kind == "MANIFEST_DEPENDS":
+            values = data.get("value") or []
+            if isinstance(values, (list, tuple, set)):
+                project_dependencies.setdefault(obs.module, set()).update(item for item in values if isinstance(item, str))
         elif kind in ("XML_RECORD", "QWEB_TEMPLATE"):
             rec_id = data.get("id")
             if isinstance(rec_id, str) and rec_id:
@@ -89,6 +100,8 @@ def build_project_context(
         "project_models": frozenset(project_models),
         "project_xmlids": frozenset(project_xmlids),
         "project_views": project_views,
+        "project_fields": {model: frozenset(fields) for model, fields in project_fields.items()},
+        "project_dependencies": {module: frozenset(deps) for module, deps in project_dependencies.items()},
     }
 
 

@@ -118,7 +118,12 @@ class RuleEngine:
             else ""
         )
         locator = f"{observation.kind}:{line}:{item_key}" if item_key else f"{observation.kind}:{line}"
-        fingerprint = compute_fingerprint(rule.rule_id, observation.file, locator)
+        # Findings must remain identical between the scan path (module-relative
+        # files) and fix/propose (absolute files). Include the module in the
+        # identity and normalize both forms to the same module-relative path so
+        # identical filenames in different addons never deduplicate together.
+        identity_file = self._finding_identity_file(observation)
+        fingerprint = compute_fingerprint(rule.rule_id, identity_file, locator)
         obs_scope = Scope(observation.scope)
         calibrated_impact = self.scope_policy.calibrate_impact(rule.impact, obs_scope)
         calibrated_confidence = self.scope_policy.calibrate_confidence(rule.confidence, obs_scope)
@@ -161,6 +166,15 @@ class RuleEngine:
             for k, v in dict(result.target_context).items()
             if k not in ("fix_policy", "fix_risk")
         }
+        if observation.module:
+            target_context.setdefault("source_provider", observation.module)
+        if observation.span is not None:
+            target_context.setdefault("source_file", observation.file)
+            target_context.setdefault("source_line", observation.span.line)
+            target_context.setdefault("source_column", observation.span.column)
+        providers = target_context.get("target_providers")
+        if isinstance(providers, (list, tuple)) and len(providers) == 1:
+            target_context.setdefault("target_provider", providers[0])
         if item:
             target_context.update({
                 k: v
@@ -204,3 +218,21 @@ class RuleEngine:
                 **({"item": item_key} if item_key else {}),
             },
         )
+
+    @staticmethod
+    def _finding_identity_file(observation: Observation) -> str:
+        """Return a stable module-relative identity for a source observation."""
+        file_path = str(observation.file).replace("\\", "/")
+        module = str(observation.module or "").strip("/")
+        if not module:
+            return file_path
+        marker = f"/{module}/"
+        if marker in file_path:
+            relative = file_path.split(marker, 1)[1]
+        elif file_path == module:
+            relative = ""
+        elif file_path.startswith(f"{module}/"):
+            relative = file_path[len(module) + 1:]
+        else:
+            relative = file_path.lstrip("/")
+        return f"{module}/{relative}" if relative else module

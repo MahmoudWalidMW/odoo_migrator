@@ -28,7 +28,6 @@ from .registry import FixerRegistry
 from .rewriters.manifest_version import (
     generate_manifest_dep_remap_patch,
     generate_manifest_version_patch,
-    generate_manifest_add_comodel_depend_patch,
 )
 from .rewriters.py_simple_rewriters import (
     generate_py_field_select_patch,
@@ -110,12 +109,11 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-RECORD-REF-REMAP-001", generate_xml_record_ref_patch)
     registry.register("PY19-FIELD-UOM-CATEGORY-001", generate_py_uom_category_field_patch)
     registry.register("XML19-VIEW-UOM-CATEGORY-001", generate_xml_uom_category_field_patch)
-    registry.register("MAN19-DEP-COMODEL-001", generate_manifest_add_comodel_depend_patch)
     registry.register("PY19-METHOD-CLEAR-CACHES-001", generate_py_method_clear_caches_patch)
     registry.register("PY19-PAYSLIP-CONTRACT-ID-001", generate_py_payslip_contract_id_patch)
     registry.register("PY19-API-DEPENDS-RENAMED-PATH-001", generate_py_renamed_field_path_patch)
     registry.register("PY17-STOCK-MOVE-LINE-QTY-DONE-001", generate_py_stock_move_line_qty_patch)
-    registry.register("PY18-PURCHASE-ORDER-LINE-UOM-001", generate_py_purchase_order_line_uom_patch)
+    registry.register("PY19-PURCHASE-ORDER-LINE-UOM-001", generate_py_purchase_order_line_uom_patch)
     return registry
 
 
@@ -420,15 +418,6 @@ class FixEngine:
     ) -> bool:
         """Rescan candidate text to ensure the target finding is resolved and no parse errors arose."""
         try:
-            if finding.rule_id == "MAN19-DEP-COMODEL-001":
-                try:
-                    m_data = ast.literal_eval(candidate_text)
-                    req_dep = (finding.metadata or {}).get("dependency") or "point_of_sale"
-                    if isinstance(m_data, dict) and req_dep in m_data.get("depends", []):
-                        return True
-                except Exception:
-                    return False
-
             new_findings = self._scan_findings_for_text(finding, candidate_text)
             if original_content is not None and (
                 original_content.count("\n") != candidate_text.count("\n")

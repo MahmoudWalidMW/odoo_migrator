@@ -2068,7 +2068,7 @@ def generate_py_renamed_field_path_patch(
     for scope in scope_nodes:
         for node in ast.walk(scope):
             # 1. @api.depends(...) arguments
-            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "depends":
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) in {"depends", "onchange", "constrains"}:
                 for arg in node.args:
                     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                         new_path, _ = remap_field_path(arg.value, model_name)

@@ -8,6 +8,7 @@ Rule ID convention: {LANG}{VERSION}-{CATEGORY}-{SUBCATEGORY}-{SEQ}
 """
 
 from typing import Any
+import re
 from lxml import etree
 
 from odoo_migrator.domain.enums import Confidence, EvidenceType, FixPolicy, FixRisk, Impact, Scope
@@ -24,6 +25,7 @@ from odoo_migrator.rules.evaluation import (
 )
 from odoo_migrator.rules.registry import EvidenceRequirement, RuleDefinition, RuleLifecycle, RuleRegistry
 from odoo_migrator.target_index.builder import TargetSourceIndex
+from odoo_migrator.target_index.models import InheritanceCertainty
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -443,6 +445,12 @@ def _eval_employee_contract_id(
     elif observation.kind == "ATTRIBUTE_ACCESS":
         matched = data.get("attribute") == "contract_id"
         details["base"] = data.get("base")
+    elif observation.kind == "FIELD_PATH_ACCESS":
+        matched = str(data.get("path") or "").split(".", 1)[0] == "contract_id"
+        details["path"] = data.get("path")
+    elif observation.kind == "DOMAIN":
+        matched = "contract_id" in repr(data.get("value"))
+        details["domain"] = data.get("value")
 
     if not matched:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No hr.employee contract_id reference.")
@@ -455,6 +463,458 @@ def _eval_employee_contract_id(
             reason="A contract_id reference is attached to hr.employee.",
             details=details,
         ),),
+    )
+
+
+def _eval_method_override_signature(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Compare a custom model method signature with the target model method."""
+    if observation.kind != "FUNCTION":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a function observation.")
+    if target_index is None:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target index unavailable for signature comparison.")
+    obs_context = observation.context or {}
+    model_name = obs_context.get("model_name")
+    if not model_name or obs_context.get("model_certainty") == "unknown":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Function model cannot be proven.")
+    data = observation.data or {}
+    method_name = data.get("name")
+    source_params = list(data.get("parameters") or [])
+    if not method_name or method_name.startswith("__"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an override candidate.")
+    target_defs = target_index.method_definitions(model_name, method_name)
+    if not target_defs:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target model has no method with this name.")
+    target_signatures = [list(item.parameters) for item in target_defs]
+    if any(source_params == signature for signature in target_signatures):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Custom signature matches a target signature.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Method '{model_name}.{method_name}' has a custom signature different from the Odoo 19 target signature.",
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="The source override and target method signatures differ.",
+            details={
+                "model": model_name,
+                "method": method_name,
+                "source_signature": source_params,
+                "target_signatures": target_signatures,
+            },
+        ),),
+    )
+
+
+REMOVED_OR_MOVED_METHODS: dict[str, str] = {
+    "_attendance_action_change": "Review the Odoo 19 attendance action API.",
+    "_prepare_reconciliation_single_partial": "Review the reconciliation API replacement.",
+    "_get_inventory_move_values": "Review stock valuation move preparation APIs.",
+    "_apply_inventory": "Review the Odoo 19 inventory application flow.",
+    "product_price_update_before_done": "Review stock valuation price update hooks.",
+    "_dynamic_lines_generator": "Review account move dynamic line generation APIs.",
+}
+
+
+def _eval_removed_or_moved_method(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Report known method drift only when complete target coverage proves absence."""
+    if observation.kind != "FUNCTION" or target_index is None:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Method or target index unavailable.")
+    if target_index.check_model_coverage().value != "complete_for_query":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target coverage is incomplete; method absence is unknown.")
+    obs_context = observation.context or {}
+    model_name = obs_context.get("model_name")
+    method_name = (observation.data or {}).get("name")
+    if not model_name or obs_context.get("model_certainty") == "unknown" or method_name not in REMOVED_OR_MOVED_METHODS:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a known method drift candidate.")
+    exists, certainty, _ = target_index.model_has_method(model_name, method_name)
+    if exists or certainty is InheritanceCertainty.UNKNOWN:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target method is present or unresolved.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Known method '{model_name}.{method_name}' is absent from the complete Odoo 19 target index.",
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="Complete target index confirms the method is absent.",
+            details={"model": model_name, "method": method_name, "remediation": REMOVED_OR_MOVED_METHODS[method_name]},
+        ),),
+    )
+
+
+REMOVED_CORE_FIELDS: dict[tuple[str, str], str] = {
+    ("stock.move", "move_ids_without_package"): "Review stock move grouping/packaging APIs.",
+    ("stock.rule", "group_propagation_option"): "Review procurement group propagation behavior.",
+    ("stock.rule", "group_id"): "Review procurement group assignment behavior.",
+    ("account.group", "parent_path"): "Review account group hierarchy fields.",
+    ("sale.order", "analytic_account_id"): "Review analytic distribution migration on sale orders.",
+    ("sale.order.line", "analytic_account_id"): "Review analytic distribution migration on sale order lines.",
+}
+
+
+def _eval_removed_core_field(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    if observation.kind not in ("ATTRIBUTE_ACCESS", "FIELD"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a field access or declaration.")
+    data = observation.data or {}
+    model = (observation.context or {}).get("model_name")
+    name = data.get("attribute") or data.get("key") or data.get("name")
+    remediation = REMOVED_CORE_FIELDS.get((model, name))
+    if not remediation:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a known removed core field.")
+    if target_index is None or target_index.check_model_coverage().value != "complete_for_query":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target coverage is incomplete; removed-field absence is unknown.")
+    exists, certainty, _ = target_index.model_has_field(model, name)
+    if exists or certainty is InheritanceCertainty.UNKNOWN:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target field is present or unresolved.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"{model}.{name} is a removed or replaced Odoo 19 core field.",
+        target_context={"model": model, "field": name, "remediation": remediation, "classification": "removed_core_field"},
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="A known removed core field is referenced on a proven model.",
+            details={"model": model, "field": name, "remediation": remediation},
+        ),),
+    )
+
+
+DIRECT_RENAMED_FIELDS: dict[tuple[str, str], str] = {
+    ("stock.move.line", "qty_done"): "quantity",
+    ("stock.move.line", "reserved_uom_qty"): "quantity_product_uom",
+    ("stock.move", "quantity_done"): "quantity",
+    ("purchase.order.line", "product_uom"): "product_uom_id",
+    ("sale.order.line", "product_uom"): "product_uom_id",
+    ("account.move.line", "invoice_line_tax_ids"): "tax_ids",
+    ("account.move", "date_invoice"): "invoice_date",
+    ("account.payment", "payment_date"): "date",
+    ("hr.payslip", "contract_id"): "version_id",
+}
+
+
+def _eval_direct_renamed_field_access(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Detect direct accesses to confirmed core field renames on proven models."""
+    if observation.kind not in ("ATTRIBUTE_ACCESS", "DICT_ACCESS", "FIELD_PATH_ACCESS", "XML_FIELD"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a direct field access observation.")
+    obs_context = observation.context or {}
+    data = observation.data or {}
+    model_name = (data.get("resolved_model") or obs_context.get("model_name")) if observation.kind != "XML_FIELD" else obs_context.get("view_model")
+    if not model_name or (observation.context or {}).get("model_certainty") == "unknown":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Owning model cannot be proven.")
+    field_name = data.get("attribute") or data.get("key") or data.get("name")
+    if observation.kind == "FIELD_PATH_ACCESS":
+        field_name = str(data.get("path") or "").split(".", 1)[0]
+    replacement = DIRECT_RENAMED_FIELDS.get((model_name, field_name))
+    resolved_path = None
+    if replacement is None and observation.kind == "FIELD_PATH_ACCESS" and target_index is not None:
+        base = str(data.get("base") or "")
+        base_parts = [part for part in base.split(".") if part and part != "None" and part != "self"]
+        if base_parts:
+            base_resolution = target_index.resolve_field_path(model_name, ".".join(base_parts))
+            if base_resolution.status == "resolved" and base_resolution.resolved_models:
+                owner_model = base_resolution.resolved_models[-1]
+                base_exists, _, base_defs = target_index.model_has_field(owner_model, base_parts[-1])
+                base_comodels = {item.comodel for item in base_defs if item.comodel}
+                if base_exists and len(base_comodels) == 1:
+                    owner_model = next(iter(base_comodels))
+                replacement = DIRECT_RENAMED_FIELDS.get((owner_model, field_name))
+                if replacement:
+                    resolved_path = base_resolution
+        path_parts = [part for part in str(data.get("path") or "").split(".") if part]
+        for index, part in enumerate(path_parts):
+            owner_model = model_name
+            resolution = None
+            if index:
+                prefix = ".".join(path_parts[:index])
+                resolution = target_index.resolve_field_path(model_name, prefix)
+                if resolution.status != "resolved" or not resolution.resolved_models:
+                    continue
+                owner_model = resolution.resolved_models[-1]
+            candidate = DIRECT_RENAMED_FIELDS.get((owner_model, part))
+            if candidate:
+                field_name = part
+                replacement = candidate
+                resolved_path = resolution
+                break
+    if not replacement:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No confirmed direct field rename for this model.")
+    target_context = {"model": model_name, "old_field": field_name, "target_field": replacement, "classification": "renamed_core_field"}
+    if resolved_path is not None:
+        target_context["resolved_path"] = {
+            "status": resolved_path.status,
+            "resolved_models": list(resolved_path.resolved_models),
+            "failed_model": resolved_path.failed_model,
+            "failed_field": resolved_path.failed_field,
+        }
+    if target_index is not None:
+        exists, certainty, definitions = target_index.model_has_field(model_name, replacement)
+        provider_defs = list(definitions) + list(target_index.model_providers(model_name))
+        target_context.update({
+            "target_field_exists": exists,
+            "target_field_certainty": certainty.value,
+            "target_providers": sorted({item.location.module for item in provider_defs if item.location.module}),
+        })
+    declared_dependencies = sorted((context.get("project_dependencies") or {}).get(observation.module, set()))
+    if declared_dependencies:
+        target_context["dependency_evidence"] = {
+            "addon": observation.module,
+            "declared_dependencies": declared_dependencies,
+            "target_providers": target_context.get("target_providers", []),
+        }
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"{model_name}.{field_name} was renamed to {replacement} in Odoo 19.",
+        target_context=target_context,
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="Direct access is attached to a proven core model with a confirmed field rename.",
+            details={"model": model_name, "field": field_name, "replacement": replacement, "base": data.get("base"), "xml": observation.kind == "XML_FIELD"},
+        ),),
+    )
+
+
+AMBIGUOUS_RENAMED_FIELDS: dict[str, str] = {
+    "payment_date": "date",
+    "invoice_line_tax_ids": "tax_ids",
+    "date_invoice": "invoice_date",
+}
+
+
+def _eval_ambiguous_renamed_field(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Emit manual review when a legacy-looking field cannot be tied to a core model."""
+    if observation.kind not in ("ATTRIBUTE_ACCESS", "DICT_ACCESS", "FIELD_PATH_ACCESS", "FIELD"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a field reference observation.")
+    data = observation.data or {}
+    field_name = data.get("attribute") or data.get("key") or data.get("name")
+    if observation.kind == "FIELD_PATH_ACCESS":
+        field_name = str(data.get("path") or "").split(".", 1)[0]
+    if field_name not in AMBIGUOUS_RENAMED_FIELDS:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ambiguous legacy field.")
+    model_name = data.get("resolved_model") or (observation.context or {}).get("model_name")
+    if model_name in {"account.payment", "account.move.line", "account.move"}:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Model is proven and handled by the model-aware rename rule.")
+    replacement = AMBIGUOUS_RENAMED_FIELDS[field_name]
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Legacy field '{field_name}' may be custom or supplied by an optional provider; its replacement cannot be assumed.",
+        target_context={
+            "old_field": field_name,
+            "target_field": replacement,
+            "classification": "custom_or_optional_provider_field",
+            "model": model_name,
+        },
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="Legacy field reference was found without a proven core owning model.",
+            details={"field": field_name, "model": model_name, "replacement_candidate": replacement},
+        ),),
+    )
+
+
+SQL_LEGACY_TOKENS: tuple[str, ...] = (
+    "qty_done",
+    "reserved_uom_qty",
+    "quantity_done",
+    "invoice_line_tax_ids",
+    "date_invoice",
+    "payment_date",
+    "product_uom",
+)
+
+SQL_LEGACY_FIELD_MAP: dict[tuple[str, str], tuple[str, str]] = {
+    ("stock_move_line", "qty_done"): ("stock.move.line", "quantity"),
+    ("stock_move_line", "reserved_uom_qty"): ("stock.move.line", "quantity_product_uom"),
+    ("stock_move", "quantity_done"): ("stock.move", "quantity"),
+    ("account_move_line", "invoice_line_tax_ids"): ("account.move.line", "tax_ids"),
+    ("account_move", "date_invoice"): ("account.move", "invoice_date"),
+    ("account_payment", "payment_date"): ("account.payment", "date"),
+    ("purchase_order_line", "product_uom"): ("purchase.order.line", "product_uom_id"),
+    ("sale_order_line", "product_uom"): ("sale.order.line", "product_uom_id"),
+}
+
+SQL_TABLE_MODEL_MAP: dict[str, str] = {
+    "stock_valuation_layer": "stock.valuation.layer",
+    "account_account": "account.account",
+    "account_move_line": "account.move.line",
+    "stock_move": "stock.move",
+    "stock_move_line": "stock.move.line",
+}
+
+
+def _sql_select_columns(query: str) -> list[str]:
+    """Extract simple SELECT column names for schema evidence without rewriting SQL."""
+    match = re.search(r"\bselect\s+(.*?)\s+from\s+", query, re.IGNORECASE | re.DOTALL)
+    if not match:
+        return []
+    columns: list[str] = []
+    for raw in match.group(1).split(","):
+        item = raw.strip()
+        if not item or item == "*":
+            continue
+        item = re.sub(r"\s+as\s+\w+$", "", item, flags=re.IGNORECASE).strip()
+        item = item.split(".")[-1].strip('"` ')
+        if re.fullmatch(r"[A-Za-z_]\w*", item):
+            columns.append(item)
+    return columns
+
+
+def _eval_sql_schema_reference(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Report SQL touching known migration-sensitive columns without rewriting it."""
+    if observation.kind != "SQL_EXECUTE":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an SQL execute observation.")
+    data = observation.data or {}
+    query = (data.get("query") or "").lower()
+    expression = data.get("expression") or ""
+    haystack = f"{query} {expression.lower()}"
+    tokens = tuple(token for token in SQL_LEGACY_TOKENS if token in haystack)
+    target_schema: list[dict[str, Any]] = []
+    if target_index is not None and target_index.check_model_coverage().value == "complete_for_query":
+        tables = {str(table).lower() for table in (data.get("tables") or [])}
+        selected_columns = _sql_select_columns(str(data.get("query") or ""))
+        for table in sorted(tables):
+            for token in tokens:
+                mapped = SQL_LEGACY_FIELD_MAP.get((table, token))
+                if not mapped:
+                    continue
+                model_name, replacement = mapped
+                exists, certainty, definitions = target_index.model_has_field(model_name, replacement)
+                target_schema.append({
+                    "table": table,
+                    "legacy_column": token,
+                    "model": model_name,
+                    "replacement_field": replacement,
+                    "replacement_exists": exists,
+                    "certainty": certainty.value,
+                    "providers": sorted({item.location.module for item in definitions}),
+                })
+            model_name = SQL_TABLE_MODEL_MAP.get(table)
+            if model_name and selected_columns:
+                for column in selected_columns:
+                    if (table, column) in SQL_LEGACY_FIELD_MAP:
+                        continue
+                    exists, certainty, definitions = target_index.model_has_field(model_name, column)
+                    if not exists and certainty is not InheritanceCertainty.UNKNOWN:
+                        target_schema.append({
+                            "table": table,
+                            "column": column,
+                            "model": model_name,
+                            "replacement_exists": False,
+                            "certainty": certainty.value,
+                            "providers": sorted({item.location.module for item in definitions}),
+                        })
+    if not tokens and not target_schema:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No known migration-sensitive SQL column or confirmed target-schema mismatch detected.")
+    evidence = [EvidenceResolution(
+        state=EvidenceState.SATISFIED,
+        requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+        reason="SQL execute call contains one or more known legacy field tokens.",
+        details={"tokens": tokens, "tables": data.get("tables") or [], "dynamic": bool(data.get("dynamic")), "query": data.get("query"), "expression": expression, "target_schema": target_schema},
+    )]
+    if target_schema:
+        evidence.append(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.TARGET_FIELD_PRESENT,
+            reason="The target index was consulted for the mapped ORM replacement field.",
+            details={"target_schema": target_schema},
+        ))
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason="SQL references a migration-sensitive Odoo field name and requires schema/business review.",
+        evidence=tuple(evidence),
+    )
+
+
+def _eval_xml_missing_field(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Report XML fields absent from complete target models, excluding custom fields."""
+    if observation.kind != "XML_FIELD" or target_index is None:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML field or target index is unavailable.")
+    obs_context = observation.context or {}
+    model_name = obs_context.get("view_model")
+    field_name = (observation.data or {}).get("name")
+    record_model = obs_context.get("record_model")
+    is_view_arch_field = record_model == "ir.ui.view" and bool(obs_context.get("view_arch"))
+    is_data_record_field = bool(record_model) and record_model != "ir.ui.view" and not obs_context.get("view_arch")
+    if is_view_arch_field:
+        resolved_model = model_name
+    elif is_data_record_field:
+        if not target_index.metadata.core_models_indexed:
+            return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Core model inventory is not proven complete for data-record validation.")
+        resolved_model = record_model
+    else:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Record/view model or field name is not proven.")
+    if not resolved_model or not field_name:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Record/view model or field name is not proven.")
+    project_fields = context.get("project_fields") or {}
+    if field_name in project_fields.get(resolved_model, ()):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Field is defined by the custom project.")
+    if target_index.check_model_coverage().value != "complete_for_query" or not target_index.metadata.community_root:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target model coverage is incomplete.")
+    if resolved_model not in target_index.data.fields:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target field inventory for this model is unavailable.")
+    exists, certainty, definitions = target_index.model_has_field(resolved_model, field_name)
+    if exists or certainty is InheritanceCertainty.UNKNOWN:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target field is present or unresolved.")
+    providers = sorted({item.location.module for item in target_index.model_providers(resolved_model)})
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"XML field '{field_name}' is absent from target model '{resolved_model}'.",
+        target_context={
+            "model": resolved_model,
+            "field": field_name,
+            "classification": "removed_or_missing_target_field",
+            "target_providers": providers,
+            "target_provider": providers[0] if len(providers) == 1 else None,
+        },
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=("A nested field was found in a resolved view architecture."
+                        if is_view_arch_field else "A field was found on an XML data record."),
+                details={"model": resolved_model, "field": field_name, "record_model": record_model, "view_arch": bool(obs_context.get("view_arch"))},
+            ),
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.TARGET_FIELD_ABSENT_CERTAIN,
+                reason="Complete target index confirms the XML field is absent.",
+                details={"model": resolved_model, "field": field_name, "providers": providers},
+            ),
+        ),
     )
 
 
@@ -471,11 +931,7 @@ def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str
     for i, part in enumerate(parts):
         # 1. qty_done -> quantity on stock.move.line
         if part == "qty_done":
-            prev = parts[i - 1] if i > 0 else None
-            is_sml = (
-                model_name == "stock.move.line"
-                or (prev and any(s in prev for s in ("move_line", "move_lines", "stock_move", "picking")))
-            )
+            is_sml = model_name == "stock.move.line"
             if is_sml:
                 new_parts[i] = "quantity"
                 changed = True
@@ -483,11 +939,7 @@ def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str
 
         # 2. reserved_uom_qty -> quantity_product_uom on stock.move.line
         elif part == "reserved_uom_qty":
-            prev = parts[i - 1] if i > 0 else None
-            is_sml = (
-                model_name == "stock.move.line"
-                or (prev and any(s in prev for s in ("move_line", "move_lines", "stock_move", "picking")))
-            )
+            is_sml = model_name == "stock.move.line"
             if is_sml:
                 new_parts[i] = "quantity_product_uom"
                 changed = True
@@ -495,11 +947,7 @@ def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str
 
         # 3. quantity_done -> quantity on stock.move
         elif part == "quantity_done":
-            prev = parts[i - 1] if i > 0 else None
-            is_move = (
-                model_name in ("stock.move", "stock.move.line")
-                or (prev and any(s in prev for s in ("move", "moves", "move_id", "stock_move_id", "picking")))
-            )
+            is_move = model_name in ("stock.move", "stock.move.line")
             if is_move:
                 new_parts[i] = "quantity"
                 changed = True
@@ -507,24 +955,21 @@ def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str
 
         # 4. invoice_line_tax_ids -> tax_ids on account.move.line
         elif part == "invoice_line_tax_ids":
-            new_parts[i] = "tax_ids"
-            changed = True
-            reasons.append("Renamed 'invoice_line_tax_ids' to 'tax_ids' on account.move.line")
+            if model_name == "account.move.line":
+                new_parts[i] = "tax_ids"
+                changed = True
+                reasons.append("Renamed 'invoice_line_tax_ids' to 'tax_ids' on account.move.line")
 
         # 5. date_invoice -> invoice_date on account.move
         elif part == "date_invoice":
-            new_parts[i] = "invoice_date"
-            changed = True
-            reasons.append("Renamed 'date_invoice' to 'invoice_date' on account.move")
+            if model_name == "account.move":
+                new_parts[i] = "invoice_date"
+                changed = True
+                reasons.append("Renamed 'date_invoice' to 'invoice_date' on account.move")
 
         # 6. payment_date -> date on account.payment
         elif part == "payment_date":
-            prev = parts[i - 1] if i > 0 else None
-            is_payment = (
-                model_name == "account.payment"
-                or (prev and "payment" in prev)
-                or (i == 0 and model_name is not None and "payment" in model_name)
-            )
+            is_payment = model_name == "account.payment"
             if is_payment:
                 new_parts[i] = "date"
                 changed = True
@@ -532,11 +977,7 @@ def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str
 
         # 7. contract_id -> version_id on hr.payslip
         elif part == "contract_id":
-            prev = parts[i - 1] if i > 0 else None
-            is_payslip = (
-                model_name == "hr.payslip"
-                or (prev and any(s in prev for s in ("slip", "payslip")))
-            )
+            is_payslip = model_name == "hr.payslip"
             if is_payslip:
                 new_parts[i] = "version_id"
                 changed = True
@@ -544,11 +985,7 @@ def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str
 
         # 8. product_uom -> product_uom_id on purchase.order.line / sale.order.line
         elif part == "product_uom":
-            prev = parts[i - 1] if i > 0 else None
-            is_po_so_line = (
-                model_name in ("purchase.order.line", "sale.order.line")
-                or (prev and any(s in prev for s in ("purchase_line", "order_line", "line_id", "line_ids", "po_line", "so_line")))
-            )
+            is_po_so_line = model_name in ("purchase.order.line", "sale.order.line")
             if is_po_so_line:
                 new_parts[i] = "product_uom_id"
                 changed = True
@@ -573,11 +1010,16 @@ def _eval_api_depends_renamed_path(
 
     if observation.kind == "FUNCTION":
         depends = data.get("depends") or []
-        for path in depends:
+        paths = list(depends)
+        paths.extend(item.get("path") for item in (data.get("decorator_paths") or []) if item.get("path"))
+        for path in paths:
             if target_version < 19 and "product_uom" in path:
                 continue
             new_path, reason = remap_field_path(path, model_name)
             if new_path != path:
+                target_resolution = None
+                if target_index is not None and model_name:
+                    target_resolution = target_index.resolve_field_path(model_name, new_path)
                 return RuleEvaluationResult(
                     state=EvaluationState.MATCH,
                     reason=f"Path '{path}' in @api.depends references renamed field ({reason}).",
@@ -586,7 +1028,16 @@ def _eval_api_depends_renamed_path(
                             state=EvidenceState.SATISFIED,
                             requirement=EvidenceRequirement.SOURCE_OBSERVATION,
                             reason=f"@api.depends path '{path}' needs remapping to '{new_path}'.",
-                            details={"original_path": path, "new_path": new_path, "model": model_name},
+                            details={
+                                "original_path": path,
+                                "new_path": new_path,
+                                "model": model_name,
+                                "decorators": data.get("decorator_paths") or [],
+                                "target_resolution": target_resolution.status if target_resolution else "unavailable",
+                                "failed_model": target_resolution.failed_model if target_resolution else None,
+                                "failed_field": target_resolution.failed_field if target_resolution else None,
+                                "resolved_models": list(target_resolution.resolved_models) if target_resolution else [],
+                            },
                         ),
                     ),
                 )
@@ -598,6 +1049,9 @@ def _eval_api_depends_renamed_path(
                 return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="product_uom remains valid before Odoo 19.")
             new_path, reason = remap_field_path(related, model_name)
             if new_path != related:
+                target_resolution = None
+                if target_index is not None and model_name:
+                    target_resolution = target_index.resolve_field_path(model_name, new_path)
                 return RuleEvaluationResult(
                     state=EvaluationState.MATCH,
                     reason=f"Related field path '{related}' references renamed field ({reason}).",
@@ -606,7 +1060,15 @@ def _eval_api_depends_renamed_path(
                             state=EvidenceState.SATISFIED,
                             requirement=EvidenceRequirement.SOURCE_OBSERVATION,
                             reason=f"Related path '{related}' needs remapping to '{new_path}'.",
-                            details={"original_path": related, "new_path": new_path, "model": model_name},
+                            details={
+                                "original_path": related,
+                                "new_path": new_path,
+                                "model": model_name,
+                                "target_resolution": target_resolution.status if target_resolution else "unavailable",
+                                "failed_model": target_resolution.failed_model if target_resolution else None,
+                                "failed_field": target_resolution.failed_field if target_resolution else None,
+                                "resolved_models": list(target_resolution.resolved_models) if target_resolution else [],
+                            },
                         ),
                     ),
                 )
@@ -621,14 +1083,15 @@ def _eval_stock_move_line_qty_done(
     context: dict[str, Any],
 ) -> RuleEvaluationResult:
     """Match ATTRIBUTE_ACCESS on stock move/line for renamed qty fields (qty_done, reserved_uom_qty, quantity_done)."""
-    if observation.kind != "ATTRIBUTE_ACCESS":
-        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ATTRIBUTE_ACCESS observation.")
+    if observation.kind not in ("ATTRIBUTE_ACCESS", "DICT_ACCESS"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an attribute or dictionary access observation.")
 
     data = observation.data or {}
-    attr = data.get("attribute") or ""
+    attr = data.get("attribute") or data.get("key") or ""
     base = (data.get("base") or "").lower()
 
-    is_stock_var = any(s in base for s in ("move", "line", "ml", "transfer", "rec", "self"))
+    model_name = data.get("resolved_model") or (observation.context or {}).get("model_name")
+    is_stock_var = observation.kind == "ATTRIBUTE_ACCESS" and (base.startswith("self") or data.get("resolved_model")) and model_name in {"stock.move", "stock.move.line"}
 
     if attr in ("qty_done", "reserved_uom_qty", "quantity_done") and is_stock_var:
         return RuleEvaluationResult(
@@ -653,14 +1116,15 @@ def _eval_purchase_order_line_uom(
     context: dict[str, Any],
 ) -> RuleEvaluationResult:
     """Match ATTRIBUTE_ACCESS on purchase/sale order line for renamed product_uom -> product_uom_id."""
-    if observation.kind != "ATTRIBUTE_ACCESS":
-        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ATTRIBUTE_ACCESS observation.")
+    if observation.kind not in ("ATTRIBUTE_ACCESS", "DICT_ACCESS"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an attribute or dictionary access observation.")
 
     data = observation.data or {}
-    attr = data.get("attribute") or ""
+    attr = data.get("attribute") or data.get("key") or ""
     base = (data.get("base") or "").lower()
 
-    is_line_var = any(s in base for s in ("line", "po_line", "so_line", "order_line", "rec"))
+    model_name = data.get("resolved_model") or (observation.context or {}).get("model_name")
+    is_line_var = observation.kind == "ATTRIBUTE_ACCESS" and (base.startswith("self") or data.get("resolved_model")) and model_name in {"purchase.order.line", "sale.order.line"}
 
     if attr == "product_uom" and is_line_var:
         return RuleEvaluationResult(
@@ -785,20 +1249,38 @@ def _eval_field_unknown_comodel(
     if not comodel or not isinstance(comodel, str):
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No string comodel.")
 
-    if comodel in KNOWN_COMODEL_MODULE_MAP:
-        req_mod = KNOWN_COMODEL_MODULE_MAP[comodel]
+    provider_modules: set[str] = set()
+    project_dependencies = context.get("project_dependencies", {}).get(observation.module, set())
+    known_provider = KNOWN_COMODEL_MODULE_MAP.get(comodel)
+    if known_provider and known_provider in project_dependencies:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Known comodel provider is declared in the addon's dependencies.")
+    if target_index is not None and "project_dependencies" in context and target_index.has_model(comodel):
+        provider_modules = {item.location.module for item in target_index.model_providers(comodel) if item.location.module}
+        visible = provider_modules & set(project_dependencies)
+        if visible:
+            return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Comodel provider is visible through declared dependencies.")
+    if comodel in KNOWN_COMODEL_MODULE_MAP or provider_modules:
+        required = [KNOWN_COMODEL_MODULE_MAP[comodel]] if comodel in KNOWN_COMODEL_MODULE_MAP else sorted(provider_modules)
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
-            reason=f"Field comodel '{comodel}' requires undeclared module '{req_mod}' in depends.",
+            reason=f"Field comodel '{comodel}' requires provider module evidence not present in the addon's dependency closure.",
             evidence=(
                 EvidenceResolution(
                     state=EvidenceState.SATISFIED,
                     requirement=EvidenceRequirement.SOURCE_OBSERVATION,
                     reason=f"Field references comodel '{comodel}'.",
-                    details={"field": data.get("name"), "comodel": comodel, "required_module": req_mod},
+                    details={
+                        "field": data.get("name"),
+                        "comodel": comodel,
+                        "provider_modules": required,
+                        "declared_dependencies": sorted(project_dependencies),
+                        "classification": "optional-provider-field" if provider_modules else "undeclared-provider-field",
+                    },
                 ),
             ),
         )
+    if comodel in (context.get("project_models") or ()):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Comodel is supplied by the custom project.")
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Comodel is not in undeclared comodel map.")
 
 
@@ -816,9 +1298,18 @@ def _eval_manifest_comodel_depend(
 
     module_comodels = context.get("module_comodels", {}).get(observation.module, set())
     missing_deps: dict[str, list[str]] = {}
+    provider_evidence: dict[str, list[str]] = {}
     for comodel in sorted(module_comodels):
+        required_modules: set[str] = set()
         if comodel in KNOWN_COMODEL_MODULE_MAP:
-            required_mod = KNOWN_COMODEL_MODULE_MAP[comodel]
+            required_modules.add(KNOWN_COMODEL_MODULE_MAP[comodel])
+        elif target_index is not None and target_index.has_model(comodel):
+            providers = {item.location.module for item in target_index.model_providers(comodel) if item.location.module}
+            visible = providers & declared_deps
+            if not visible:
+                required_modules.update(providers)
+                provider_evidence[comodel] = sorted(providers)
+        for required_mod in sorted(required_modules):
             if required_mod not in declared_deps and required_mod != observation.module:
                 missing_deps.setdefault(required_mod, []).append(comodel)
 
@@ -830,6 +1321,8 @@ def _eval_manifest_comodel_depend(
         items.append({
             "dependency": req_mod,
             "comodels": comodels,
+            "provider_modules": sorted({provider for comodel in comodels for provider in provider_evidence.get(comodel, [req_mod])}),
+            "declared_dependencies": sorted(declared_deps),
             "reason": f"Module '{observation.module}' defines fields referencing comodels {comodels} which require '{req_mod}' in manifest 'depends'.",
         })
 
@@ -842,7 +1335,7 @@ def _eval_manifest_comodel_depend(
                 state=EvidenceState.SATISFIED,
                 requirement=EvidenceRequirement.SOURCE_OBSERVATION,
                 reason="Manifest depends lacks module required by relational field comodel.",
-                details={"missing_dependencies": missing_deps},
+                details={"addon": observation.module, "missing_dependencies": missing_deps, "provider_modules": provider_evidence, "declared_dependencies": sorted(declared_deps), "remediation": "Review whether the provider is mandatory before adding it to manifest depends."},
             ),
         ),
     )
@@ -1705,22 +2198,24 @@ def _eval_xml_removed_groups_fields(
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason=f"{model}.groups_id was renamed to group_ids in Odoo 19.",
+            target_context={"model": model, "field": name, "record_xmlid": (observation.context or {}).get("view_xmlid"), "source_ref": data.get("ref"), "source_eval": data.get("eval")},
             evidence=(EvidenceResolution(
                 state=EvidenceState.SATISFIED,
                 requirement=EvidenceRequirement.SOURCE_OBSERVATION,
                 reason="An affected technical model uses groups_id.",
-                details={"model": model, "field": name, "replacement": "group_ids"},
+                details={"model": model, "field": name, "replacement": "group_ids", "record_xmlid": (observation.context or {}).get("view_xmlid"), "source_ref": data.get("ref"), "source_eval": data.get("eval")},
             ),),
         )
     if name == "category_id" and model == "res.groups":
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason="res.groups.category_id was replaced by privilege_id in Odoo 19 and requires privilege migration.",
+            target_context={"model": model, "field": name, "group_xmlid": (observation.context or {}).get("view_xmlid"), "old_category_xmlid": data.get("ref") or data.get("eval") or data.get("text")},
             evidence=(EvidenceResolution(
                 state=EvidenceState.SATISFIED,
                 requirement=EvidenceRequirement.SOURCE_OBSERVATION,
                 reason="A res.groups record uses the removed category_id field.",
-                details={"model": model, "field": name, "replacement": "privilege_id"},
+                details={"model": model, "field": name, "replacement": "privilege_id", "group_xmlid": (observation.context or {}).get("view_xmlid"), "old_category_xmlid": data.get("ref") or data.get("eval") or data.get("text"), "source_ref": data.get("ref"), "source_eval": data.get("eval")},
             ),),
         )
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an affected Odoo 19 groups field.")
@@ -2179,7 +2674,7 @@ MAN19_DEP_COMODEL_MISSING = RuleDefinition(
         "the providing module ('point_of_sale') from 'depends' in that module's __manifest__.py. "
         "This causes server crashes during registry setup ('Field ... with unknown comodel_name')."
     ),
-    suggestion="Add the required module to 'depends' in that module's __manifest__.py.",
+    suggestion="Review whether the provider module is required at runtime, then add it to 'depends' only if the integration is intentional.",
     observation_kinds=("MANIFEST_DEPENDS",),
     packs=("common", "target_19", "18_to_19"),
     from_min=16,
@@ -2189,8 +2684,8 @@ MAN19_DEP_COMODEL_MISSING = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.SAFE_AUTO,
-    fix_risk=FixRisk.MECHANICAL,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="manifest_comodel_depend",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -2250,7 +2745,9 @@ PY19_PAYSLIP_CONTRACT_ID = RuleDefinition(
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="payslip_contract_id",
     lifecycle=RuleLifecycle.PROMOTED,
-    positive_fixtures=("tests/fixtures/positive/py_payslip_contract.py",),
+    positive_fixtures=(
+        "tests/fixtures/positive/py_payslip_contract.py",
+    ),
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
@@ -2262,7 +2759,7 @@ PY19_EMPLOYEE_CONTRACT_ID = RuleDefinition(
         "References proven to resolve to hr.employee.contract_id require a semantic review before using version_id."
     ),
     suggestion="Review the reference and migrate it to hr.employee.version_id where the business meaning is equivalent.",
-    observation_kinds=("FUNCTION", "FIELD", "ATTRIBUTE_ACCESS"),
+    observation_kinds=("FUNCTION", "FIELD", "ATTRIBUTE_ACCESS", "FIELD_PATH_ACCESS", "DOMAIN"),
     packs=("common", "target_19", "18_to_19"),
     from_min=16,
     from_max=18,
@@ -2278,6 +2775,185 @@ PY19_EMPLOYEE_CONTRACT_ID = RuleDefinition(
     lifecycle=RuleLifecycle.PROMOTED,
     positive_fixtures=("tests/fixtures/positive/py_employee_contract.py",),
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_METHOD_OVERRIDE_SIGNATURE = RuleDefinition(
+    rule_id="PY19-METHOD-OVERRIDE-SIGNATURE-001",
+    title="Custom method override signature differs from Odoo 19",
+    explanation=(
+        "A custom model override has the same method name as an Odoo 19 target method, but its parameters differ. "
+        "Odoo method signature drift can cause runtime TypeError or silently incorrect behavior."
+    ),
+    suggestion="Compare the custom override with the target signature and migrate parameters/callers manually.",
+    observation_kinds=("FUNCTION",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="method_override_signature",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_method_signature_drift.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_DIRECT_RENAMED_FIELD_ACCESS = RuleDefinition(
+    rule_id="PY19-DIRECT-RENAMED-FIELD-001",
+    title="Direct access to a renamed Odoo 19 core field",
+    explanation=(
+        "A direct attribute or dictionary access references a confirmed Odoo 19 field rename on a proven core model. "
+        "These accesses can fail at runtime even when decorators and related paths are valid."
+    ),
+    suggestion="Review the access and replace it with the target field name where the business meaning remains equivalent.",
+    observation_kinds=("ATTRIBUTE_ACCESS", "DICT_ACCESS", "FIELD_PATH_ACCESS", "XML_FIELD"),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="direct_renamed_field_access",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=(
+        "tests/fixtures/positive/py_direct_renamed_fields.py",
+        "tests/fixtures/positive/xml_direct_renamed_fields.xml",
+    ),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py", "tests/fixtures/negative/xml_list_view.xml"),
+)
+
+PY19_AMBIGUOUS_RENAMED_FIELD = RuleDefinition(
+    rule_id="PY19-AMBIGUOUS-RENAMED-FIELD-001",
+    title="Legacy field may be custom or supplied by an optional provider",
+    explanation="A legacy-looking field reference cannot be tied to the core model required for a mechanical Odoo 19 rename.",
+    suggestion="Confirm the owning model and provider dependency before choosing any replacement field.",
+    observation_kinds=("ATTRIBUTE_ACCESS", "DICT_ACCESS", "FIELD_PATH_ACCESS", "FIELD"),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BEHAVIOR,
+    confidence=Confidence.MEDIUM,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="ambiguous_renamed_field",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_ambiguous_payment.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_SQL_SCHEMA_REFERENCE = RuleDefinition(
+    rule_id="PY19-SQL-SCHEMA-REFERENCE-001",
+    title="SQL references migration-sensitive Odoo field names",
+    explanation=(
+        "Raw SQL references columns whose ORM field names changed across Odoo versions. "
+        "SQL cannot be rewritten safely without confirming the table, column, and business semantics."
+    ),
+    suggestion="Review the SQL against the Odoo 19 schema and migrate it manually; dynamic SQL requires extra review.",
+    observation_kinds=("SQL_EXECUTE",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="sql_schema_reference",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_sql_schema_reference.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_REMOVED_OR_MOVED_METHOD = RuleDefinition(
+    rule_id="PY19-METHOD-REMOVED-OR-MOVED-001",
+    title="Known Odoo method was removed or moved in Odoo 19",
+    explanation=(
+        "A custom override targets a known Odoo method whose absence is proven by the complete Odoo 19 target index. "
+        "The override may no longer run or may fail during runtime dispatch."
+    ),
+    suggestion="Review the target method replacement and migrate the override manually; no automatic signature rewrite is attempted.",
+    observation_kinds=("FUNCTION",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="removed_or_moved_method",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_removed_method.py", "tests/fixtures/positive/py_method_drift_representative.py"),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_REMOVED_CORE_FIELD = RuleDefinition(
+    rule_id="PY19-REMOVED-CORE-FIELD-001",
+    title="Known Odoo 19 core field was removed or replaced",
+    explanation="A custom addon references a core field known to be removed or semantically replaced in Odoo 19.",
+    suggestion="Review the target model and migrate the business behavior manually; no automatic field deletion is attempted.",
+    observation_kinds=("ATTRIBUTE_ACCESS", "FIELD"),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="removed_core_field",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_removed_core_fields.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+XML19_VIEW_FIELD_MISSING = RuleDefinition(
+    rule_id="XML19-VIEW-FIELD-MISSING-001",
+    title="View references a field absent from the Odoo 19 target model",
+    explanation=(
+        "A nested field in an inherited view is not present on the resolved Odoo 19 model. "
+        "Custom project fields are excluded when they are indexed from the project source."
+    ),
+    suggestion="Review the target model/view architecture and replace or remove the field manually; no automatic deletion is performed.",
+    observation_kinds=("XML_FIELD",),
+    packs=("target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION, EvidenceRequirement.TARGET_FIELD_ABSENT_CERTAIN),
+    evaluator_id="xml_missing_field",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_missing_target_field.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
 )
 
 PY19_API_DEPENDS_RENAMED_PATH = RuleDefinition(
@@ -2306,7 +2982,10 @@ PY19_API_DEPENDS_RENAMED_PATH = RuleDefinition(
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="api_depends_renamed_path",
     lifecycle=RuleLifecycle.PROMOTED,
-    positive_fixtures=("tests/fixtures/positive/py_payslip_contract.py",),
+    positive_fixtures=(
+        "tests/fixtures/positive/py_payslip_contract.py",
+        "tests/fixtures/positive/py_decorator_field_paths.py",
+    ),
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
@@ -2319,7 +2998,7 @@ PY17_STOCK_MOVE_LINE_QTY_DONE = RuleDefinition(
         "or KeyError in Odoo 17+."
     ),
     suggestion="Replace 'qty_done' with 'quantity' on stock.move.line instances and dictionaries.",
-    observation_kinds=("ATTRIBUTE_ACCESS",),
+    observation_kinds=("ATTRIBUTE_ACCESS", "DICT_ACCESS"),
     packs=("common", "target_19", "16_to_17", "17_to_18", "18_to_19"),
     from_min=16,
     from_max=18,
@@ -2333,19 +3012,19 @@ PY17_STOCK_MOVE_LINE_QTY_DONE = RuleDefinition(
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="stock_move_line_qty_done",
     lifecycle=RuleLifecycle.PROMOTED,
-    positive_fixtures=("tests/fixtures/positive/py_payslip_contract.py",),
+    positive_fixtures=("tests/fixtures/positive/py_stock_qty_access.py",),
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
 PY18_PURCHASE_ORDER_LINE_UOM = RuleDefinition(
-    rule_id="PY18-PURCHASE-ORDER-LINE-UOM-001",
+    rule_id="PY19-PURCHASE-ORDER-LINE-UOM-001",
     title="Renamed product_uom to product_uom_id on purchase.order.line in Odoo 19",
     explanation=(
         "In Odoo 19, 'product_uom' on 'purchase.order.line' and 'sale.order.line' was renamed "
         "to 'product_uom_id' to follow Odoo naming conventions. Accessing .product_uom raises an AttributeError."
     ),
     suggestion="Replace 'product_uom' with 'product_uom_id' on purchase/sale order line instances.",
-    observation_kinds=("ATTRIBUTE_ACCESS",),
+    observation_kinds=("ATTRIBUTE_ACCESS", "DICT_ACCESS"),
     packs=("common", "target_19", "18_to_19"),
     from_min=16,
     from_max=18,
@@ -3120,6 +3799,13 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_METHOD_CLEAR_CACHES,
     PY19_PAYSLIP_CONTRACT_ID,
     PY19_EMPLOYEE_CONTRACT_ID,
+    PY19_METHOD_OVERRIDE_SIGNATURE,
+    PY19_DIRECT_RENAMED_FIELD_ACCESS,
+    PY19_AMBIGUOUS_RENAMED_FIELD,
+    PY19_SQL_SCHEMA_REFERENCE,
+    PY19_REMOVED_OR_MOVED_METHOD,
+    XML19_VIEW_FIELD_MISSING,
+    PY19_REMOVED_CORE_FIELD,
     PY19_API_DEPENDS_RENAMED_PATH,
     PY17_STOCK_MOVE_LINE_QTY_DONE,
     PY18_PURCHASE_ORDER_LINE_UOM,
@@ -3135,6 +3821,13 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "method_clear_caches": _eval_method_clear_caches,
     "payslip_contract_id": _eval_payslip_contract_id,
     "employee_contract_id": _eval_employee_contract_id,
+    "method_override_signature": _eval_method_override_signature,
+    "direct_renamed_field_access": _eval_direct_renamed_field_access,
+    "ambiguous_renamed_field": _eval_ambiguous_renamed_field,
+    "sql_schema_reference": _eval_sql_schema_reference,
+    "removed_or_moved_method": _eval_removed_or_moved_method,
+    "xml_missing_field": _eval_xml_missing_field,
+    "removed_core_field": _eval_removed_core_field,
     "api_depends_renamed_path": _eval_api_depends_renamed_path,
     "stock_move_line_qty_done": _eval_stock_move_line_qty_done,
     "purchase_order_line_uom": _eval_purchase_order_line_uom,

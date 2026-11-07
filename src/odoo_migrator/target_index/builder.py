@@ -17,6 +17,7 @@ from odoo_migrator.target_index.models import (
     SourceOrigin,
     TargetAssetInfo,
     TargetFieldInfo,
+    FieldPathResolution,
     TargetIndexData,
     TargetIndexMetadata,
     TargetMethodInfo,
@@ -84,6 +85,38 @@ class TargetSourceIndex:
 
     def module_dependencies(self, module_name: str) -> list[str]:
         return list(self.data.module_dependencies.get(module_name, []))
+
+    def module_dependency_closure(self, module_name: str) -> set[str]:
+        """Return the module and all statically declared target dependencies."""
+        closure: set[str] = set()
+        pending = [module_name]
+        while pending:
+            current = pending.pop()
+            if current in closure:
+                continue
+            closure.add(current)
+            pending.extend(self.module_dependencies(current))
+        return closure
+
+    def effective_field_definitions(
+        self,
+        module_name: str,
+        model_name: str,
+        field_name: str,
+    ) -> tuple[list[TargetFieldInfo], InheritanceCertainty]:
+        """Resolve a field only from providers visible through an addon's dependencies."""
+        allowed_modules = self.module_dependency_closure(module_name)
+        definitions = self.field_definitions(model_name, field_name)
+        visible = [item for item in definitions if item.location.module in allowed_modules]
+        if visible:
+            certainty = max(
+                (item.certainty for item in visible),
+                key=lambda value: 1 if value is InheritanceCertainty.STATICALLY_INHERITED else 2,
+            )
+            return visible, certainty
+        if module_name not in self.data.modules and module_name not in self.data.module_dependencies:
+            return [], InheritanceCertainty.UNKNOWN
+        return [], InheritanceCertainty.DIRECTLY_DECLARED
 
     def has_model(self, model_name: str) -> bool:
         return model_name in self.data.models
@@ -188,6 +221,55 @@ class TargetSourceIndex:
             return False, InheritanceCertainty.UNKNOWN, []
 
         return False, InheritanceCertainty.DIRECTLY_DECLARED, []
+
+    def resolve_field_path(self, model_name: str, path: str) -> FieldPathResolution:
+        """Resolve each dotted path segment using target field comodel metadata.
+
+        This intentionally returns ``unknown`` whenever a segment or comodel cannot
+        be proven from the indexed source; callers must not turn that state into an
+        absence claim.
+        """
+        parts = tuple(segment for segment in path.split(".") if segment)
+        if not model_name or not parts:
+            return FieldPathResolution("unknown", model_name, path, reason="Model or path is empty.")
+
+        current_model = model_name
+        resolved_models: list[str] = []
+        for index, field_name in enumerate(parts):
+            exists, certainty, definitions = self.model_has_field(current_model, field_name)
+            if not exists:
+                status = "unknown" if certainty is InheritanceCertainty.UNKNOWN else "missing"
+                return FieldPathResolution(
+                    status,
+                    model_name,
+                    path,
+                    tuple(resolved_models),
+                    failed_model=current_model,
+                    failed_field=field_name,
+                    reason=(
+                        "Inheritance or target coverage is incomplete."
+                        if status == "unknown"
+                        else "Field is absent from the target model."
+                    ),
+                )
+            resolved_models.append(current_model)
+            if index == len(parts) - 1:
+                return FieldPathResolution("resolved", model_name, path, tuple(resolved_models))
+
+            comodels = {item.comodel for item in definitions if item.comodel}
+            if len(comodels) != 1:
+                return FieldPathResolution(
+                    "unknown",
+                    model_name,
+                    path,
+                    tuple(resolved_models),
+                    failed_model=current_model,
+                    failed_field=field_name,
+                    reason="Relational comodel is missing or ambiguous.",
+                )
+            current_model = next(iter(comodels))
+
+        return FieldPathResolution("unknown", model_name, path, tuple(resolved_models), reason="Path could not be resolved.")
 
     def method_definitions(self, model_name: str, method_name: str) -> list[TargetMethodInfo]:
         """Return all declarations of a method across direct and inherited models."""
@@ -431,6 +513,15 @@ def build_target_index(
                     "message": f"Failed reading xml files: {e}",
                 })
 
+    core_models_indexed = (c_path / "base").is_dir() or (c_path.parent / "odoo" / "addons" / "base").is_dir()
+    if not core_models_indexed:
+        diagnostics.append({
+            "code": "TARGET_CORE_ADDONS_NOT_INDEXED",
+            "level": "warning",
+            "message": "Community target root does not contain the core base addon; data-record field absence claims are disabled.",
+            "community_root": str(c_path),
+        })
+
     meta = TargetIndexMetadata(
         schema_version=1,
         target_version=19,
@@ -441,6 +532,7 @@ def build_target_index(
         built_at=datetime.now(timezone.utc).isoformat(),
         fingerprint_strategy=c_strat,
         is_complete_target=is_complete_target,
+        core_models_indexed=core_models_indexed,
     )
 
     data = TargetIndexData(
