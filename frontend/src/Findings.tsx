@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react"
 import {
+  Accordion,
+  AccordionItem,
   Button,
+  CodeSnippet,
   Modal,
   Table,
   TableBody,
@@ -12,7 +15,7 @@ import {
   Tag,
 } from "@carbon/react"
 import { type Data, pretty } from "./api"
-import { Empty, Panel, SelectField, Status, TextField } from "./ui"
+import { ActionBanner, Empty, PageHeader, Panel, SectionHeader, SelectField, Status, TextField } from "./ui"
 
 export function findingGroup(f: Data) {
   if (f.scope === "test") return "test_only"
@@ -57,14 +60,17 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
   const rule = rules.find((r) => r.rule_id === selected?.rule_id)
 
   const hasActiveFilters = Boolean(query || Object.values(filters).some(Boolean))
+  const blockerCount = findings.filter((f) => f.impact === "blocker" && f.confidence === "confirmed").length
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+      {/* 1. Header & Summary Scope */}
       <Panel
         title="Findings"
+        subtitle={`Audit of analyzed custom code (${findings.length} total findings detected)`}
         badge={
-          <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-            {filtered.length} total
+          <Tag type={blockerCount > 0 ? "red" : "cool-gray"} size="sm" style={{ margin: 0 }}>
+            {blockerCount} Confirmed Blockers
           </Tag>
         }
         actions={
@@ -78,13 +84,13 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
                 setPage(0)
               }}
             >
-              Reset filters
+              Reset active filters
             </Button>
           ) : undefined
         }
       >
-        {/* Search & Filter bar */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+        {/* Search & Multi-Attribute Filter Bar */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
           <TextField
             label="Search findings"
             value={query}
@@ -92,23 +98,23 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
               setQuery(v)
               setPage(0)
             }}
-            help="Filter by rule ID, title, file path, or error message"
+            help="Filter by rule ID, title, file path, or error message keyword"
           />
 
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
               gap: "0.75rem",
             }}
           >
             {[
               ["module", "Module"],
               ["file_path", "File"],
-              ["rule_id", "Rule"],
-              ["group", "Group"],
+              ["rule_id", "Rule ID"],
+              ["group", "Group / Category"],
               ["confidence", "Confidence"],
-              ["status", "Status"],
+              ["status", "Waiver Status"],
             ].map(([key, label]) => (
               <SelectField
                 key={key}
@@ -129,10 +135,10 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
           </div>
         </div>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.25rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem" }}>
           <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
-            Showing <strong style={{ color: "var(--cds-text-primary)" }}>{filtered.length}</strong> findings
-            {report.summary?.total_waived ? ` · ${report.summary.total_waived} waived` : ""}
+            Showing <strong style={{ color: "var(--cds-text-primary)" }}>{filtered.length}</strong> matching issues
+            {report.summary?.total_waived ? ` · ${report.summary.total_waived} waived via baseline` : ""}
           </span>
           <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
             Page {current + 1} of {pages}
@@ -142,7 +148,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
         {!filtered.length ? (
           <Empty title="No matching findings">
             {hasActiveFilters
-              ? "Try adjusting your search query or clearing active filters."
+              ? "Try adjusting your search query or resetting filters."
               : "No issues detected in the analyzed scope."}
           </Empty>
         ) : (
@@ -211,7 +217,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
                         kind="tertiary"
                         onClick={() => setSelected(f)}
                       >
-                        Details
+                        Investigate
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -229,7 +235,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
             disabled={current === 0}
             onClick={() => setPage(current - 1)}
           >
-            Previous
+            ← Previous
           </Button>
           <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
             Page {current + 1} of {pages}
@@ -240,12 +246,12 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
             disabled={current + 1 >= pages}
             onClick={() => setPage(current + 1)}
           >
-            Next
+            Next →
           </Button>
         </div>
       </Panel>
 
-      {/* Detail Modal */}
+      {/* 2. Focused Investigation Modal with Progressive Disclosure for Technical Evidence */}
       <Modal
         open={Boolean(selected)}
         onRequestClose={() => setSelected(undefined)}
@@ -271,7 +277,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
             <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
               Confidence: {selected?.confidence || "—"}
             </Tag>
-            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+            <Tag type={selected?.fix_policy === "safe_auto" ? "green" : "cool-gray"} size="sm" style={{ margin: 0 }}>
               Fix policy: {selected?.fix_policy || "—"}
             </Tag>
             <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
@@ -301,7 +307,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
           {/* Message */}
           <div>
             <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.25rem" }}>
-              Finding description
+              Migration Impact Explanation
             </div>
             <p style={{ margin: 0, fontSize: "0.875rem", lineHeight: 1.5, color: "var(--cds-text-primary)" }}>
               {selected?.message}
@@ -311,18 +317,19 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
           {/* Recommended Action */}
           <div>
             <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-              Recommended action
+              Recommended Remediation Action
             </h5>
             <div
               style={{
-                padding: "0.75rem",
+                padding: "0.75rem 1rem",
                 backgroundColor: "var(--cds-layer-accent-01)",
                 borderLeft: "3px solid var(--cds-interactive-01)",
                 fontSize: "0.8125rem",
                 color: "var(--cds-text-primary)",
+                lineHeight: 1.4,
               }}
             >
-              {rule?.suggestion || selected?.suggestion || "Review code manually."}
+              {rule?.suggestion || selected?.suggestion || "Review code manually and adapt symbols to target Odoo definitions."}
             </div>
           </div>
 
@@ -330,7 +337,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
           {(rule?.explanation || selected?.explanation) && (
             <div>
               <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                Why this rule exists
+                Why this rule exists in target Odoo
               </h5>
               <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--cds-text-secondary)", lineHeight: 1.5 }}>
                 {rule?.explanation || selected?.explanation}
@@ -338,52 +345,20 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
             </div>
           )}
 
-          {/* Evidence */}
-          {selected?.evidence && (
-            <div>
-              <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                Evidence / AST match
-              </h5>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: "0.75rem",
-                  backgroundColor: "var(--cds-layer-accent-01)",
-                  border: "1px solid var(--cds-border-subtle-01)",
-                  fontFamily: "var(--app-font-mono)",
-                  fontSize: "0.75rem",
-                  whiteSpace: "pre-wrap",
-                  overflowY: "auto",
-                  maxHeight: "16rem",
-                }}
-              >
-                {pretty(selected.evidence)}
-              </pre>
-            </div>
-          )}
-
-          {/* Target context */}
-          {selected?.target_context && (
-            <div>
-              <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                Target Odoo context
-              </h5>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: "0.75rem",
-                  backgroundColor: "var(--cds-layer-accent-01)",
-                  border: "1px solid var(--cds-border-subtle-01)",
-                  fontFamily: "var(--app-font-mono)",
-                  fontSize: "0.75rem",
-                  whiteSpace: "pre-wrap",
-                  overflowY: "auto",
-                  maxHeight: "12rem",
-                }}
-              >
-                {pretty(selected.target_context)}
-              </pre>
-            </div>
+          {/* Progressive Disclosure Accordion for AST Evidence & Context */}
+          {(selected?.evidence || selected?.target_context) && (
+            <Accordion className="wb-investigate-accordion">
+              {selected?.evidence && (
+                <AccordionItem title="AST Evidence & Symbol Match">
+                  <CodeSnippet type="multi">{pretty(selected.evidence)}</CodeSnippet>
+                </AccordionItem>
+              )}
+              {selected?.target_context && (
+                <AccordionItem title="Target Odoo Upstream Reference Context">
+                  <CodeSnippet type="multi">{pretty(selected.target_context)}</CodeSnippet>
+                </AccordionItem>
+              )}
+            </Accordion>
           )}
         </div>
       </Modal>

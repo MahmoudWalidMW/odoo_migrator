@@ -129,6 +129,9 @@ def create_app(data_dir=None, port=8765):
             p["settings_digest"] = digest
             p["workflow"] = {"step": 0, "runs": {}, "skip_fix": False}
             store.put("projects", p)
+        cfg_path = config_file(p)
+        cfg = load_config(cfg_path) if cfg_path.exists() else Config()
+        p["migration"] = {"from_version": cfg.migration.from_version, "to_version": cfg.migration.to_version}
         return p
 
     def absolute(p, text):

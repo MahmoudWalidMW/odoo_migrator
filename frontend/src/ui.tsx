@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import {
   Button,
+  InlineNotification,
   Modal,
   Select,
   SelectItem,
@@ -16,7 +17,103 @@ import {
   TextInput,
   Tile,
 } from "@carbon/react"
+import { ArrowRight, InformationFilled, WarningFilled, ErrorFilled, CheckmarkFilled } from "@carbon/icons-react"
 import { api, type Data } from "./api"
+
+export function PageHeader({
+  title,
+  subtitle,
+  tags,
+  actions,
+}: {
+  title: string
+  subtitle?: ReactNode
+  tags?: ReactNode
+  actions?: ReactNode
+}) {
+  return (
+    <div className="wb-page-header">
+      <div className="wb-page-header-main">
+        <div className="wb-page-header-title-row">
+          <h1 className="wb-page-title">{title}</h1>
+          {tags && <div className="wb-page-header-tags">{tags}</div>}
+        </div>
+        {subtitle && <div className="wb-page-subtitle">{subtitle}</div>}
+      </div>
+      {actions && <div className="wb-page-header-actions">{actions}</div>}
+    </div>
+  )
+}
+
+export function SectionHeader({
+  title,
+  description,
+  badge,
+  actions,
+}: {
+  title: string
+  description?: string
+  badge?: ReactNode
+  actions?: ReactNode
+}) {
+  return (
+    <div className="wb-section-header">
+      <div>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <h2 className="wb-section-title">{title}</h2>
+          {badge}
+        </div>
+        {description && <p className="wb-section-description">{description}</p>}
+      </div>
+      {actions && <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>{actions}</div>}
+    </div>
+  )
+}
+
+export function ActionBanner({
+  kind = "info",
+  title,
+  description,
+  actionText,
+  onAction,
+  actionLink,
+}: {
+  kind?: "info" | "warning" | "error" | "success"
+  title: string
+  description: ReactNode
+  actionText?: string
+  onAction?: () => void
+  actionLink?: ReactNode
+}) {
+  const icons = {
+    info: <InformationFilled size={20} style={{ color: "var(--cds-support-info)" }} />,
+    warning: <WarningFilled size={20} style={{ color: "var(--cds-support-warning)" }} />,
+    error: <ErrorFilled size={20} style={{ color: "var(--cds-support-error)" }} />,
+    success: <CheckmarkFilled size={20} style={{ color: "var(--cds-support-success)" }} />,
+  }
+
+  return (
+    <div className={`wb-action-banner wb-action-banner--${kind}`}>
+      <div style={{ display: "flex", alignItems: "flex-start", gap: "0.75rem", flex: 1, minWidth: 0 }}>
+        <div style={{ marginTop: "2px", flexShrink: 0 }}>{icons[kind]}</div>
+        <div>
+          <div className="wb-action-banner-title">{title}</div>
+          <div className="wb-action-banner-desc">{description}</div>
+        </div>
+      </div>
+      {(actionText || actionLink) && (
+        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          {actionText && (
+            <Button size="sm" kind={kind === "error" ? "danger" : "primary"} onClick={onAction}>
+              {actionText}
+            </Button>
+          )}
+          {actionLink}
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function Panel({
   title,
@@ -131,9 +228,9 @@ export function StatTile({
 
 export function Status({ value }: { value: string }) {
   const normalized = value.toLowerCase()
-  const isSuccess = ["completed", "applied", "passed", "pass"].includes(normalized)
+  const isSuccess = ["completed", "applied", "passed", "pass", "clean"].includes(normalized)
   const isDanger = ["failed", "fail", "error", "blocker", "interrupted"].includes(normalized)
-  const isWarning = ["queued", "running", "manual", "waived"].includes(normalized)
+  const isWarning = ["queued", "running", "manual", "waived", "stale"].includes(normalized)
 
   const tagType = isSuccess
     ? "green"
@@ -164,7 +261,7 @@ export function Empty({
   return (
     <Tile
       style={{
-        padding: "2rem 1.5rem",
+        padding: "2.5rem 1.5rem",
         textAlign: "center",
         backgroundColor: "var(--cds-layer-01)",
         border: "1px solid var(--cds-border-subtle-01)",
@@ -172,12 +269,12 @@ export function Empty({
     >
       <div style={{ maxWidth: "28rem", margin: "0 auto", display: "flex", flexDirection: "column", gap: "0.5rem", alignItems: "center" }}>
         {title && (
-          <h4 style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
+          <h4 style={{ margin: 0, fontSize: "1rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
             {title}
           </h4>
         )}
-        <div style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>{children}</div>
-        {action && <div style={{ paddingTop: "0.5rem" }}>{action}</div>}
+        <div style={{ fontSize: "0.875rem", color: "var(--cds-text-secondary)", lineHeight: 1.5 }}>{children}</div>
+        {action && <div style={{ paddingTop: "0.75rem" }}>{action}</div>}
       </div>
     </Tile>
   )

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
-import { Button, Tag } from "@carbon/react"
+import { Button, Modal, Tab, TabList, TabPanel, TabPanels, Tabs, Tag } from "@carbon/react"
 import { api, type Data, type Run } from "./api"
 import { useApp } from "./context"
-import { Empty, Panel, PathField, SelectField, StatTile } from "./ui"
+import { Empty, PageHeader, Panel, PathField, SelectField, StatTile } from "./ui"
 import { RunView } from "./RunView"
 import { Findings } from "./Findings"
 
@@ -14,6 +14,7 @@ export function Reports() {
   const [path, setPath] = useState("")
   const [selected, setSelected] = useState("")
   const [detail, setDetail] = useState<Run>()
+  const [detailModalOpen, setDetailModalOpen] = useState(false)
   const [before, setBefore] = useState("")
   const [after, setAfter] = useState("")
   const [comparison, setComparison] = useState<Data>()
@@ -27,7 +28,14 @@ export function Reports() {
   }, [project.id])
 
   useEffect(() => {
-    if (selected) void api<Run>("/runs/" + selected).then(setDetail).catch(error)
+    if (selected) {
+      void api<Run>("/runs/" + selected)
+        .then((r) => {
+          setDetail(r)
+          setDetailModalOpen(true)
+        })
+        .catch(error)
+      }
   }, [selected])
 
   const options: [string, string][] = [
@@ -39,7 +47,12 @@ export function Reports() {
   ]
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
+      <PageHeader
+        title="Reports & Comparisons"
+        subtitle="Inspect previous execution reports, import external JSON summaries, or compare before-and-after scan deltas."
+      />
+
       {/* Saved Reports / Import */}
       <Panel
         title="Saved reports"
@@ -49,11 +62,6 @@ export function Reports() {
           </Tag>
         }
       >
-        <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
-          Every scan and report run is archived. You can also import standalone JSON reports generated
-          via the CLI to audit them in the web interface.
-        </span>
-
         <div
           style={{
             display: "grid",
@@ -69,7 +77,7 @@ export function Reports() {
               value={path}
               onChange={setPath}
             />
-            <div style={{ marginTop: "0.5rem" }}>
+            <div style={{ marginTop: "0.35rem" }}>
               <Button
                 size="sm"
                 kind="tertiary"
@@ -107,7 +115,7 @@ export function Reports() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
             gap: "0.75rem",
           }}
         >
@@ -164,7 +172,7 @@ export function Reports() {
                 <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-support-warning)", marginBottom: "0.25rem" }}>
                   Incompatible comparison
                 </div>
-                <div style={{ fontSize: "0.8125rem", color: "var(--cds-text-primary)", marginBottom: "0.5rem" }}>
+                <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", marginBottom: "0.35rem" }}>
                   These reports cannot establish which findings were resolved:
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
@@ -177,10 +185,7 @@ export function Reports() {
               </div>
             ) : (
               <div>
-                <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.5rem" }}>
-                  Comparison summary
-                </div>
-                <div className="stat-grid">
+                <div className="stat-grid" style={{ marginBottom: "0.75rem" }}>
                   <StatTile
                     label="Resolved findings"
                     value={comparison.resolved?.length ?? 0}
@@ -202,90 +207,93 @@ export function Reports() {
                     status="warning"
                   />
                 </div>
+
+                {/* Categorized Tabs instead of endless vertical stacking */}
+                <Tabs>
+                  <TabList aria-label="Comparison categories" style={{ marginBottom: "0.75rem" }}>
+                    <Tab>Resolved ({comparison.resolved?.length ?? 0})</Tab>
+                    <Tab>Persistent ({comparison.persistent?.length ?? 0})</Tab>
+                    <Tab>New ({comparison.new?.length ?? 0})</Tab>
+                    {Boolean(comparison.waiver_changes?.length) && (
+                      <Tab>Waivers ({comparison.waiver_changes.length})</Tab>
+                    )}
+                  </TabList>
+
+                  <TabPanels>
+                    <TabPanel>
+                      <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9375rem", fontWeight: 600 }}>
+                        Resolved
+                      </h4>
+                      <Findings report={{ findings: comparison.resolved }} rules={rules} />
+                    </TabPanel>
+
+                    <TabPanel>
+                      <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9375rem", fontWeight: 600 }}>
+                        Persistent
+                      </h4>
+                      <Findings report={{ findings: comparison.persistent }} rules={rules} />
+                    </TabPanel>
+
+                    <TabPanel>
+                      <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9375rem", fontWeight: 600 }}>
+                        New
+                      </h4>
+                      <Findings report={{ findings: comparison.new }} rules={rules} />
+                    </TabPanel>
+
+                    {Boolean(comparison.waiver_changes?.length) && (
+                      <TabPanel>
+                        <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9375rem", fontWeight: 600 }}>
+                          Waiver changes
+                        </h4>
+                        <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+                          {comparison.waiver_changes.map((x: Data) => (
+                            <div
+                              key={x.after.fingerprint}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                padding: "0.5rem 0.75rem",
+                                backgroundColor: "var(--cds-layer-accent-01)",
+                                border: "1px solid var(--cds-border-subtle-01)",
+                                fontSize: "0.8125rem",
+                                fontFamily: "var(--app-font-mono)",
+                              }}
+                            >
+                              <span style={{ color: "var(--cds-text-primary)" }}>
+                                {x.after.file_path} · <code style={{ fontSize: "0.75rem" }}>{x.after.rule_id}</code>
+                              </span>
+                              <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+                                {x.before.status} → {x.after.status}
+                              </Tag>
+                            </div>
+                          ))}
+                        </div>
+                      </TabPanel>
+                    )}
+                  </TabPanels>
+                </Tabs>
               </div>
             )}
           </div>
         )}
       </Panel>
 
-      {/* Comparison Sections */}
-      {comparison?.compatible && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          <Panel
-            title="Resolved"
-            badge={
-              <Tag type="green" size="sm" style={{ margin: 0 }}>
-                {comparison.resolved.length} resolved
-              </Tag>
-            }
-          >
-            <Findings report={{ findings: comparison.resolved }} rules={rules} />
-          </Panel>
+      {/* Report Details in a focused Modal Dialog so user doesn't scroll */}
+      <Modal
+        open={detailModalOpen && Boolean(detail)}
+        onRequestClose={() => setDetailModalOpen(false)}
+        modalHeading="Report details"
+        passiveModal
+        size="lg"
+      >
+        {detail && <RunView run={detail} rules={rules} />}
+      </Modal>
 
-          <Panel
-            title="Persistent"
-            badge={
-              <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-                {comparison.persistent.length} persistent
-              </Tag>
-            }
-          >
-            <Findings report={{ findings: comparison.persistent }} rules={rules} />
-          </Panel>
-
-          <Panel
-            title="New"
-            badge={
-              <Tag
-                type={comparison.new.length > 0 ? "red" : "cool-gray"}
-                size="sm"
-                style={{ margin: 0 }}
-              >
-                {comparison.new.length} new
-              </Tag>
-            }
-          >
-            <Findings report={{ findings: comparison.new }} rules={rules} />
-          </Panel>
-
-          {comparison.waiver_changes?.length > 0 && (
-            <Panel title="Waiver changes">
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
-                {comparison.waiver_changes.map((x: Data) => (
-                  <div
-                    key={x.after.fingerprint}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      padding: "0.5rem",
-                      backgroundColor: "var(--cds-layer-accent-01)",
-                      fontSize: "0.8125rem",
-                      fontFamily: "var(--app-font-mono)",
-                    }}
-                  >
-                    <span style={{ color: "var(--cds-text-primary)" }}>
-                      {x.after.file_path} · <code style={{ fontSize: "0.75rem" }}>{x.after.rule_id}</code>
-                    </span>
-                    <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-                      {x.before.status} → {x.after.status}
-                    </Tag>
-                  </div>
-                ))}
-              </div>
-            </Panel>
-          )}
-        </div>
-      )}
-
-      {/* Detail Run Viewer or Empty */}
-      {detail ? (
-        <RunView run={detail} rules={rules} />
-      ) : (
-        !reports.length && (
-          <Empty title="No reports saved yet">
-            Start a migration scan or import an existing CLI report to begin.
-          </Empty>
-        )
+      {!reports.length && !comparison && (
+        <Empty title="No reports saved yet">
+          Start a migration scan or import an existing CLI report to begin.
+        </Empty>
       )}
     </div>
   )

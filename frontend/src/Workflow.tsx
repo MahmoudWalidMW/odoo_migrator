@@ -1,8 +1,9 @@
-import { Button, ProgressBar, Tag } from "@carbon/react"
+import { Button, ProgressIndicator, ProgressStep, Tag } from "@carbon/react"
 import { Link } from "react-router-dom"
+import { ArrowLeft, ArrowRight, Clean, Renew } from "@carbon/icons-react"
 import { api } from "./api"
 import { useApp } from "./context"
-import { Panel } from "./ui"
+import { ActionBanner, PageHeader, Panel } from "./ui"
 import { Settings } from "./Settings"
 import { Operation } from "./Operations"
 import { Reports } from "./Reports"
@@ -40,25 +41,25 @@ export function Workflow() {
     }
   }
 
-  const progressPercent = Math.min(100, Math.round(((step + 1) / (titles.length + 1)) * 100))
+  const isComplete = step >= 7
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-      {/* Workflow Navigation Header */}
-      <Panel
+    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+      {/* 1. Page Header with Workflow Title & Navigation Controls */}
+      <PageHeader
         title="Guided Migration Pipeline"
-        subtitle={`Stage ${Math.min(step + 1, titles.length)} of ${titles.length}`}
-        badge={
-          <Tag
-            type={step >= 7 ? "green" : "cool-gray"}
-            size="sm"
-            style={{ margin: 0 }}
-          >
-            {step >= 7 ? "Completed" : "In progress"}
+        subtitle={
+          <span>
+            Stage {Math.min(step + 1, titles.length)} of {titles.length}: <strong>{step < 7 ? titles[step] : "Review Complete"}</strong> — {step < 7 ? descriptions[step] : "All migration stages have been audited."}
+          </span>
+        }
+        tags={
+          <Tag type={isComplete ? "green" : "blue"} size="sm">
+            {isComplete ? "Pipeline Finished" : `In Progress · Stage ${step + 1}`}
           </Tag>
         }
         actions={
-          <div style={{ display: "flex", gap: "0.5rem" }}>
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
             <Button
               size="sm"
               kind="ghost"
@@ -82,122 +83,44 @@ export function Workflow() {
             </Button>
           </div>
         }
-      >
-        {/* Step Progression Bar / Pipeline */}
-        <div>
-          <div style={{ marginBottom: "0.75rem" }}>
-            <ProgressBar
-              label="Workflow progress"
-              hideLabel
-              value={progressPercent}
-              size="small"
-            />
-          </div>
+      />
 
-          {/* Stepper Pipeline Grid */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-              gap: "0.5rem",
-            }}
-          >
-            {titles.map((title, index) => {
-              const isCurrent = step === index
-              const isPast = step > index
+      {/* 2. Official IBM Carbon ProgressIndicator Pipeline */}
+      <div className="wb-stepper-container">
+        <ProgressIndicator currentIndex={Math.min(step, titles.length - 1)} spaceEqually>
+          {titles.map((title, index) => {
+            const isCurrent = step === index
+            const isPast = step > index
+            return (
+              <ProgressStep
+                key={title}
+                label={title}
+                secondaryLabel={`Stage 0${index + 1}`}
+                description={descriptions[index]}
+                complete={isPast}
+                current={isCurrent}
+                disabled={index > step}
+                onClick={() => {
+                  if (index <= step) void move(index)
+                }}
+              />
+            )
+          })}
+        </ProgressIndicator>
+      </div>
 
-              return (
-                <div
-                  key={title}
-                  style={{
-                    padding: "0.625rem 0.75rem",
-                    border: `1px solid ${
-                      isCurrent
-                        ? "var(--cds-interactive-01)"
-                        : "var(--cds-border-subtle-01)"
-                    }`,
-                    backgroundColor: isCurrent
-                      ? "var(--cds-layer-accent-01)"
-                      : isPast
-                      ? "var(--cds-layer-01)"
-                      : "var(--cds-background)",
-                    cursor: index <= step ? "pointer" : "default",
-                    transition: "all 0.15s ease",
-                  }}
-                  onClick={() => {
-                    if (index < step) void move(index)
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.25rem" }}>
-                    <span
-                      style={{
-                        fontSize: "0.75rem",
-                        fontFamily: "var(--app-font-mono)",
-                        color: "var(--cds-text-secondary)",
-                        fontWeight: "bold",
-                      }}
-                    >
-                      0{index + 1}
-                    </span>
-                    <span
-                      style={{
-                        width: "6px",
-                        height: "6px",
-                        borderRadius: "50%",
-                        backgroundColor: isCurrent
-                          ? "var(--cds-interactive-01)"
-                          : isPast
-                          ? "var(--cds-support-success)"
-                          : "var(--cds-border-subtle-01)",
-                        display: "inline-block",
-                      }}
-                    />
-                  </div>
-                  <div
-                    style={{
-                      fontSize: "0.8125rem",
-                      fontWeight: isCurrent ? 600 : 500,
-                      color: isCurrent || isPast ? "var(--cds-text-primary)" : "var(--cds-text-secondary)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {title}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
+      {/* Stage Context Callout */}
+      <ActionBanner
+        kind={step === 4 ? "warning" : step === 6 ? "info" : "info"}
+        title={`Stage ${Math.min(step + 1, titles.length)}: ${step < 7 ? titles[step] : "Audit Complete"}`}
+        description={
+          step < 7
+            ? `${descriptions[step]} Follow the task below. Raw commands, event logs, and full JSON are available under Execution Details.`
+            : "All automated migration checks, fixes, and validation passes have been reviewed. Save reports and inspect remaining blockers."
+        }
+      />
 
-        {/* Current Stage Summary Banner */}
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            padding: "0.75rem 1rem",
-            backgroundColor: "var(--cds-layer-accent-01)",
-            border: "1px solid var(--cds-border-subtle-01)",
-            flexWrap: "wrap",
-            gap: "0.5rem",
-          }}
-        >
-          <div>
-            <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-              Current stage: {step < 7 ? titles[step] : "Review complete"}
-            </div>
-            <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-              {step < 7
-                ? descriptions[step]
-                : "All automated migration checks, fixes, and validation passes have been audited."}
-            </div>
-          </div>
-        </div>
-      </Panel>
-
-      {/* Stage Views */}
+      {/* 3. Stage Content Areas */}
       {step === 0 && <Settings />}
 
       {step >= 1 && step <= 6 && (
@@ -220,7 +143,7 @@ export function Workflow() {
             </Tag>
           }
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
             <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--cds-text-primary)", lineHeight: 1.5 }}>
               Your migration run reports are saved. Note that remaining blockers and validation findings
               still require manual developer attention; automated migration is not a guarantee of Odoo

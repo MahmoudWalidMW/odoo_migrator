@@ -184,15 +184,15 @@ export function Operation({
           <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
             <div
               style={{
-                padding: "0.75rem",
+                padding: "0.75rem 1rem",
                 backgroundColor: "var(--cds-layer-accent-01)",
                 borderLeft: "3px solid var(--cds-interactive-01)",
                 fontSize: "0.8125rem",
                 color: "var(--cds-text-primary)",
+                lineHeight: 1.4,
               }}
             >
-              Preview first. Only allowlisted mechanical fixes can be applied automatically. Python field
-              states and complex overrides require manual developer review.
+              <strong>Workflow:</strong> Select Scope → Generate Preview → Review Diffs → Apply Reviewed Preview → Validate. Only allowlisted mechanical fixes can be applied automatically. Python field states, logic overrides, and manual-policy rules require manual developer review.
             </div>
 
             {path("target_path", "Target module or directory (optional)")}
@@ -218,6 +218,28 @@ export function Operation({
               )}
             </div>
 
+            {/* Zero-diffs / No-op informative callout */}
+            {detail && detail.options?.propose && detail.state === "completed" && (!detail.result?.diffs || detail.result?.diffs?.length === 0) && (
+              <div
+                style={{
+                  padding: "1rem",
+                  backgroundColor: "var(--cds-layer-accent-01)",
+                  border: "1px solid var(--cds-border-subtle-01)",
+                  borderLeft: "3px solid var(--cds-support-info)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.35rem",
+                }}
+              >
+                <div style={{ fontSize: "0.875rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
+                  No Eligible Automatic Patches Proposed
+                </div>
+                <div style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)", lineHeight: 1.4 }}>
+                  The preview run completed without error, but no candidates were eligible for automatic mechanical fixes (either findings require manual developer intervention or code already matches target syntax). No files were modified. You may safely proceed to the next stage.
+                </div>
+              </div>
+            )}
+
             {detail?.result?.diffs?.length > 0 && (
               <div
                 style={{
@@ -231,7 +253,7 @@ export function Operation({
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
                   <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                    Quick selection from current preview
+                    Quick selection from current preview ({detail?.result?.diffs?.length || 0} files)
                   </span>
                   <Button
                     size="sm"

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { Button, Tag } from "@carbon/react"
 import { api, type Data, lines } from "./api"
 import { useApp } from "./context"
-import { Panel, PathField, TextField } from "./ui"
+import { PageHeader, Panel, PathField, TextField } from "./ui"
 import { Toggle } from "./Operations"
 
 export function Settings() {
@@ -23,11 +23,17 @@ export function Settings() {
 
   if (!data) {
     return (
-      <Panel title="Project Settings">
-        <span style={{ fontSize: "0.875rem", color: "var(--cds-text-secondary)" }}>
-          Loading project settings…
-        </span>
-      </Panel>
+      <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+        <PageHeader
+          title="Project Settings"
+          subtitle="Configure target Odoo versions, source paths, and migration rules."
+        />
+        <Panel title="Project Settings">
+          <span style={{ fontSize: "0.875rem", color: "var(--cds-text-secondary)" }}>
+            Loading project settings…
+          </span>
+        </Panel>
+      </div>
     )
   }
 
@@ -67,6 +73,10 @@ export function Settings() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+      <PageHeader
+        title="Project Settings"
+        subtitle="Manage target Odoo version, directory roots, and migration behavior in odoo-migrator.toml."
+      />
       <Panel
         title="Project Settings"
         subtitle={`Configuration loaded from ${data.path}`}

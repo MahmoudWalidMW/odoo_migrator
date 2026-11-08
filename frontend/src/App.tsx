@@ -21,7 +21,7 @@ import {
 } from "@carbon/react"
 import { api, session, type Data, type Project, type Run } from "./api"
 import { Context, useApp } from "./context"
-import { DataTable, Empty, Panel, PathField, Status, StatTile, TextField } from "./ui"
+import { ActionBanner, DataTable, Empty, PageHeader, Panel, PathField, SectionHeader, Status, StatTile, TextField } from "./ui"
 import { Operation } from "./Operations"
 import { Settings } from "./Settings"
 import { Reports } from "./Reports"
@@ -77,7 +77,7 @@ function Navigation({ close }: { close?: () => void }) {
   const location = useLocation()
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
       {navItems.map((group) => (
         <div key={group.group}>
           <div
@@ -228,7 +228,7 @@ export default function App() {
       onRequestSubmit={() => void addProject()}
       size="md"
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
         <TextField label="Project name" value={name} onChange={setName} />
         <PathField
           label="Project folder"
@@ -340,7 +340,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* If existing projects are available, allow quick select */}
               {projects.length > 0 && (
                 <div style={{ paddingBottom: "0.75rem", borderBottom: "1px solid var(--cds-border-subtle-01)" }}>
                   <label
@@ -369,7 +368,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Primary action to add project */}
               <Button
                 kind="primary"
                 size="md"
@@ -395,7 +393,7 @@ export default function App() {
         <aside className="app-sidebar">
           <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
             {/* Logo / Brand Header */}
-            <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", padding: "0 0.5rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", padding: "0 0.25rem" }}>
               <div
                 style={{
                   width: "1.75rem",
@@ -417,7 +415,7 @@ export default function App() {
                   Odoo Migrator
                 </h4>
                 <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", fontFamily: "var(--app-font-mono)" }}>
-                  v14 → v19
+                  {project?.migration ? `v${project.migration.from_version} → v${project.migration.to_version}` : "v16 → v19"}
                 </span>
               </div>
             </div>
@@ -503,7 +501,7 @@ export default function App() {
 
           {/* Page Content Container */}
           <main className="app-content">
-            <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
               {/* View Sub-Header */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "0.5rem" }}>
                 <div>
@@ -627,9 +625,14 @@ export default function App() {
 }
 
 function Dashboard() {
-  const { runs, error, project } = useApp()
+  const { runs, rules, error, project } = useApp()
   const scan = runs.find((r) => r.command === "scan" && r.state === "completed")
+  const doctorRun = runs.find((r) => r.command === "doctor")
+  const indexRun = runs.find((r) => r.command === "index")
+  const fixRun = runs.find((r) => r.command === "fix")
+  const validateRun = runs.find((r) => r.command === "validate")
   const [data, setData] = useState<Data>()
+  const [modalRun, setModalRun] = useState<Run>()
 
   useEffect(() => {
     setData(undefined)
@@ -640,261 +643,299 @@ function Dashboard() {
   }, [scan?.id, project.id, error])
 
   const summary = data?.summary || {}
+  const confirmedBlockers = summary.confirmed_blockers ?? (scan ? 0 : null)
+  const activeFindings = summary.total_active ?? (scan ? 0 : null)
+  const step = project.workflow?.step || 0
+
+  // Decision-oriented next action recommendation logic
+  let nextAction: {
+    title: string
+    desc: string
+    label: string
+    link: string
+    kind: "info" | "warning" | "error" | "success"
+  } = {
+    title: "Run initial static scan",
+    desc: "Scan your custom addons to uncover breaking changes, deprecated APIs, and migration blockers.",
+    label: "Start scan",
+    link: "/scan",
+    kind: "info",
+  }
+
+  if (!scan) {
+    nextAction = {
+      title: "Initial migration scan required",
+      desc: "No scan has been completed yet. Run your first analysis to evaluate breaking changes and blocker count.",
+      label: "Run initial scan",
+      link: "/scan",
+      kind: "warning",
+    }
+  } else if (confirmedBlockers && confirmedBlockers > 0) {
+    nextAction = {
+      title: `${confirmedBlockers} Confirmed migration blockers detected`,
+      desc: "Your code contains symbols or patterns officially removed or modified in target Odoo. Inspect blockers or preview safe codemods.",
+      label: "Review blockers in Findings",
+      link: "/scan",
+      kind: "error",
+    }
+  } else if (fixRun && !fixRun.applied && (fixRun.result?.diffs?.length || 0) > 0) {
+    nextAction = {
+      title: "Safe codemods preview ready for review",
+      desc: `A fix preview has proposed patches across ${fixRun.result?.diffs?.length} files. Review the line-by-line diffs before applying.`,
+      label: "Review proposed diffs",
+      link: "/fixes",
+      kind: "info",
+    }
+  } else if (!validateRun || validateRun.state !== "completed") {
+    nextAction = {
+      title: "Validate syntax and imports",
+      desc: "Run project validation to verify Python AST syntax, manifest sanity, and idempotence.",
+      label: "Run validation",
+      link: "/validation",
+      kind: "info",
+    }
+  } else {
+    nextAction = {
+      title: "Review audit reports & compare baselines",
+      desc: "Migration stages have been executed. Audit saved reports or compare against a baseline before deploying.",
+      label: "Inspect reports",
+      link: "/reports",
+      kind: "success",
+    }
+  }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-      {/* Primary Action & Target Header */}
-      <Panel
-        title="Migration overview"
+    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+      {/* 1. Page Header with Project Context & Versioning */}
+      <PageHeader
+        title="Migration Overview"
         subtitle={
-          scan
-            ? `Last scan: ${new Date(scan.created_at).toLocaleString()}`
-            : "Not scanned yet"
+          <span>
+            Target Transition: <strong>Odoo {project.migration ? `v${project.migration.from_version} → v${project.migration.to_version}` : "v16 → v19"}</strong>
+            {scan && ` · Last scan: ${new Date(scan.created_at).toLocaleString()}`}
+          </span>
+        }
+        tags={
+          <>
+            <Tag type={confirmedBlockers && confirmedBlockers > 0 ? "red" : scan ? "green" : "cool-gray"} size="sm">
+              {confirmedBlockers && confirmedBlockers > 0
+                ? "Migration Blocked"
+                : scan
+                ? "Scan Passed (No Blockers)"
+                : "Not Scanned"}
+            </Tag>
+            <Tag type="cool-gray" size="sm">
+              Coverage: {data?.target_index_coverage || "Symbol index active"}
+            </Tag>
+          </>
         }
         actions={
           <div style={{ display: "flex", gap: "0.5rem" }}>
             <Link to="/scan" className="cds--btn cds--btn--sm cds--btn--primary" style={{ textDecoration: "none" }}>
-              Start scan
+              Run scan
             </Link>
             <Link to="/workflow" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
-              {project.workflow?.step ? "Resume workflow" : "Start guided workflow"}
+              {project.workflow?.step ? `Resume workflow (Stage ${step + 1})` : "Start guided workflow"}
             </Link>
           </div>
         }
-      >
-        {scan ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "0.75rem",
-                backgroundColor: "var(--cds-layer-accent-01)",
-                border: "1px solid var(--cds-border-subtle-01)",
-                flexWrap: "wrap",
-                gap: "0.75rem",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-                <div>
-                  <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                    Target transition
-                  </div>
-                  <div style={{ fontSize: "0.875rem", fontWeight: 600, fontFamily: "var(--app-font-mono)", color: "var(--cds-text-primary)" }}>
-                    Odoo {data?.migration?.from} → {data?.migration?.to}
-                  </div>
-                </div>
-                <div style={{ width: "1px", height: "2rem", backgroundColor: "var(--cds-border-subtle-01)" }} />
-                <div>
-                  <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                    Target symbol coverage
-                  </div>
-                  <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-                    {data?.target_index_coverage || "unknown"}
-                  </Tag>
-                </div>
-              </div>
-              <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                Last scan: {new Date(scan.created_at).toLocaleString()}
-              </span>
-            </div>
+      />
 
-            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-              Findings are static analysis results, not a guarantee of runtime compatibility.
-            </span>
-          </div>
-        ) : (
-          <Empty
-            title="No scan data available"
-            action={
-              <Link to="/scan" className="cds--btn cds--btn--sm cds--btn--primary" style={{ textDecoration: "none" }}>
-                Run initial scan
-              </Link>
-            }
+      {/* 2. Decision-Oriented Recommended Next Action Banner */}
+      <ActionBanner
+        kind={nextAction.kind}
+        title={nextAction.title}
+        description={nextAction.desc}
+        actionLink={
+          <Link
+            to={nextAction.link}
+            className={`cds--btn cds--btn--sm ${nextAction.kind === "error" ? "cds--btn--danger" : "cds--btn--primary"}`}
+            style={{ textDecoration: "none" }}
           >
-            Run your first scan to see a migration overview.
-          </Empty>
-        )}
-      </Panel>
+            {nextAction.label} →
+          </Link>
+        }
+      />
 
-      {/* Triage Matrix */}
+      {/* 3. Triage Matrix - Migration Readiness Core Metrics */}
       <div>
-        <div
-          style={{
-            fontSize: "0.75rem",
-            fontWeight: 600,
-            color: "var(--cds-text-secondary)",
-            marginBottom: "0.5rem",
-          }}
-        >
-          Analysis triage
-        </div>
+        <SectionHeader
+          title="Migration Readiness & Triage"
+          description="Classification of findings identified in the analyzed custom addons."
+        />
         <div className="stat-grid">
           {[
-            ["confirmed_blockers", "Confirmed blockers", "danger"],
-            ["total_active", "Active findings", "warning"],
-            ["high_confidence_review", "High-confidence review", "neutral"],
-            ["total_waived", "Waived findings", "neutral"],
-          ].map(([key, label, status]) => (
+            ["confirmed_blockers", "Confirmed blockers", "danger", "Must be resolved before runtime"],
+            ["total_active", "Active findings", "warning", "Total actionable findings in scope"],
+            ["high_confidence_review", "High-confidence review", "neutral", "Probable breaking changes"],
+            ["total_waived", "Waived findings", "neutral", "Suppressed via active baseline"],
+          ].map(([key, label, status, subtext]) => (
             <StatTile
               key={key}
               label={label}
               value={scan ? summary[key] ?? 0 : "—"}
               status={status as "neutral" | "danger" | "warning"}
+              subtext={subtext}
+              onClick={key === "confirmed_blockers" && confirmedBlockers ? () => window.location.assign("/scan") : undefined}
             />
           ))}
         </div>
       </div>
 
-      {/* Two Columns: Environment Preflight & Quick Actions */}
+      {/* 4. Two Columns: Pipeline Progress & Environment Preflight */}
       <div
         style={{
           display: "grid",
           gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
-          gap: "1rem",
+          gap: "1.25rem",
         }}
       >
-        {/* Environment Readiness */}
+        {/* Guided Workflow Progress Summary */}
         <Panel
-          title="Environment readiness"
-          subtitle="Pre-flight diagnostic status"
+          title="Guided Pipeline Progress"
+          subtitle={`Stage ${Math.min(step + 1, 7)} of 7`}
+          badge={
+            <Tag type={step >= 6 ? "green" : "cool-gray"} size="sm" style={{ margin: 0 }}>
+              {step >= 6 ? "Completed" : "In Progress"}
+            </Tag>
+          }
           actions={
-            <Link to="/environment" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
-              Inspect environment
+            <Link to="/workflow" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+              Open workflow →
             </Link>
           }
         >
           <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-            {["doctor", "index", "validate"].map((cmd) => {
-              const r = runs.find((item) => item.command === cmd)
+            {[
+              ["Configure", "Project paths & target Odoo version", 0],
+              ["Doctor", "Python dependencies & environment health", 1],
+              ["Target Index", "Target upstream Odoo symbol definitions", 2],
+              ["Scan", "Full static analysis & blocker triage", 3],
+              ["Review & Fix", "Safe mechanical codemod previews & diffs", 4],
+              ["Validate", "Syntax, manifest, and idempotence verify", 5],
+              ["Final Report", "Audit reports & baseline delta comparison", 6],
+            ].map(([name, desc, idx]) => {
+              const isPast = step > (idx as number)
+              const isCurrent = step === idx
               return (
                 <div
-                  key={cmd}
+                  key={name as string}
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
-                    padding: "0.625rem 0.75rem",
-                    backgroundColor: "var(--cds-layer-accent-01)",
-                    border: "1px solid var(--cds-border-subtle-01)",
+                    padding: "0.5rem 0.75rem",
+                    backgroundColor: isCurrent ? "var(--cds-layer-accent-01)" : "var(--cds-layer-01)",
+                    border: `1px solid ${isCurrent ? "var(--cds-interactive-01)" : "var(--cds-border-subtle-01)"}`,
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                    <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                      {cmd}
-                    </span>
-                    <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                      {cmd === "doctor"
-                        ? "Local environment health"
-                        : cmd === "index"
-                        ? "Target source symbol index"
-                        : "Post-fix validation suite"}
-                    </span>
+                  <div style={{ minWidth: 0, flex: 1, marginRight: "0.5rem" }}>
+                    <div style={{ fontSize: "0.8125rem", fontWeight: isCurrent ? 600 : 500, color: "var(--cds-text-primary)" }}>
+                      {idx as number + 1}. {name}
+                    </div>
+                    <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {desc}
+                    </div>
                   </div>
-                  {r ? <Status value={r.state} /> : <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>Not run</span>}
+                  <Tag type={isPast ? "green" : isCurrent ? "blue" : "cool-gray"} size="sm" style={{ margin: 0 }}>
+                    {isPast ? "Done" : isCurrent ? "Active" : "Pending"}
+                  </Tag>
                 </div>
               )
             })}
           </div>
         </Panel>
 
-        {/* Quick Workflow Guide */}
+        {/* Environment Readiness Scope (Strictly separated from Migration Readiness) */}
         <Panel
-          title="Remediation path"
-          subtitle="Recommended next actions"
+          title="Environment Readiness"
+          subtitle="Preflight tooling & upstream source health"
+          badge={
+            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+              Independent from code findings
+            </Tag>
+          }
+          actions={
+            <Link to="/environment" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+              Inspect environment
+            </Link>
+          }
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "0.625rem 0.75rem",
-                backgroundColor: "var(--cds-layer-accent-01)",
-                border: "1px solid var(--cds-border-subtle-01)",
-              }}
-            >
-              <div>
-                <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                  1. Scan addons
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+            <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)", lineHeight: 1.4 }}>
+              Environment readiness confirms local execution capability. Passing environment checks does <strong>not</strong> clear migration blockers in your custom code.
+            </span>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+              {[
+                { name: "Python runtime & dependencies (Doctor)", run: doctorRun, cmd: "doctor" },
+                { name: "Target Odoo symbol definitions (Index)", run: indexRun, cmd: "index" },
+                { name: "Source syntax & import sanity (Validate)", run: validateRun, cmd: "validate" },
+              ].map((item) => (
+                <div
+                  key={item.cmd}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    padding: "0.5rem 0.625rem",
+                    backgroundColor: "var(--cds-layer-accent-01)",
+                    border: "1px solid var(--cds-border-subtle-01)",
+                  }}
+                >
+                  <span style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--cds-text-primary)" }}>
+                    {item.name}
+                  </span>
+                  {item.run ? (
+                    <Status value={item.run.state} />
+                  ) : (
+                    <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>Not checked</span>
+                  )}
                 </div>
-                <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                  Detect version-breaking API calls & deprecated XML tags
-                </div>
-              </div>
-              <Link to="/scan" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
-                Scan →
-              </Link>
+              ))}
             </div>
 
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "0.625rem 0.75rem",
-                backgroundColor: "var(--cds-layer-accent-01)",
-                border: "1px solid var(--cds-border-subtle-01)",
-              }}
-            >
-              <div>
-                <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                  2. Review & apply codemods
-                </div>
-                <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                  Preview unified diffs and apply safe mechanical patches
-                </div>
-              </div>
-              <Link to="/fixes" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
-                Fixes →
-              </Link>
-            </div>
-
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "0.625rem 0.75rem",
-                backgroundColor: "var(--cds-layer-accent-01)",
-                border: "1px solid var(--cds-border-subtle-01)",
-              }}
-            >
-              <div>
-                <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                  3. Validate idempotence
-                </div>
-                <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                  Confirm clean syntax and zero remaining mechanical fixes
-                </div>
-              </div>
-              <Link to="/validation" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
-                Validate →
+            <div style={{ paddingTop: "0.25rem" }}>
+              <Link to="/environment" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
+                Run environment preflight checks →
               </Link>
             </div>
           </div>
         </Panel>
       </div>
 
-      {/* Recent Operations Log */}
+      {/* 5. Secondary Activity: Recent Operations History */}
       <Panel
-        title="Recent operations"
-        subtitle="Execution history"
+        title="Recent Operations History"
+        subtitle="Audit log of background CLI invocations for this project"
         actions={
           <Link to="/runs" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
-            All runs
+            View all {runs.length} runs
           </Link>
         }
       >
         {runs.length ? (
-          <RunList runs={runs.slice(0, 6)} />
+          <RunList
+            runs={runs.slice(0, 5)}
+            onSelect={(r) => setModalRun(r)}
+          />
         ) : (
-          <Empty title="No operations executed">
-            Your operations will appear here.
+          <Empty title="No operations recorded">
+            Operations executed via the workbench or guided workflow will appear here with execution timestamps and exit codes.
           </Empty>
         )}
       </Panel>
+
+      {/* Focused Run Detail Modal */}
+      <Modal
+        open={Boolean(modalRun)}
+        onRequestClose={() => setModalRun(undefined)}
+        modalHeading={modalRun ? `${modalRun.command} execution details` : "Execution details"}
+        passiveModal
+        size="lg"
+      >
+        {modalRun && <RunView run={modalRun} rules={rules} />}
+      </Modal>
     </div>
   )
 }
@@ -975,16 +1016,24 @@ function Runs() {
   const { runs, rules, error, project } = useApp()
   const [selected, setSelected] = useState("")
   const [detail, setDetail] = useState<Run>()
+  const [modalOpen, setModalOpen] = useState(false)
   const state = runs.find((r) => r.id === selected)?.state
 
   useEffect(() => {
     setSelected("")
     setDetail(undefined)
+    setModalOpen(false)
   }, [project.id])
 
   useEffect(() => {
     if (!selected) return
-    const load = () => api<Run>("/runs/" + selected).then(setDetail).catch(error)
+    const load = () =>
+      api<Run>("/runs/" + selected)
+        .then((r) => {
+          setDetail(r)
+          setModalOpen(true)
+        })
+        .catch(error)
     void load()
     const t = setInterval(() => {
       if (["queued", "running"].includes(state || "")) void load()
@@ -993,9 +1042,13 @@ function Runs() {
   }, [selected, state, error])
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
+      <PageHeader
+        title="Operation History"
+        subtitle="Chronological audit log of all scans, fix previews, applications, and validations."
+      />
       <Panel
-        title="Operation history"
+        title="Recorded runs"
         badge={
           <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
             {runs.length} runs
@@ -1003,36 +1056,61 @@ function Runs() {
         }
       >
         {runs.length ? (
-          <RunList runs={runs} onSelect={(r) => setSelected(r.id)} />
+          <RunList
+            runs={runs}
+            onSelect={(r) => {
+              setSelected(r.id)
+              setModalOpen(true)
+            }}
+          />
         ) : (
           <Empty title="No operations recorded">No operations yet.</Empty>
         )}
       </Panel>
-      {detail && <RunView run={detail} rules={rules} />}
+
+      {/* Focused Modal Dialog so user NEVER has to scroll down to view run details! */}
+      <Modal
+        open={modalOpen && Boolean(detail)}
+        onRequestClose={() => {
+          setModalOpen(false)
+          setSelected("")
+        }}
+        modalHeading={detail ? `${detail.command} execution details` : "Execution details"}
+        passiveModal
+        size="lg"
+      >
+        {detail && <RunView run={detail} rules={rules} />}
+      </Modal>
     </div>
   )
 }
 
 function Environment() {
   return (
-    <Tabs>
-      <TabList aria-label="Environment tools" style={{ marginBottom: "1rem" }}>
-        <Tab>Doctor</Tab>
-        <Tab>Target Index</Tab>
-        <Tab>Rule Reference</Tab>
-      </TabList>
-      <TabPanels>
-        <TabPanel>
-          <Operation command="doctor" />
-        </TabPanel>
-        <TabPanel>
-          <Operation command="index" />
-        </TabPanel>
-        <TabPanel>
-          <Operation command="explain" />
-        </TabPanel>
-      </TabPanels>
-    </Tabs>
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
+      <PageHeader
+        title="Environment & Diagnostics"
+        subtitle="Validate host tooling prerequisites, target Odoo version symbols index, and migration rule registry."
+      />
+      <Tabs>
+        <TabList aria-label="Environment tools" style={{ marginBottom: "0.875rem" }}>
+          <Tab>Doctor</Tab>
+          <Tab>Target Index</Tab>
+          <Tab>Rule Reference</Tab>
+        </TabList>
+        <TabPanels>
+          <TabPanel>
+            <Operation command="doctor" />
+          </TabPanel>
+          <TabPanel>
+            <Operation command="index" />
+          </TabPanel>
+          <TabPanel>
+            <Operation command="explain" />
+          </TabPanel>
+        </TabPanels>
+      </Tabs>
+    </div>
   )
 }
 
@@ -1042,7 +1120,11 @@ function Baselines() {
   const [baseline, setBaseline] = useState<Data>()
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
+      <PageHeader
+        title="Baseline Management"
+        subtitle="Generate and inspect baseline files to suppress known legacy debt or manage migration waivers."
+      />
       <Operation command="baseline" />
       <Panel title="Inspect a baseline">
         <PathField

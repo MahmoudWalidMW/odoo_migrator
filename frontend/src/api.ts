@@ -1,5 +1,12 @@
 export type Data = Record<string, any>
-export type Project = { id: string; name: string; root: string; config_path: string; workflow?: { step: number; runs: Record<string, string>; skip_fix: boolean } }
+export type Project = {
+  id: string
+  name: string
+  root: string
+  config_path: string
+  workflow?: { step: number; runs: Record<string, string>; skip_fix: boolean }
+  migration?: { from_version: number; to_version: number }
+}
 export type Run = { id: string; project_id: string; command: string; state: string; options: Data; command_text: string; cwd: string; created_at: string; started_at?: string; finished_at?: string; exit_code?: number; events: {at:string; message:string}[]; result?: Data; applied?: boolean }
 let csrf = ""
 export async function api<T = Data>(path: string, body?: unknown, method?: string): Promise<T> {
