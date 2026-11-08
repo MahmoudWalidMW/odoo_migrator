@@ -2,24 +2,23 @@ import { useCallback, useEffect, useState } from "react"
 import { useTheme } from "next-themes"
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom"
 import {
-  Alert,
-  Badge,
-  Box,
   Button,
-  Dialog,
-  Drawer,
-  Field,
-  Flex,
-  Heading,
-  HStack,
-  NativeSelect,
-  Portal,
-  SimpleGrid,
-  Stack,
+  Modal,
+  Tab,
   Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableHeader,
+  TableRow,
+  TabList,
+  TabPanel,
+  TabPanels,
   Tabs,
-  Text,
-} from "@chakra-ui/react"
+  Tag,
+  Theme,
+} from "@carbon/react"
 import { api, session, type Data, type Project, type Run } from "./api"
 import { Context, useApp } from "./context"
 import { DataTable, Empty, Panel, PathField, Status, StatTile, TextField } from "./ui"
@@ -45,54 +44,32 @@ function ThemeToggle() {
   const { theme, setTheme, resolvedTheme } = useTheme()
 
   return (
-    <Box position="relative" display="inline-block">
+    <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
       <Button
-        size="xs"
-        variant="outline"
-        borderColor="border.default"
-        bg="bg.subtle"
+        size="sm"
+        kind="ghost"
         aria-label="Toggle theme"
         title={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
         onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-        h="7.5"
-        px="2.5"
-        gap="1.5"
-        fontSize="xs"
-        color="fg.muted"
-        _hover={{ bg: "bg.muted", color: "fg.default" }}
       >
-        {resolvedTheme === "dark" ? (
-          <Text as="span" fontSize="xs">☀️</Text>
-        ) : (
-          <Text as="span" fontSize="xs">🌙</Text>
-        )}
-        <Text as="span" fontSize="2xs" fontWeight="medium" display={{ base: "none", sm: "inline" }}>
-          {resolvedTheme === "dark" ? "Light" : "Dark"}
-        </Text>
+        <span style={{ marginRight: "0.35rem" }}>
+          {resolvedTheme === "dark" ? "☀️" : "🌙"}
+        </span>
+        <span>{resolvedTheme === "dark" ? "Light" : "Dark"}</span>
       </Button>
 
       {/* Hidden select for test automation compatibility */}
-      <NativeSelect.Root
-        size="xs"
-        position="absolute"
-        top="0"
-        left="0"
-        w="full"
-        h="full"
-        opacity="0.001"
-        pointerEvents="none"
+      <select
+        aria-label="Color mode"
+        value={theme || "system"}
+        onChange={(e) => setTheme(e.target.value)}
+        className="visually-hidden"
       >
-        <NativeSelect.Field
-          aria-label="Color mode"
-          value={theme || "system"}
-          onChange={(e) => setTheme(e.target.value)}
-        >
-          <option value="system">system</option>
-          <option value="light">light</option>
-          <option value="dark">dark</option>
-        </NativeSelect.Field>
-      </NativeSelect.Root>
-    </Box>
+        <option value="system">system</option>
+        <option value="light">light</option>
+        <option value="dark">dark</option>
+      </select>
+    </div>
   )
 }
 
@@ -100,53 +77,48 @@ function Navigation({ close }: { close?: () => void }) {
   const location = useLocation()
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       {navItems.map((group) => (
-        <Box key={group.group}>
-          <Text
-            fontSize="xs"
-            fontWeight="semibold"
-            color="fg.muted"
-            px="2.5"
-            mb="1"
+        <div key={group.group}>
+          <div
+            style={{
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              color: "var(--cds-text-secondary)",
+              padding: "0 0.5rem",
+              marginBottom: "0.25rem",
+            }}
           >
             {group.group}
-          </Text>
-          <Stack gap="0.5">
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
             {group.items.map(([path, title]) => {
               const active = location.pathname === path
               return (
-                <Button
+                <NavLink
                   key={path}
-                  asChild
-                  variant={active ? "subtle" : "ghost"}
-                  colorPalette="gray"
-                  justifyContent="start"
-                  size="sm"
-                  h="8"
-                  px="2.5"
-                  fontSize="xs"
-                  fontWeight={active ? "semibold" : "medium"}
-                  rounded="sm"
-                  bg={active ? "bg.subtle" : "transparent"}
-                  color={active ? "fg.default" : "fg.muted"}
-                  _hover={{ bg: "bg.subtle", color: "fg.default" }}
+                  to={path}
+                  onClick={close}
+                  className={`nav-link-btn ${active ? "is-active" : ""}`}
                 >
-                  <NavLink to={path} onClick={close}>
-                    <HStack justify="space-between" w="full">
-                      <Text as="span">{title}</Text>
-                      {active && (
-                        <Box w="1.5" h="1.5" rounded="full" bg="fg.default" flexShrink={0} />
-                      )}
-                    </HStack>
-                  </NavLink>
-                </Button>
+                  <span>{title}</span>
+                  {active && (
+                    <span
+                      style={{
+                        width: "6px",
+                        height: "6px",
+                        borderRadius: "50%",
+                        backgroundColor: "var(--cds-interactive-01)",
+                      }}
+                    />
+                  )}
+                </NavLink>
               )
             })}
-          </Stack>
-        </Box>
+          </div>
+        </div>
       ))}
-    </Stack>
+    </div>
   )
 }
 
@@ -164,6 +136,7 @@ export default function App() {
   const [config, setConfig] = useState("odoo-migrator.toml")
   const [saving, setSaving] = useState(false)
   const [remove, setRemove] = useState(false)
+  const { resolvedTheme } = useTheme()
 
   const error = useCallback((e: unknown) => setMessage(e instanceof Error ? e.message : String(e)), [])
 
@@ -198,6 +171,11 @@ export default function App() {
     localStorage.setItem("migrator-project", pid)
     setRuns([])
   }, [pid])
+
+  useEffect(() => {
+    const currentTheme = resolvedTheme === "dark" ? "g100" : "white"
+    document.documentElement.setAttribute("data-carbon-theme", currentTheme)
+  }, [resolvedTheme])
 
   const project = projects.find((p) => p.id === pid)
 
@@ -236,303 +214,148 @@ export default function App() {
   const pathname = useLocation().pathname
   const currentNav = allNav.find(([path]) => path === pathname)
   const title = currentNav?.[1] || "Odoo Migrator"
+  const carbonTheme = resolvedTheme === "dark" ? "g100" : "white"
 
   // Shared Add Project Modal Component
   const addProjectDialog = (
-    <Dialog.Root open={newOpen} onOpenChange={(e) => setNewOpen(e.open)}>
-      <Portal>
-        <Dialog.Backdrop />
-        <Dialog.Positioner>
-          <Dialog.Content bg="bg.panel" borderColor="border.default">
-            <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle" py="3.5" px="4.5">
-              <Dialog.Title fontSize="sm" fontWeight="semibold">
-                Add local project
-              </Dialog.Title>
-            </Dialog.Header>
-            <Dialog.Body py="4" px="4.5">
-              <Stack gap="3.5">
-                <TextField label="Project name" value={name} onChange={setName} />
-                <PathField
-                  label="Project folder"
-                  value={root}
-                  onChange={(val) => {
-                    setRoot(val)
-                    if (!name && val) {
-                      const clean = val.replace(/[/\\]+$/, "")
-                      const parts = clean.split(/[/\\]/)
-                      setName(parts[parts.length - 1] || "")
-                    }
-                  }}
-                  help="Select your Odoo custom addons directory."
-                />
-                <TextField
-                  label="Configuration file"
-                  value={config}
-                  onChange={setConfig}
-                  help="Path relative to the project folder."
-                />
-                {message && (
-                  <Text fontSize="xs" color="fg.error">
-                    {message}
-                  </Text>
-                )}
-              </Stack>
-            </Dialog.Body>
-            <Dialog.Footer borderTopWidth="1px" borderColor="border.subtle" py="3" px="4.5">
-              <Button size="xs" variant="outline" onClick={() => setNewOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                size="xs"
-                colorPalette="gray"
-                variant="solid"
-                disabled={!name.trim() || !root.trim()}
-                loading={saving}
-                onClick={() => void addProject()}
-              >
-                Add project
-              </Button>
-            </Dialog.Footer>
-          </Dialog.Content>
-        </Dialog.Positioner>
-      </Portal>
-    </Dialog.Root>
+    <Modal
+      open={newOpen}
+      onRequestClose={() => setNewOpen(false)}
+      modalHeading="Add local project"
+      primaryButtonText="Add project"
+      secondaryButtonText="Cancel"
+      primaryButtonDisabled={!name.trim() || !root.trim() || saving}
+      onRequestSubmit={() => void addProject()}
+      size="md"
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+        <TextField label="Project name" value={name} onChange={setName} />
+        <PathField
+          label="Project folder"
+          value={root}
+          onChange={(val) => {
+            setRoot(val)
+            if (!name && val) {
+              const clean = val.replace(/[/\\]+$/, "")
+              const parts = clean.split(/[/\\]/)
+              setName(parts[parts.length - 1] || "")
+            }
+          }}
+          help="Select your Odoo custom addons directory."
+        />
+        <TextField
+          label="Configuration file"
+          value={config}
+          onChange={setConfig}
+          help="Path relative to the project folder."
+        />
+        {message && (
+          <div style={{ fontSize: "0.8125rem", color: "var(--cds-support-error)" }}>
+            {message}
+          </div>
+        )}
+      </div>
+    </Modal>
   )
 
   // 1. Initial daemon connecting state
   if (!ready) {
     return (
-      <Flex minH="100vh" bg="bg.canvas" color="fg.default" align="center" justify="center">
-        <Empty title="Connecting to local daemon">
-          Connecting to your local workspace runtime…
-        </Empty>
-      </Flex>
+      <Theme theme={carbonTheme}>
+        <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Empty title="Connecting to local daemon">
+            Connecting to your local workspace runtime…
+          </Empty>
+        </div>
+      </Theme>
     )
   }
 
-  // 2. Focused onboarding / login-style screen when NO project is active
+  // 2. Focused onboarding screen when NO project is active
   if (!project) {
     return (
-      <Flex
-        minH="100vh"
-        bg="bg.canvas"
-        color="fg.default"
-        align="center"
-        justify="center"
-        p="4"
-        position="relative"
-      >
-        {/* Top-right theme toggle */}
-        <Box position="absolute" top="4" right="4">
-          <ThemeToggle />
-        </Box>
+      <Theme theme={carbonTheme}>
+        <div
+          style={{
+            minHeight: "100vh",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1.5rem",
+            position: "relative",
+          }}
+        >
+          {/* Top-right theme toggle */}
+          <div style={{ position: "absolute", top: "1.5rem", right: "1.5rem" }}>
+            <ThemeToggle />
+          </div>
 
-        <Box w="full" maxW="md">
-          {/* Logo & Intro */}
-          <Stack gap="2" textAlign="center" mb="6" align="center">
-            <Box
-              w="9"
-              h="9"
-              rounded="md"
-              bg="bg.subtle"
-              borderWidth="1px"
-              borderColor="border.default"
-              display="flex"
-              alignItems="center"
-              justifyContent="center"
-              color="fg.default"
-              fontWeight="bold"
-              fontSize="sm"
-              fontFamily="mono"
+          <div style={{ width: "100%", maxWidth: "26rem" }}>
+            {/* Logo & Intro */}
+            <div style={{ textAlign: "center", marginBottom: "1.5rem", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
+              <div
+                style={{
+                  width: "2.5rem",
+                  height: "2.5rem",
+                  backgroundColor: "var(--cds-layer-accent-01)",
+                  border: "1px solid var(--cds-border-subtle-01)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontWeight: "bold",
+                  fontFamily: "var(--app-font-mono)",
+                }}
+              >
+                Ω
+              </div>
+              <h2 style={{ margin: 0, fontSize: "1.25rem", fontWeight: "bold" }}>
+                Odoo Migrator
+              </h2>
+              <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
+                Select or register a local Odoo addons project
+              </span>
+            </div>
+
+            {/* Card */}
+            <div
+              className="panel-card"
+              style={{
+                padding: "1.5rem",
+                display: "flex",
+                flexDirection: "column",
+                gap: "1rem",
+              }}
             >
-              Ω
-            </Box>
-            <Heading size="md" fontWeight="bold" letterSpacing="-0.01em">
-              Odoo Migrator
-            </Heading>
-            <Text fontSize="xs" color="fg.muted">
-              Select or register a local Odoo addons project
-            </Text>
-          </Stack>
-
-          {/* Login-form style Card */}
-          <Box
-            bg="bg.panel"
-            borderWidth="1px"
-            borderColor="border.default"
-            rounded="lg"
-            p="6"
-            shadow="xs"
-          >
-            <Stack gap="4">
               {message && (
-                <Alert.Root status="error" size="sm">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title fontSize="xs">{message}</Alert.Title>
-                  </Alert.Content>
-                </Alert.Root>
+                <div
+                  style={{
+                    padding: "0.75rem",
+                    backgroundColor: "var(--cds-layer-accent-01)",
+                    borderLeft: "3px solid var(--cds-support-error)",
+                    fontSize: "0.8125rem",
+                    color: "var(--cds-support-error)",
+                  }}
+                >
+                  {message}
+                </div>
               )}
 
               {/* If existing projects are available, allow quick select */}
               {projects.length > 0 && (
-                <Stack gap="1.5" pb="3" borderBottomWidth="1px" borderColor="border.subtle">
-                  <Field.Root gap="1">
-                    <Field.Label fontSize="xs" fontWeight="medium" color="fg.default">
-                      Open existing project
-                    </Field.Label>
-                    <NativeSelect.Root size="sm">
-                      <NativeSelect.Field
-                        aria-label="Current project"
-                        value={pid}
-                        onChange={(e) => setPid(e.target.value)}
-                        bg="bg.subtle"
-                        borderColor="border.default"
-                        fontSize="xs"
-                      >
-                        <option value="" disabled>
-                          Select project
-                        </option>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </NativeSelect.Field>
-                      <NativeSelect.Indicator />
-                    </NativeSelect.Root>
-                  </Field.Root>
-                </Stack>
-              )}
-
-              {/* Primary action to add project */}
-              <Button
-                colorPalette="gray"
-                variant="solid"
-                size="sm"
-                w="full"
-                onClick={() => setNewOpen(true)}
-              >
-                Add your first project
-              </Button>
-            </Stack>
-          </Box>
-        </Box>
-
-        {addProjectDialog}
-      </Flex>
-    )
-  }
-
-  // 3. Full workspace desktop interface with sidebar once a project is active
-  return (
-    <Flex minH="100vh" bg="bg.canvas" color="fg.default">
-      {/* Desktop Sidebar */}
-      <Box
-        as="aside"
-        w="64"
-        flexShrink={0}
-        bg="bg.panel"
-        borderRightWidth="1px"
-        borderColor="border.subtle"
-        p="3.5"
-        display={{ base: "none", md: "flex" }}
-        flexDirection="column"
-        justifyContent="space-between"
-      >
-        <Stack gap="5">
-          {/* Logo / Brand Header */}
-          <Box px="2" pt="1">
-            <HStack gap="2" align="center">
-              <Box
-                w="6"
-                h="6"
-                rounded="sm"
-                bg="bg.subtle"
-                borderWidth="1px"
-                borderColor="border.default"
-                display="flex"
-                alignItems="center"
-                justifyContent="center"
-                color="fg.default"
-                fontWeight="bold"
-                fontSize="xs"
-                fontFamily="mono"
-              >
-                Ω
-              </Box>
-              <Box minW="0">
-                <Heading size="xs" fontWeight="bold" letterSpacing="-0.01em">
-                  Odoo Migrator
-                </Heading>
-                <Text fontSize="2xs" color="fg.muted" fontFamily="mono">
-                  v14 → v19
-                </Text>
-              </Box>
-            </HStack>
-          </Box>
-
-          {/* Navigation Groups */}
-          <Navigation />
-        </Stack>
-
-        {/* Sidebar Footer */}
-        <Box pt="4" borderTopWidth="1px" borderColor="border.subtle">
-          <HStack justify="space-between" align="center" px="1">
-            <HStack gap="1.5">
-              <Box
-                w="2"
-                h="2"
-                rounded="full"
-                bg={active ? "orange.500" : ready ? "green.500" : "gray.400"}
-              />
-              <Text fontSize="2xs" color="fg.muted" fontFamily="mono">
-                {active ? "Running scan" : "Engine ready"}
-              </Text>
-            </HStack>
-            <Badge size="sm" variant="outline" fontSize="2xs" fontFamily="mono">
-              Local
-            </Badge>
-          </HStack>
-        </Box>
-      </Box>
-
-      {/* Main Workspace Area */}
-      <Box flex="1" minW="0" display="flex" flexDirection="column">
-        {/* Top Command Bar */}
-        <Box
-          as="header"
-          bg="bg.panel"
-          borderBottomWidth="1px"
-          borderColor="border.subtle"
-          px={{ base: "3.5", md: "6" }}
-          py="2.5"
-          position="sticky"
-          top="0"
-          zIndex="docked"
-        >
-          <Flex justify="space-between" align="center" flexWrap="wrap" gap="2.5">
-            {/* Left: Mobile trigger & Project Selector */}
-            <HStack gap="2.5" flex="1" minW="0">
-              <Button
-                display={{ base: "inline-flex", md: "none" }}
-                variant="outline"
-                size="xs"
-                onClick={() => setMobile(true)}
-              >
-                Menu
-              </Button>
-
-              <HStack gap="2" minW="0" maxW={{ base: "full", md: "80" }} flex="1">
-                <NativeSelect.Root size="sm" flex="1">
-                  <NativeSelect.Field
+                <div style={{ paddingBottom: "0.75rem", borderBottom: "1px solid var(--cds-border-subtle-01)" }}>
+                  <label
+                    htmlFor="onboarding-project-select"
+                    style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", display: "block", marginBottom: "0.35rem" }}
+                  >
+                    Open existing project
+                  </label>
+                  <select
+                    id="onboarding-project-select"
                     aria-label="Current project"
                     value={pid}
                     onChange={(e) => setPid(e.target.value)}
-                    fontSize="xs"
-                    fontWeight="medium"
-                    bg="bg.subtle"
-                    borderColor="border.default"
+                    className="cds--select-input"
+                    style={{ fontSize: "0.8125rem", height: "2.25rem" }}
                   >
                     <option value="" disabled>
                       Select project
@@ -542,186 +365,264 @@ export default function App() {
                         {p.name}
                       </option>
                     ))}
-                  </NativeSelect.Field>
-                  <NativeSelect.Indicator />
-                </NativeSelect.Root>
-
-                <Button
-                  size="xs"
-                  variant="outline"
-                  borderColor="border.default"
-                  onClick={() => setNewOpen(true)}
-                  flexShrink={0}
-                >
-                  Add project
-                </Button>
-              </HStack>
-            </HStack>
-
-            {/* Right: Active Status & Theme mode */}
-            <HStack gap="2.5">
-              {active && <Status value={active.state} />}
-              <ThemeToggle />
-            </HStack>
-          </Flex>
-        </Box>
-
-        {/* Page Content Container */}
-        <Box as="main" px={{ base: "3.5", md: "6" }} py="5" flex="1" maxW="7xl" w="full" mx="auto">
-          <Stack gap="4">
-            {/* View Sub-Header */}
-            <Flex justify="space-between" align="baseline" flexWrap="wrap" gap="2">
-              <Box>
-                <HStack gap="2" align="center">
-                  <Heading size="lg" fontWeight="bold" letterSpacing="-0.02em">
-                    {title}
-                  </Heading>
-                  <Badge size="sm" variant="subtle" colorPalette="gray" fontFamily="mono" fontSize="2xs">
-                    {project.name}
-                  </Badge>
-                </HStack>
-                <Text fontSize="xs" color="fg.muted" mt="0.5">
-                  {project.root}
-                </Text>
-              </Box>
-
-              {title === "Project Settings" && (
-                <Button
-                  colorPalette="red"
-                  variant="outline"
-                  size="xs"
-                  onClick={() => setRemove(true)}
-                >
-                  Remove project
-                </Button>
+                  </select>
+                </div>
               )}
-            </Flex>
 
-            {/* Error Message Toast/Banner */}
-            {message && (
-              <Alert.Root status="error" size="sm">
-                <Alert.Indicator />
-                <Alert.Content>
-                  <Alert.Title fontSize="xs">Action could not complete</Alert.Title>
-                  <Alert.Description fontSize="xs">{message}</Alert.Description>
-                </Alert.Content>
-                <Button size="xs" variant="plain" onClick={() => setMessage("")}>
-                  Dismiss
-                </Button>
-              </Alert.Root>
-            )}
+              {/* Primary action to add project */}
+              <Button
+                kind="primary"
+                size="md"
+                onClick={() => setNewOpen(true)}
+                style={{ width: "100%", justifyContent: "center" }}
+              >
+                Add your first project
+              </Button>
+            </div>
+          </div>
 
-            <Context.Provider value={{ project, projects, runs, rules, refresh, error, start }}>
-              <Routes>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/workflow" element={<Workflow />} />
-                <Route path="/scan" element={<Operation command="scan" />} />
-                <Route path="/fixes" element={<Operation command="fix" />} />
-                <Route path="/validation" element={<Operation command="validate" />} />
-                <Route path="/reports" element={<Reports />} />
-                <Route path="/settings" element={<Settings />} />
-                <Route path="/runs" element={<Runs />} />
-                <Route path="/baselines" element={<Baselines />} />
-                <Route path="/environment" element={<Environment />} />
-                <Route
-                  path="*"
-                  element={
-                    <Empty title="Page not found">
-                      Return to <Link to="/">dashboard</Link>
-                    </Empty>
-                  }
-                />
-              </Routes>
-            </Context.Provider>
-          </Stack>
-        </Box>
-      </Box>
+          {addProjectDialog}
+        </div>
+      </Theme>
+    )
+  }
 
-      {/* Mobile Drawer */}
-      <Drawer.Root open={mobile} onOpenChange={(e) => setMobile(e.open)} placement="start">
-        <Portal>
-          <Drawer.Backdrop />
-          <Drawer.Positioner>
-            <Drawer.Content bg="bg.panel" borderColor="border.default" maxW="72">
-              <Drawer.Header borderBottomWidth="1px" borderColor="border.subtle" py="3.5" px="4">
-                <HStack gap="2">
-                  <Box
-                    w="5"
-                    h="5"
-                    rounded="sm"
-                    bg="bg.subtle"
-                    borderWidth="1px"
-                    borderColor="border.default"
-                    color="fg.default"
-                    fontSize="xs"
-                    fontWeight="bold"
-                    display="flex"
-                    alignItems="center"
-                    justifyContent="center"
-                  >
-                    Ω
-                  </Box>
-                  <Drawer.Title fontSize="sm" fontWeight="bold">
-                    Odoo Migrator
-                  </Drawer.Title>
-                </HStack>
-              </Drawer.Header>
-              <Drawer.Body py="4" px="3">
-                <Navigation close={() => setMobile(false)} />
-              </Drawer.Body>
-              <Drawer.Footer borderTopWidth="1px" borderColor="border.subtle" py="2.5" px="4">
-                <Button size="xs" variant="outline" onClick={() => setMobile(false)}>
-                  Close
-                </Button>
-              </Drawer.Footer>
-            </Drawer.Content>
-          </Drawer.Positioner>
-        </Portal>
-      </Drawer.Root>
+  // 3. Full workspace desktop interface with sidebar once a project is active
+  return (
+    <Theme theme={carbonTheme}>
+      <div className="app-shell">
+        {/* Desktop Sidebar */}
+        <aside className="app-sidebar">
+          <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+            {/* Logo / Brand Header */}
+            <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", padding: "0 0.5rem" }}>
+              <div
+                style={{
+                  width: "1.75rem",
+                  height: "1.75rem",
+                  backgroundColor: "var(--cds-layer-accent-01)",
+                  border: "1px solid var(--cds-border-subtle-01)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontWeight: "bold",
+                  fontSize: "0.8125rem",
+                  fontFamily: "var(--app-font-mono)",
+                }}
+              >
+                Ω
+              </div>
+              <div>
+                <h4 style={{ margin: 0, fontSize: "0.875rem", fontWeight: "bold" }}>
+                  Odoo Migrator
+                </h4>
+                <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", fontFamily: "var(--app-font-mono)" }}>
+                  v14 → v19
+                </span>
+              </div>
+            </div>
 
-      {addProjectDialog}
+            {/* Navigation Groups */}
+            <Navigation />
+          </div>
 
-      {/* Remove Project Modal */}
-      <Dialog.Root open={remove} onOpenChange={(e) => setRemove(e.open)}>
-        <Portal>
-          <Dialog.Backdrop />
-          <Dialog.Positioner>
-            <Dialog.Content bg="bg.panel" borderColor="border.default">
-              <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle" py="3.5" px="4.5">
-                <Dialog.Title fontSize="sm" fontWeight="semibold">
-                  Remove project from workspace?
-                </Dialog.Title>
-              </Dialog.Header>
-              <Dialog.Body py="4" px="4.5">
-                <Text fontSize="xs" color="fg.muted">
-                  Your source files, repository history, and saved configuration on disk will remain untouched.
-                </Text>
-              </Dialog.Body>
-              <Dialog.Footer borderTopWidth="1px" borderColor="border.subtle" py="3" px="4.5">
-                <Button size="xs" variant="outline" onClick={() => setRemove(false)}>
-                  Cancel
-                </Button>
+          {/* Sidebar Footer */}
+          <div style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--cds-border-subtle-01)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+              <span
+                style={{
+                  width: "8px",
+                  height: "8px",
+                  borderRadius: "50%",
+                  backgroundColor: active ? "var(--cds-support-warning)" : ready ? "var(--cds-support-success)" : "var(--cds-border-subtle-01)",
+                }}
+              />
+              <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", fontFamily: "var(--app-font-mono)" }}>
+                {active ? "Running scan" : "Engine ready"}
+              </span>
+            </div>
+            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+              Local
+            </Tag>
+          </div>
+        </aside>
+
+        {/* Main Workspace Area */}
+        <div className="app-main">
+          {/* Top Command Bar */}
+          <header className="app-header">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+              {/* Left: Mobile trigger & Project Selector */}
+              <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flex: 1, minWidth: 0 }}>
                 <Button
-                  size="xs"
-                  colorPalette="red"
-                  onClick={() =>
-                    void api("/projects/" + pid, undefined, "DELETE")
-                      .then(async () => {
-                        setRemove(false)
-                        setPid("")
-                        await refresh()
-                      })
-                      .catch(error)
-                  }
+                  className="mobile-menu-btn"
+                  kind="ghost"
+                  size="sm"
+                  onClick={() => setMobile(true)}
                 >
-                  Remove
+                  Menu
                 </Button>
-              </Dialog.Footer>
-            </Dialog.Content>
-          </Dialog.Positioner>
-        </Portal>
-      </Dialog.Root>
-    </Flex>
+
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", maxWidth: "20rem", flex: 1 }}>
+                  <select
+                    id="top-bar-project-select"
+                    aria-label="Current project"
+                    value={pid}
+                    onChange={(e) => setPid(e.target.value)}
+                    className="cds--select-input"
+                    style={{ fontSize: "0.8125rem", height: "2rem", flex: 1 }}
+                  >
+                    <option value="" disabled>
+                      Select project
+                    </option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <Button
+                    size="sm"
+                    kind="tertiary"
+                    onClick={() => setNewOpen(true)}
+                    style={{ flexShrink: 0 }}
+                  >
+                    Add project
+                  </Button>
+                </div>
+              </div>
+
+              {/* Right: Active Status & Theme mode */}
+              <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                {active && <Status value={active.state} />}
+                <ThemeToggle />
+              </div>
+            </div>
+          </header>
+
+          {/* Page Content Container */}
+          <main className="app-content">
+            <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+              {/* View Sub-Header */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "0.5rem" }}>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <h2 style={{ margin: 0, fontSize: "1.25rem", fontWeight: "bold" }}>
+                      {title}
+                    </h2>
+                    <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+                      {project.name}
+                    </Tag>
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", marginTop: "0.25rem" }}>
+                    {project.root}
+                  </div>
+                </div>
+
+                {title === "Project Settings" && (
+                  <Button
+                    kind="danger--ghost"
+                    size="sm"
+                    onClick={() => setRemove(true)}
+                  >
+                    Remove project
+                  </Button>
+                )}
+              </div>
+
+              {/* Error Message Toast/Banner */}
+              {message && (
+                <div
+                  style={{
+                    padding: "0.75rem",
+                    backgroundColor: "var(--cds-layer-accent-01)",
+                    borderLeft: "3px solid var(--cds-support-error)",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-support-error)" }}>
+                      Action could not complete
+                    </div>
+                    <div style={{ fontSize: "0.8125rem", color: "var(--cds-text-primary)" }}>
+                      {message}
+                    </div>
+                  </div>
+                  <Button size="sm" kind="ghost" onClick={() => setMessage("")}>
+                    Dismiss
+                  </Button>
+                </div>
+              )}
+
+              <Context.Provider value={{ project, projects, runs, rules, refresh, error, start }}>
+                <Routes>
+                  <Route path="/" element={<Dashboard />} />
+                  <Route path="/workflow" element={<Workflow />} />
+                  <Route path="/scan" element={<Operation command="scan" />} />
+                  <Route path="/fixes" element={<Operation command="fix" />} />
+                  <Route path="/validation" element={<Operation command="validate" />} />
+                  <Route path="/reports" element={<Reports />} />
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="/runs" element={<Runs />} />
+                  <Route path="/baselines" element={<Baselines />} />
+                  <Route path="/environment" element={<Environment />} />
+                  <Route
+                    path="*"
+                    element={
+                      <Empty title="Page not found">
+                        Return to <Link to="/">dashboard</Link>
+                      </Empty>
+                    }
+                  />
+                </Routes>
+              </Context.Provider>
+            </div>
+          </main>
+        </div>
+
+        {/* Mobile Navigation Modal */}
+        <Modal
+          open={mobile}
+          onRequestClose={() => setMobile(false)}
+          modalHeading="Navigation menu"
+          passiveModal
+          size="sm"
+          role="dialog"
+          aria-label="Navigation menu"
+        >
+          <Navigation close={() => setMobile(false)} />
+        </Modal>
+
+        {addProjectDialog}
+
+        {/* Remove Project Modal */}
+        <Modal
+          open={remove}
+          onRequestClose={() => setRemove(false)}
+          modalHeading="Remove project from workspace?"
+          primaryButtonText="Remove"
+          secondaryButtonText="Cancel"
+          danger
+          onRequestSubmit={() =>
+            void api("/projects/" + pid, undefined, "DELETE")
+              .then(async () => {
+                setRemove(false)
+                setPid("")
+                await refresh()
+              })
+              .catch(error)
+          }
+          size="sm"
+        >
+          <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
+            Your source files, repository history, and saved configuration on disk will remain untouched.
+          </span>
+        </Modal>
+      </div>
+    </Theme>
   )
 }
 
@@ -741,76 +642,75 @@ function Dashboard() {
   const summary = data?.summary || {}
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       {/* Primary Action & Target Header */}
       <Panel
-        title="Migration Overview"
+        title="Migration overview"
         subtitle={
           scan
             ? `Last scan: ${new Date(scan.created_at).toLocaleString()}`
             : "Not scanned yet"
         }
         actions={
-          <HStack gap="2">
-            <Button size="xs" colorPalette="gray" variant="solid" asChild>
-              <Link to="/scan">Start scan</Link>
-            </Button>
-            <Button size="xs" variant="outline" asChild>
-              <Link to="/workflow">
-                {project.workflow?.step ? "Resume workflow" : "Start guided workflow"}
-              </Link>
-            </Button>
-          </HStack>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            <Link to="/scan" className="cds--btn cds--btn--sm cds--btn--primary" style={{ textDecoration: "none" }}>
+              Start scan
+            </Link>
+            <Link to="/workflow" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+              {project.workflow?.step ? "Resume workflow" : "Start guided workflow"}
+            </Link>
+          </div>
         }
       >
         {scan ? (
-          <Stack gap="3">
-            <Flex
-              p="3"
-              bg="bg.subtle"
-              borderWidth="1px"
-              borderColor="border.subtle"
-              rounded="md"
-              justify="space-between"
-              align="center"
-              flexWrap="wrap"
-              gap="2"
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "0.75rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                border: "1px solid var(--cds-border-subtle-01)",
+                flexWrap: "wrap",
+                gap: "0.75rem",
+              }}
             >
-              <HStack gap="3">
-                <Box>
-                  <Text fontSize="xs" color="fg.muted">
+              <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+                <div>
+                  <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                     Target transition
-                  </Text>
-                  <Text fontSize="sm" fontWeight="semibold" fontFamily="mono" color="fg.default">
+                  </div>
+                  <div style={{ fontSize: "0.875rem", fontWeight: 600, fontFamily: "var(--app-font-mono)", color: "var(--cds-text-primary)" }}>
                     Odoo {data?.migration?.from} → {data?.migration?.to}
-                  </Text>
-                </Box>
-                <Box w="1px" h="8" bg="border.subtle" />
-                <Box>
-                  <Text fontSize="xs" color="fg.muted">
+                  </div>
+                </div>
+                <div style={{ width: "1px", height: "2rem", backgroundColor: "var(--cds-border-subtle-01)" }} />
+                <div>
+                  <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                     Target symbol coverage
-                  </Text>
-                  <Badge size="sm" variant="outline" fontFamily="mono">
+                  </div>
+                  <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
                     {data?.target_index_coverage || "unknown"}
-                  </Badge>
-                </Box>
-              </HStack>
-              <Text fontSize="2xs" color="fg.muted">
+                  </Tag>
+                </div>
+              </div>
+              <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                 Last scan: {new Date(scan.created_at).toLocaleString()}
-              </Text>
-            </Flex>
+              </span>
+            </div>
 
-            <Text fontSize="2xs" color="fg.muted">
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
               Findings are static analysis results, not a guarantee of runtime compatibility.
-            </Text>
-          </Stack>
+            </span>
+          </div>
         ) : (
           <Empty
             title="No scan data available"
             action={
-              <Button size="xs" colorPalette="gray" variant="solid" asChild>
-                <Link to="/scan">Run initial scan</Link>
-              </Button>
+              <Link to="/scan" className="cds--btn cds--btn--sm cds--btn--primary" style={{ textDecoration: "none" }}>
+                Run initial scan
+              </Link>
             }
           >
             Run your first scan to see a migration overview.
@@ -818,17 +718,19 @@ function Dashboard() {
         )}
       </Panel>
 
-      {/* Triage Matrix: 4 High-Density Stat Tiles */}
-      <Box>
-        <Text
-          fontSize="xs"
-          fontWeight="semibold"
-          color="fg.muted"
-          mb="2"
+      {/* Triage Matrix */}
+      <div>
+        <div
+          style={{
+            fontSize: "0.75rem",
+            fontWeight: 600,
+            color: "var(--cds-text-secondary)",
+            marginBottom: "0.5rem",
+          }}
         >
           Analysis triage
-        </Text>
-        <SimpleGrid columns={{ base: 2, lg: 4 }} gap="2.5">
+        </div>
+        <div className="stat-grid">
           {[
             ["confirmed_blockers", "Confirmed blockers", "danger"],
             ["total_active", "Active findings", "warning"],
@@ -842,52 +744,59 @@ function Dashboard() {
               status={status as "neutral" | "danger" | "warning"}
             />
           ))}
-        </SimpleGrid>
-      </Box>
+        </div>
+      </div>
 
       {/* Two Columns: Environment Preflight & Quick Actions */}
-      <SimpleGrid columns={{ base: 1, lg: 2 }} gap="4">
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+          gap: "1rem",
+        }}
+      >
         {/* Environment Readiness */}
         <Panel
           title="Environment readiness"
           subtitle="Pre-flight diagnostic status"
           actions={
-            <Button size="xs" variant="outline" asChild>
-              <Link to="/environment">Inspect environment</Link>
-            </Button>
+            <Link to="/environment" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+              Inspect environment
+            </Link>
           }
         >
-          <Stack gap="2">
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
             {["doctor", "index", "validate"].map((cmd) => {
               const r = runs.find((item) => item.command === cmd)
               return (
-                <Flex
+                <div
                   key={cmd}
-                  justify="space-between"
-                  align="center"
-                  p="2.5"
-                  bg="bg.subtle"
-                  rounded="sm"
-                  borderWidth="1px"
-                  borderColor="border.subtle"
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    padding: "0.625rem 0.75rem",
+                    backgroundColor: "var(--cds-layer-accent-01)",
+                    border: "1px solid var(--cds-border-subtle-01)",
+                  }}
                 >
-                  <HStack gap="2">
-                    <Text fontSize="xs" fontWeight="semibold" textTransform="capitalize">
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
                       {cmd}
-                    </Text>
-                    <Text fontSize="2xs" color="fg.muted">
+                    </span>
+                    <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                       {cmd === "doctor"
                         ? "Local environment health"
                         : cmd === "index"
                         ? "Target source symbol index"
                         : "Post-fix validation suite"}
-                    </Text>
-                  </HStack>
-                  {r ? <Status value={r.state} /> : <Text fontSize="2xs" color="fg.muted">Not run</Text>}
-                </Flex>
+                    </span>
+                  </div>
+                  {r ? <Status value={r.state} /> : <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>Not run</span>}
+                </div>
               )
             })}
-          </Stack>
+          </div>
         </Panel>
 
         {/* Quick Workflow Guide */}
@@ -895,84 +804,87 @@ function Dashboard() {
           title="Remediation path"
           subtitle="Recommended next actions"
         >
-          <Stack gap="2.5">
-            <Flex
-              p="2.5"
-              bg="bg.subtle"
-              rounded="sm"
-              borderWidth="1px"
-              borderColor="border.subtle"
-              justify="space-between"
-              align="center"
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "0.625rem 0.75rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                border: "1px solid var(--cds-border-subtle-01)",
+              }}
             >
-              <Box>
-                <Text fontSize="xs" fontWeight="semibold" color="fg.default">
+              <div>
+                <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
                   1. Scan addons
-                </Text>
-                <Text fontSize="2xs" color="fg.muted">
+                </div>
+                <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                   Detect version-breaking API calls & deprecated XML tags
-                </Text>
-              </Box>
-              <Button size="xs" variant="ghost" asChild>
-                <Link to="/scan">Scan →</Link>
-              </Button>
-            </Flex>
+                </div>
+              </div>
+              <Link to="/scan" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
+                Scan →
+              </Link>
+            </div>
 
-            <Flex
-              p="2.5"
-              bg="bg.subtle"
-              rounded="sm"
-              borderWidth="1px"
-              borderColor="border.subtle"
-              justify="space-between"
-              align="center"
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "0.625rem 0.75rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                border: "1px solid var(--cds-border-subtle-01)",
+              }}
             >
-              <Box>
-                <Text fontSize="xs" fontWeight="semibold" color="fg.default">
+              <div>
+                <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
                   2. Review & apply codemods
-                </Text>
-                <Text fontSize="2xs" color="fg.muted">
+                </div>
+                <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                   Preview unified diffs and apply safe mechanical patches
-                </Text>
-              </Box>
-              <Button size="xs" variant="ghost" asChild>
-                <Link to="/fixes">Fixes →</Link>
-              </Button>
-            </Flex>
+                </div>
+              </div>
+              <Link to="/fixes" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
+                Fixes →
+              </Link>
+            </div>
 
-            <Flex
-              p="2.5"
-              bg="bg.subtle"
-              rounded="sm"
-              borderWidth="1px"
-              borderColor="border.subtle"
-              justify="space-between"
-              align="center"
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "0.625rem 0.75rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                border: "1px solid var(--cds-border-subtle-01)",
+              }}
             >
-              <Box>
-                <Text fontSize="xs" fontWeight="semibold" color="fg.default">
+              <div>
+                <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
                   3. Validate idempotence
-                </Text>
-                <Text fontSize="2xs" color="fg.muted">
+                </div>
+                <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                   Confirm clean syntax and zero remaining mechanical fixes
-                </Text>
-              </Box>
-              <Button size="xs" variant="ghost" asChild>
-                <Link to="/validation">Validate →</Link>
-              </Button>
-            </Flex>
-          </Stack>
+                </div>
+              </div>
+              <Link to="/validation" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
+                Validate →
+              </Link>
+            </div>
+          </div>
         </Panel>
-      </SimpleGrid>
+      </div>
 
       {/* Recent Operations Log */}
       <Panel
         title="Recent operations"
         subtitle="Execution history"
         actions={
-          <Button size="xs" variant="outline" asChild>
-            <Link to="/runs">All runs</Link>
-          </Button>
+          <Link to="/runs" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+            All runs
+          </Link>
         }
       >
         {runs.length ? (
@@ -983,7 +895,7 @@ function Dashboard() {
           </Empty>
         )}
       </Panel>
-    </Stack>
+    </div>
   )
 }
 
@@ -997,86 +909,49 @@ function RunList({
   const { refresh, error } = useApp()
 
   return (
-    <Table.ScrollArea
-      overflowX="auto"
-      borderWidth="1px"
-      borderColor="border.subtle"
-      rounded="md"
-      bg="bg.panel"
-    >
-      <Table.Root size="sm" striped interactive>
-        <Table.Header bg="bg.subtle">
-          <Table.Row>
+    <TableContainer style={{ padding: 0 }}>
+      <Table size="sm" useZebraStyles>
+        <TableHead>
+          <TableRow>
             {["Operation", "Started", "Status", "Exit", ""].map((s) => (
-              <Table.ColumnHeader
-                key={s}
-                fontSize="xs"
-                fontWeight="medium"
-                color="fg.muted"
-                py="2"
-                px="3"
-                borderBottomWidth="1px"
-                borderColor="border.subtle"
-              >
+              <TableHeader key={s} style={{ fontSize: "0.75rem", textTransform: "none" }}>
                 {s}
-              </Table.ColumnHeader>
+              </TableHeader>
             ))}
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>
+          </TableRow>
+        </TableHead>
+        <TableBody>
           {runs.map((r) => (
-            <Table.Row key={r.id} _hover={{ bg: "bg.subtle" }}>
-              <Table.Cell py="2" px="3" borderBottomWidth="1px" borderColor="border.subtle">
-                <Text fontSize="xs" fontWeight="semibold" fontFamily="mono" color="fg.default">
+            <TableRow key={r.id}>
+              <TableCell style={{ verticalAlign: "middle" }}>
+                <span style={{ fontSize: "0.8125rem", fontWeight: 600, fontFamily: "var(--app-font-mono)", color: "var(--cds-text-primary)" }}>
                   {r.command}
-                </Text>
-              </Table.Cell>
-              <Table.Cell
-                py="2"
-                px="3"
-                fontSize="2xs"
-                color="fg.muted"
-                borderBottomWidth="1px"
-                borderColor="border.subtle"
-              >
+                </span>
+              </TableCell>
+              <TableCell style={{ verticalAlign: "middle", fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                 {new Date(r.created_at).toLocaleString()}
-              </Table.Cell>
-              <Table.Cell py="2" px="3" borderBottomWidth="1px" borderColor="border.subtle">
+              </TableCell>
+              <TableCell style={{ verticalAlign: "middle" }}>
                 <Status value={r.state} />
-              </Table.Cell>
-              <Table.Cell
-                py="2"
-                px="3"
-                fontSize="2xs"
-                fontFamily="mono"
-                color="fg.muted"
-                borderBottomWidth="1px"
-                borderColor="border.subtle"
-              >
+              </TableCell>
+              <TableCell style={{ verticalAlign: "middle", fontSize: "0.75rem", fontFamily: "var(--app-font-mono)", color: "var(--cds-text-secondary)" }}>
                 {r.exit_code !== undefined ? `exit ${r.exit_code}` : "—"}
-              </Table.Cell>
-              <Table.Cell
-                py="2"
-                px="3"
-                textAlign="right"
-                borderBottomWidth="1px"
-                borderColor="border.subtle"
-              >
-                <HStack justify="end" gap="1.5">
+              </TableCell>
+              <TableCell style={{ verticalAlign: "middle", textAlign: "right" }}>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.35rem" }}>
                   {onSelect ? (
-                    <Button size="xs" variant="outline" onClick={() => onSelect(r)}>
+                    <Button size="sm" kind="tertiary" onClick={() => onSelect(r)}>
                       View
                     </Button>
                   ) : (
-                    <Button size="xs" asChild variant="outline">
-                      <Link to="/runs">View runs</Link>
-                    </Button>
+                    <Link to="/runs" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+                      View runs
+                    </Link>
                   )}
                   {r.state === "queued" && (
                     <Button
-                      size="xs"
-                      variant="ghost"
-                      colorPalette="red"
+                      size="sm"
+                      kind="danger--ghost"
                       onClick={() =>
                         void api("/runs/" + r.id, undefined, "DELETE")
                           .then(refresh)
@@ -1086,13 +961,13 @@ function RunList({
                       Cancel
                     </Button>
                   )}
-                </HStack>
-              </Table.Cell>
-            </Table.Row>
+                </div>
+              </TableCell>
+            </TableRow>
           ))}
-        </Table.Body>
-      </Table.Root>
-    </Table.ScrollArea>
+        </TableBody>
+      </Table>
+    </TableContainer>
   )
 }
 
@@ -1118,13 +993,13 @@ function Runs() {
   }, [selected, state, error])
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       <Panel
         title="Operation history"
         badge={
-          <Badge size="sm" variant="subtle" colorPalette="gray" fontFamily="mono">
+          <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
             {runs.length} runs
-          </Badge>
+          </Tag>
         }
       >
         {runs.length ? (
@@ -1134,55 +1009,30 @@ function Runs() {
         )}
       </Panel>
       {detail && <RunView run={detail} rules={rules} />}
-    </Stack>
+    </div>
   )
 }
 
 function Environment() {
   return (
-    <Tabs.Root defaultValue="doctor" lazyMount unmountOnExit>
-      <Tabs.List bg="bg.panel" p="1" rounded="md" borderWidth="1px" borderColor="border.subtle" mb="4">
-        <Tabs.Trigger
-          value="doctor"
-          fontSize="xs"
-          fontWeight="semibold"
-          px="3"
-          py="1.5"
-          rounded="sm"
-        >
-          Doctor
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="index"
-          fontSize="xs"
-          fontWeight="semibold"
-          px="3"
-          py="1.5"
-          rounded="sm"
-        >
-          Target Index
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="rules"
-          fontSize="xs"
-          fontWeight="semibold"
-          px="3"
-          py="1.5"
-          rounded="sm"
-        >
-          Rule Reference
-        </Tabs.Trigger>
-      </Tabs.List>
-      <Tabs.Content value="doctor">
-        <Operation command="doctor" />
-      </Tabs.Content>
-      <Tabs.Content value="index">
-        <Operation command="index" />
-      </Tabs.Content>
-      <Tabs.Content value="rules">
-        <Operation command="explain" />
-      </Tabs.Content>
-    </Tabs.Root>
+    <Tabs>
+      <TabList aria-label="Environment tools" style={{ marginBottom: "1rem" }}>
+        <Tab>Doctor</Tab>
+        <Tab>Target Index</Tab>
+        <Tab>Rule Reference</Tab>
+      </TabList>
+      <TabPanels>
+        <TabPanel>
+          <Operation command="doctor" />
+        </TabPanel>
+        <TabPanel>
+          <Operation command="index" />
+        </TabPanel>
+        <TabPanel>
+          <Operation command="explain" />
+        </TabPanel>
+      </TabPanels>
+    </Tabs>
   )
 }
 
@@ -1192,7 +1042,7 @@ function Baselines() {
   const [baseline, setBaseline] = useState<Data>()
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       <Operation command="baseline" />
       <Panel title="Inspect a baseline">
         <PathField
@@ -1202,10 +1052,10 @@ function Baselines() {
           onChange={setPath}
           help="Open a saved baseline JSON file to inspect active waivers."
         />
-        <Box pt="1">
+        <div style={{ paddingTop: "0.25rem" }}>
           <Button
-            size="xs"
-            variant="outline"
+            size="sm"
+            kind="tertiary"
             disabled={!path}
             onClick={() =>
               void api(`/projects/${project.id}/baseline?path=${encodeURIComponent(path)}`)
@@ -1215,9 +1065,9 @@ function Baselines() {
           >
             Open baseline
           </Button>
-        </Box>
+        </div>
         {baseline && (
-          <Box pt="2">
+          <div style={{ paddingTop: "0.5rem" }}>
             <DataTable
               rows={baseline.entries}
               columns={[
@@ -1226,14 +1076,14 @@ function Baselines() {
                 ["reason", "Reason"],
               ]}
             />
-          </Box>
+          </div>
         )}
-        <Box pt="2">
-          <Button asChild variant="plain" size="xs">
-            <Link to="/scan">Use a baseline in a scan →</Link>
-          </Button>
-        </Box>
+        <div style={{ paddingTop: "0.5rem" }}>
+          <Link to="/scan" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
+            Use a baseline in a scan →
+          </Link>
+        </div>
       </Panel>
-    </Stack>
+    </div>
   )
 }

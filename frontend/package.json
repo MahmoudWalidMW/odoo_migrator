@@ -10,8 +10,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@chakra-ui/react": "^3.30.0",
-    "@emotion/react": "^11.14.0",
+    "@carbon/icons-react": "^11.92.0",
+    "@carbon/react": "^1.120.0",
     "diff": "^8.0.2",
     "next-themes": "^0.4.6",
     "react": "^19.1.0",

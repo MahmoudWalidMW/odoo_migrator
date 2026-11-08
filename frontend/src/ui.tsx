@@ -1,21 +1,21 @@
 import { useState, type ReactNode } from "react"
 import {
-  Badge,
-  Box,
   Button,
-  Dialog,
-  Field,
-  Flex,
-  Heading,
-  HStack,
-  Input,
-  NativeSelect,
-  Portal,
-  Stack,
+  Modal,
+  Select,
+  SelectItem,
   Table,
-  Text,
-  Textarea,
-} from "@chakra-ui/react"
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tag,
+  TextArea,
+  TextInput,
+  Tile,
+} from "@carbon/react"
 import { api, type Data } from "./api"
 
 export function Panel({
@@ -34,49 +34,48 @@ export function Panel({
   compact?: boolean
 }) {
   return (
-    <Box
-      bg="bg.panel"
-      borderWidth="1px"
-      borderColor="border.default"
-      rounded="md"
-      overflow="hidden"
-    >
+    <section className="panel-card">
       {title && (
-        <Flex
-          justify="space-between"
-          align="center"
-          px={compact ? "3.5" : "4.5"}
-          py={compact ? "2" : "3"}
-          borderBottomWidth="1px"
-          borderColor="border.subtle"
-          bg="bg.subtle"
-          gap="3"
-          flexWrap="wrap"
+        <div
+          className="panel-header"
+          style={{
+            padding: compact ? "0.5rem 0.875rem" : "0.75rem 1rem",
+          }}
         >
-          <HStack gap="2.5" minW="0">
-            <Heading
-              size="sm"
-              fontWeight="semibold"
-              letterSpacing="-0.01em"
-              color="fg.default"
-              lineHeight="short"
+          <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", minWidth: 0, flexWrap: "wrap" }}>
+            <h3
+              style={{
+                margin: 0,
+                fontSize: compact ? "0.875rem" : "1rem",
+                fontWeight: 600,
+                color: "var(--cds-text-primary)",
+                lineHeight: 1.25,
+              }}
             >
               {title}
-            </Heading>
+            </h3>
             {badge}
             {subtitle && (
-              <Text fontSize="xs" color="fg.muted" display={{ base: "none", sm: "inline" }}>
+              <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                 · {subtitle}
-              </Text>
+              </span>
             )}
-          </HStack>
-          {actions && <HStack gap="2">{actions}</HStack>}
-        </Flex>
+          </div>
+          {actions && <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>{actions}</div>}
+        </div>
       )}
-      <Box p={compact ? "3.5" : "4.5"}>
-        <Stack gap={compact ? "3" : "4"}>{children}</Stack>
-      </Box>
-    </Box>
+      <div
+        className="panel-body"
+        style={{
+          padding: compact ? "0.75rem 0.875rem" : "1rem",
+          display: "flex",
+          flexDirection: "column",
+          gap: compact ? "0.75rem" : "1rem",
+        }}
+      >
+        {children}
+      </div>
+    </section>
   )
 }
 
@@ -95,108 +94,61 @@ export function StatTile({
 }) {
   const dotColor =
     status === "danger"
-      ? "red.500"
+      ? "var(--cds-support-error)"
       : status === "warning"
-      ? "orange.500"
+      ? "var(--cds-support-warning)"
       : status === "success"
-      ? "green.500"
+      ? "var(--cds-support-success)"
       : status === "info"
-      ? "blue.500"
-      : "gray.400"
-
-  const borderColor =
-    status === "danger"
-      ? "red.muted"
-      : status === "warning"
-      ? "orange.muted"
-      : status === "success"
-      ? "green.muted"
-      : "border.default"
+      ? "var(--cds-support-info)"
+      : "var(--cds-border-subtle-01)"
 
   return (
-    <Box
-      as={onClick ? "button" : "div"}
+    <div
+      className={`stat-tile ${onClick ? "is-clickable" : ""}`}
       onClick={onClick}
-      textAlign="left"
-      w="full"
-      p="3.5"
-      bg="bg.panel"
-      borderWidth="1px"
-      borderColor={borderColor}
-      rounded="md"
-      _hover={onClick ? { borderColor: "border.emphasized", bg: "bg.subtle" } : undefined}
-      transition="border-color 0.15s, background-color 0.15s"
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => e.key === "Enter" && onClick() : undefined}
     >
-      <HStack justify="space-between" mb="1.5">
-        <Text
-          fontSize="xs"
-          fontWeight="medium"
-          color="fg.muted"
-        >
-          {label}
-        </Text>
-        <Box w="2" h="2" rounded="full" bg={dotColor} />
-      </HStack>
-      <Text
-        fontSize="2xl"
-        fontWeight="semibold"
-        letterSpacing="-0.02em"
-        color="fg.default"
-        lineHeight="none"
-      >
-        {value}
-      </Text>
-      {subtext && (
-        <Text fontSize="2xs" color="fg.muted" mt="1.5">
-          {subtext}
-        </Text>
-      )}
-    </Box>
+      <div className="stat-label">
+        <span>{label}</span>
+        <span
+          style={{
+            width: "8px",
+            height: "8px",
+            borderRadius: "50%",
+            backgroundColor: dotColor,
+            display: "inline-block",
+          }}
+        />
+      </div>
+      <div className="stat-value">{value}</div>
+      {subtext && <div className="stat-subtext">{subtext}</div>}
+    </div>
   )
 }
 
 export function Status({ value }: { value: string }) {
   const normalized = value.toLowerCase()
-  const isSuccess = ["completed", "applied", "passed"].includes(normalized)
-  const isDanger = ["failed", "error", "blocker", "interrupted"].includes(normalized)
+  const isSuccess = ["completed", "applied", "passed", "pass"].includes(normalized)
+  const isDanger = ["failed", "fail", "error", "blocker", "interrupted"].includes(normalized)
   const isWarning = ["queued", "running", "manual", "waived"].includes(normalized)
 
-  const palette = isSuccess ? "green" : isDanger ? "red" : isWarning ? "orange" : "gray"
-  const dotColor = isSuccess
-    ? "green.500"
+  const tagType = isSuccess
+    ? "green"
     : isDanger
-    ? "red.500"
+    ? "red"
     : isWarning
-    ? "orange.500"
-    : "gray.400"
+    ? "warm-gray"
+    : "cool-gray"
 
-  const isLive = ["running", "queued"].includes(normalized)
+  const label = value.replaceAll("_", " ")
 
   return (
-    <Badge
-      colorPalette={palette}
-      variant="subtle"
-      size="sm"
-      px="2"
-      py="0.5"
-      rounded="sm"
-      fontFamily="mono"
-      fontSize="2xs"
-      fontWeight="medium"
-      display="inline-flex"
-      alignItems="center"
-      gap="1.5"
-    >
-      <Box
-        as="span"
-        w="1.5"
-        h="1.5"
-        rounded="full"
-        bg={dotColor}
-        opacity={isLive ? 0.8 : 1}
-      />
-      {value.replaceAll("_", " ")}
-    </Badge>
+    <Tag type={tagType} size="sm" style={{ margin: 0, textTransform: "none" }}>
+      {label}
+    </Tag>
   )
 }
 
@@ -210,27 +162,24 @@ export function Empty({
   action?: ReactNode
 }) {
   return (
-    <Box
-      py="8"
-      px="6"
-      textAlign="center"
-      bg="bg.subtle"
-      borderWidth="1px"
-      borderColor="border.subtle"
-      rounded="md"
+    <Tile
+      style={{
+        padding: "2rem 1.5rem",
+        textAlign: "center",
+        backgroundColor: "var(--cds-layer-01)",
+        border: "1px solid var(--cds-border-subtle-01)",
+      }}
     >
-      <Stack gap="2" maxW="md" mx="auto" align="center">
+      <div style={{ maxWidth: "28rem", margin: "0 auto", display: "flex", flexDirection: "column", gap: "0.5rem", alignItems: "center" }}>
         {title && (
-          <Heading size="xs" fontWeight="semibold" color="fg.default">
+          <h4 style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
             {title}
-          </Heading>
+          </h4>
         )}
-        <Text fontSize="sm" color="fg.muted">
-          {children}
-        </Text>
-        {action && <Box pt="2">{action}</Box>}
-      </Stack>
-    </Box>
+        <div style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>{children}</div>
+        {action && <div style={{ paddingTop: "0.5rem" }}>{action}</div>}
+      </div>
+    </Tile>
   )
 }
 
@@ -249,41 +198,32 @@ export function TextField({
   multiline?: boolean
   type?: string
 }) {
+  const id = "field-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+
+  if (multiline) {
+    return (
+      <TextArea
+        id={id}
+        labelText={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        helperText={help}
+        rows={3}
+        style={{ fontFamily: "var(--app-font-mono)", fontSize: "0.8125rem" }}
+      />
+    )
+  }
+
   return (
-    <Field.Root gap="1.5">
-      <Field.Label fontSize="xs" fontWeight="medium" color="fg.default">
-        {label}
-      </Field.Label>
-      {multiline ? (
-        <Textarea
-          size="sm"
-          fontSize="xs"
-          fontFamily="mono"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          rows={3}
-          bg="bg.panel"
-          borderColor="border.default"
-          _focus={{ borderColor: "blue.500" }}
-        />
-      ) : (
-        <Input
-          size="sm"
-          fontSize="xs"
-          type={type}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          bg="bg.panel"
-          borderColor="border.default"
-          _focus={{ borderColor: "blue.500" }}
-        />
-      )}
-      {help && (
-        <Field.HelperText fontSize="2xs" color="fg.muted">
-          {help}
-        </Field.HelperText>
-      )}
-    </Field.Root>
+    <TextInput
+      id={id}
+      labelText={label}
+      type={type}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      helperText={help}
+      size="md"
+    />
   )
 }
 
@@ -298,29 +238,20 @@ export function SelectField({
   onChange: (v: string) => void
   options: [string, string][]
 }) {
+  const id = "select-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+
   return (
-    <Field.Root gap="1.5">
-      <Field.Label fontSize="xs" fontWeight="medium" color="fg.default">
-        {label}
-      </Field.Label>
-      <NativeSelect.Root size="sm">
-        <NativeSelect.Field
-          fontSize="xs"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          aria-label={label}
-          bg="bg.panel"
-          borderColor="border.default"
-        >
-          {options.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </NativeSelect.Field>
-        <NativeSelect.Indicator />
-      </NativeSelect.Root>
-    </Field.Root>
+    <Select
+      id={id}
+      labelText={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      size="md"
+    >
+      {options.map(([v, l]) => (
+        <SelectItem key={v} value={v} text={l} />
+      ))}
+    </Select>
   )
 }
 
@@ -332,53 +263,30 @@ export function DataTable({
   columns: [string, string][]
 }) {
   return (
-    <Table.ScrollArea
-      overflowX="auto"
-      borderWidth="1px"
-      borderColor="border.subtle"
-      rounded="md"
-      bg="bg.panel"
-    >
-      <Table.Root size="sm" striped interactive minW="600px">
-        <Table.Header bg="bg.subtle">
-          <Table.Row>
+    <TableContainer style={{ padding: 0 }}>
+      <Table size="sm" useZebraStyles>
+        <TableHead>
+          <TableRow>
             {columns.map(([key, label]) => (
-              <Table.ColumnHeader
-                key={key}
-                fontSize="xs"
-                fontWeight="medium"
-                color="fg.muted"
-                py="2"
-                px="3"
-                borderBottomWidth="1px"
-                borderColor="border.subtle"
-              >
+              <TableHeader key={key} style={{ fontSize: "0.75rem", textTransform: "none" }}>
                 {label}
-              </Table.ColumnHeader>
+              </TableHeader>
             ))}
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>
+          </TableRow>
+        </TableHead>
+        <TableBody>
           {rows.map((row, index) => (
-            <Table.Row key={index} _hover={{ bg: "bg.subtle" }}>
+            <TableRow key={index}>
               {columns.map(([key]) => (
-                <Table.Cell
-                  key={key}
-                  fontSize="xs"
-                  py="2"
-                  px="3"
-                  borderBottomWidth="1px"
-                  borderColor="border.subtle"
-                  whiteSpace="pre-wrap"
-                >
+                <TableCell key={key} style={{ fontSize: "0.8125rem", whiteSpace: "pre-wrap" }}>
                   {typeof row[key] === "object" ? JSON.stringify(row[key]) : String(row[key] ?? "—")}
-                </Table.Cell>
+                </TableCell>
               ))}
-            </Table.Row>
+            </TableRow>
           ))}
-        </Table.Body>
-      </Table.Root>
-    </Table.ScrollArea>
+        </TableBody>
+      </Table>
+    </TableContainer>
   )
 }
 
@@ -398,6 +306,7 @@ export function PathField({
   const [open, setOpen] = useState(false)
   const [folder, setFolder] = useState<Data>()
   const [error, setError] = useState("")
+  const inputId = "path-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
 
   async function handleBrowse() {
     try {
@@ -424,136 +333,134 @@ export function PathField({
   }
 
   return (
-    <Field.Root gap="1.5">
-      <Field.Label fontSize="xs" fontWeight="medium" color="fg.default">
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+      <label
+        htmlFor={inputId}
+        style={{
+          fontSize: "0.75rem",
+          fontWeight: 500,
+          color: "var(--cds-text-secondary)",
+        }}
+      >
         {label}
-      </Field.Label>
-      <Flex gap="2" align="center">
-        <Input
-          size="sm"
-          fontSize="xs"
+      </label>
+      <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+        <input
+          id={inputId}
+          aria-label={label}
+          type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="Select folder with Browse…"
-          bg="bg.panel"
-          borderColor="border.default"
-          flex="1"
-          aria-label={label}
+          className="cds--text-input cds--text-input--md"
+          style={{ flex: 1, backgroundColor: "var(--cds-field-01)" }}
         />
         <Button
-          size="sm"
-          variant="outline"
-          borderColor="border.default"
+          size="md"
+          kind="tertiary"
           onClick={() => void handleBrowse()}
-          flexShrink={0}
+          style={{ flexShrink: 0 }}
         >
           Browse…
         </Button>
-      </Flex>
+      </div>
       {help && (
-        <Field.HelperText fontSize="2xs" color="fg.muted">
+        <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", marginTop: "0.125rem" }}>
           {help}
-        </Field.HelperText>
+        </span>
       )}
-      <Dialog.Root open={open} onOpenChange={(e) => setOpen(e.open)} size="lg">
-        <Portal>
-          <Dialog.Backdrop />
-          <Dialog.Positioner>
-            <Dialog.Content bg="bg.panel" borderColor="border.default">
-              <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle" py="3" px="4">
-                <Dialog.Title fontSize="sm" fontWeight="semibold">
-                  Browse local file system
-                </Dialog.Title>
-              </Dialog.Header>
-              <Dialog.Body py="3" px="4">
-                <Stack gap="3">
-                  {error && (
-                    <Text fontSize="xs" color="fg.error">
-                      {error}
-                    </Text>
-                  )}
-                  <Box
-                    p="2"
-                    bg="bg.subtle"
-                    borderWidth="1px"
-                    borderColor="border.subtle"
-                    rounded="sm"
-                    fontFamily="mono"
-                    fontSize="xs"
-                    wordBreak="break-all"
-                  >
-                    {folder?.path || "—"}
-                  </Box>
-                  <HStack justify="space-between">
-                    <Button
-                      size="xs"
-                      disabled={!folder?.parent}
-                      variant="outline"
-                      onClick={() => void browse(folder?.parent)}
-                    >
-                      ↑ Parent folder
-                    </Button>
-                    <Button
-                      size="xs"
-                      colorPalette="blue"
-                      onClick={() => {
-                        onChange(folder?.path)
-                        setOpen(false)
-                      }}
-                      disabled={!folder}
-                    >
-                      Select this folder
-                    </Button>
-                  </HStack>
-                  <Stack
-                    maxH="80"
-                    overflowY="auto"
-                    borderWidth="1px"
-                    borderColor="border.subtle"
-                    rounded="sm"
-                    p="1"
-                    bg="bg.subtle"
-                    gap="0.5"
-                  >
-                    {folder?.entries?.map((entry: Data) => (
-                      <Button
-                        key={entry.path}
-                        size="xs"
-                        variant="ghost"
-                        justifyContent="start"
-                        fontFamily={entry.directory ? undefined : "mono"}
-                        fontSize="xs"
-                        px="2"
-                        py="1.5"
-                        h="auto"
-                        onClick={() => {
-                          if (entry.directory) void browse(entry.path)
-                          else {
-                            onChange(entry.path)
-                            setOpen(false)
-                          }
-                        }}
-                      >
-                        <Text as="span" color="fg.muted" mr="1.5" fontSize="2xs">
-                          {entry.directory ? "📁" : "📄"}
-                        </Text>
-                        <Text as="span" truncate>
-                          {entry.name}
-                        </Text>
-                      </Button>
-                    ))}
-                  </Stack>
-                </Stack>
-              </Dialog.Body>
-              <Dialog.Footer borderTopWidth="1px" borderColor="border.subtle" py="2.5" px="4">
-                <Button size="xs" variant="outline" onClick={() => setOpen(false)}>
-                  Cancel
-                </Button>
-              </Dialog.Footer>
-            </Dialog.Content>
-          </Dialog.Positioner>
-        </Portal>
-      </Dialog.Root>
-    </Field.Root>
+
+      <Modal
+        open={open}
+        onRequestClose={() => setOpen(false)}
+        modalHeading="Browse local file system"
+        primaryButtonText="Select this folder"
+        secondaryButtonText="Cancel"
+        primaryButtonDisabled={!folder}
+        onRequestSubmit={() => {
+          if (folder?.path) {
+            onChange(folder.path)
+            setOpen(false)
+          }
+        }}
+        size="md"
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          {error && (
+            <div style={{ fontSize: "0.8125rem", color: "var(--cds-support-error)" }}>
+              {error}
+            </div>
+          )}
+          <div
+            style={{
+              padding: "0.5rem 0.75rem",
+              backgroundColor: "var(--cds-layer-accent-01)",
+              border: "1px solid var(--cds-border-subtle-01)",
+              fontFamily: "var(--app-font-mono)",
+              fontSize: "0.8125rem",
+              wordBreak: "break-all",
+            }}
+          >
+            {folder?.path || "—"}
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem" }}>
+            <Button
+              size="sm"
+              kind="ghost"
+              disabled={!folder?.parent}
+              onClick={() => void browse(folder?.parent)}
+            >
+              ↑ Parent folder
+            </Button>
+          </div>
+          <div
+            style={{
+              maxHeight: "18rem",
+              overflowY: "auto",
+              border: "1px solid var(--cds-border-subtle-01)",
+              backgroundColor: "var(--cds-layer-01)",
+              padding: "0.25rem",
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.125rem",
+            }}
+          >
+            {folder?.entries?.map((entry: Data) => (
+              <button
+                key={entry.path}
+                type="button"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "0.375rem 0.625rem",
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  fontSize: "0.8125rem",
+                  color: "var(--cds-text-primary)",
+                  fontFamily: entry.directory ? "inherit" : "var(--app-font-mono)",
+                }}
+                className="cds--list-box__menu-item"
+                onClick={() => {
+                  if (entry.directory) void browse(entry.path)
+                  else {
+                    onChange(entry.path)
+                    setOpen(false)
+                  }
+                }}
+              >
+                <span style={{ marginRight: "0.5rem", fontSize: "0.75rem" }}>
+                  {entry.directory ? "📁" : "📄"}
+                </span>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {entry.name}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </Modal>
+    </div>
   )
 }

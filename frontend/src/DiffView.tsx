@@ -1,16 +1,6 @@
 import { useState } from "react"
 import { diffWordsWithSpace } from "diff"
-import {
-  Badge,
-  Box,
-  Flex,
-  HStack,
-  NativeSelect,
-  Span,
-  Stack,
-  Table,
-  Text,
-} from "@chakra-ui/react"
+import { Tag } from "@carbon/react"
 import { type Data } from "./api"
 
 export function diffRows(diff: string) {
@@ -43,19 +33,18 @@ function highlight(text: string, other: string | undefined, added: boolean) {
   return diffWordsWithSpace(added ? other : text, added ? text : other)
     .filter((p) => (added ? !p.removed : !p.added))
     .map((part, i) => (
-      <Span
+      <span
         key={i}
-        bg={
+        className={
           (added ? part.added : part.removed)
             ? added
-              ? "green.muted"
-              : "red.muted"
+              ? "diff-highlight-add"
+              : "diff-highlight-remove"
             : undefined
         }
-        fontWeight={(part.added || part.removed) ? "bold" : undefined}
       >
         {part.value}
-      </Span>
+      </span>
     ))
 }
 
@@ -63,31 +52,30 @@ export function DiffView({ items }: { items: Data[] }) {
   const [mode, setMode] = useState("unified")
 
   return (
-    <Stack gap="4">
-      <Flex justify="space-between" align="center" flexWrap="wrap" gap="2">
-        <HStack gap="2">
-          <Text fontSize="xs" fontWeight="semibold" textTransform="uppercase" letterSpacing="wider" color="fg.muted">
-            Proposed Changes
-          </Text>
-          <Badge size="sm" variant="subtle" colorPalette="blue" fontFamily="mono">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-secondary)" }}>
+            Proposed changes
+          </span>
+          <Tag type="blue" size="sm" style={{ margin: 0 }}>
             {items.length} {items.length === 1 ? "file" : "files"}
-          </Badge>
-        </HStack>
-        <NativeSelect.Root size="sm" maxW="48">
-          <NativeSelect.Field
+          </Tag>
+        </div>
+        <div style={{ maxWidth: "12rem" }}>
+          <select
+            id="diff-display-select"
             aria-label="Diff display"
             value={mode}
             onChange={(e) => setMode(e.target.value)}
-            bg="bg.panel"
-            borderColor="border.default"
-            fontSize="xs"
+            className="cds--select-input"
+            style={{ fontSize: "0.8125rem", height: "2rem" }}
           >
             <option value="unified">Unified diff</option>
             <option value="split">Side-by-side</option>
-          </NativeSelect.Field>
-          <NativeSelect.Indicator />
-        </NativeSelect.Root>
-      </Flex>
+          </select>
+        </div>
+      </div>
 
       {items.map((item) => {
         const rows = diffRows(item.diff)
@@ -113,64 +101,56 @@ export function DiffView({ items }: { items: Data[] }) {
         }
 
         return (
-          <Box
+          <div
             key={item.file_path}
-            bg="bg.panel"
-            borderWidth="1px"
-            borderColor="border.default"
-            rounded="md"
-            overflow="hidden"
+            className="panel-card"
+            style={{ overflow: "hidden" }}
           >
             {/* File header bar */}
-            <Flex
-              justify="space-between"
-              align="center"
-              px="3.5"
-              py="2"
-              bg="bg.subtle"
-              borderBottomWidth="1px"
-              borderColor="border.subtle"
-              flexWrap="wrap"
-              gap="2"
+            <div
+              className="panel-header"
+              style={{
+                padding: "0.5rem 0.875rem",
+              }}
             >
-              <HStack gap="2.5" minW="0">
-                <Text as="span" fontSize="xs" color="fg.muted">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", minWidth: 0, flexWrap: "wrap" }}>
+                <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
                   📄
-                </Text>
-                <Text
-                  fontFamily="mono"
-                  fontSize="xs"
-                  fontWeight="semibold"
-                  color="fg.default"
-                  wordBreak="break-all"
+                </span>
+                <span
+                  style={{
+                    fontFamily: "var(--app-font-mono)",
+                    fontSize: "0.8125rem",
+                    fontWeight: 600,
+                    color: "var(--cds-text-primary)",
+                    wordBreak: "break-all",
+                  }}
                 >
                   {item.file_path}
-                </Text>
-                <HStack gap="1" fontSize="2xs" fontFamily="mono">
+                </span>
+                <div style={{ display: "flex", gap: "0.35rem", fontSize: "0.75rem", fontFamily: "var(--app-font-mono)" }}>
                   {addedCount > 0 && (
-                    <Text color="green.600" fontWeight="bold">
+                    <span style={{ color: "var(--cds-support-success)", fontWeight: "bold" }}>
                       +{addedCount}
-                    </Text>
+                    </span>
                   )}
                   {removedCount > 0 && (
-                    <Text color="red.600" fontWeight="bold">
+                    <span style={{ color: "var(--cds-support-error)", fontWeight: "bold" }}>
                       -{removedCount}
-                    </Text>
+                    </span>
                   )}
-                </HStack>
-              </HStack>
+                </div>
+              </div>
 
-              <HStack gap="2">
-                <Badge size="sm" variant="outline" fontFamily="mono" fontSize="2xs">
-                  {item.original_digest?.slice(0, 12) || "sha256"}
-                </Badge>
-              </HStack>
-            </Flex>
+              <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+                {item.original_digest?.slice(0, 12) || "sha256"}
+              </Tag>
+            </div>
 
-            {/* Diff content table */}
-            <Table.ScrollArea overflowX="auto">
-              <Table.Root size="sm" fontFamily="mono" fontSize="xs" borderCollapse="collapse">
-                <Table.Body>
+            {/* Diff content */}
+            <div style={{ overflowX: "auto" }}>
+              <table className="diff-table">
+                <tbody>
                   {mode === "unified"
                     ? paired.flatMap((pair, i) => {
                         const entries =
@@ -183,170 +163,133 @@ export function DiffView({ items }: { items: Data[] }) {
                           const isRemoved = row.type === "removed"
                           const isAdded = row.type === "added"
 
-                          const bg = isRemoved
-                            ? "red.subtle"
+                          const className = isRemoved
+                            ? "diff-line-removed"
                             : isAdded
-                            ? "green.subtle"
+                            ? "diff-line-added"
                             : isHeader
-                            ? "bg.subtle"
-                            : "bg.panel"
+                            ? "diff-line-header"
+                            : ""
 
                           return (
-                            <Table.Row key={`${i}-${j}`} bg={bg}>
-                              {/* Old line number */}
-                              <Table.Cell
-                                color="fg.muted"
-                                w="12"
-                                px="2"
-                                py="0.5"
-                                textAlign="right"
-                                userSelect="none"
-                                borderRightWidth="1px"
-                                borderColor="border.subtle"
-                                fontSize="2xs"
-                              >
-                                {row.old}
-                              </Table.Cell>
-                              {/* New line number */}
-                              <Table.Cell
-                                color="fg.muted"
-                                w="12"
-                                px="2"
-                                py="0.5"
-                                textAlign="right"
-                                userSelect="none"
-                                borderRightWidth="1px"
-                                borderColor="border.subtle"
-                                fontSize="2xs"
-                              >
-                                {row.next}
-                              </Table.Cell>
-                              {/* Gutter prefix */}
-                              <Table.Cell
-                                color={isRemoved ? "red.600" : isAdded ? "green.600" : "fg.muted"}
-                                w="6"
-                                px="1.5"
-                                py="0.5"
-                                textAlign="center"
-                                userSelect="none"
-                                fontWeight="bold"
+                            <tr key={`${i}-${j}`} className={className}>
+                              <td className="diff-gutter">{row.old}</td>
+                              <td className="diff-gutter">{row.next}</td>
+                              <td
+                                style={{
+                                  width: "1.5rem",
+                                  textAlign: "center",
+                                  userSelect: "none",
+                                  fontWeight: "bold",
+                                  color: isRemoved
+                                    ? "var(--cds-support-error)"
+                                    : isAdded
+                                    ? "var(--cds-support-success)"
+                                    : "var(--cds-text-secondary)",
+                                }}
                               >
                                 {isRemoved ? "-" : isAdded ? "+" : isHeader ? "@@" : " "}
-                              </Table.Cell>
-                              {/* Code line content */}
-                              <Table.Cell
-                                whiteSpace="pre"
-                                px="2"
-                                py="0.5"
-                                color={
-                                  isHeader
-                                    ? "fg.muted"
-                                    : isRemoved
-                                    ? "fg.default"
-                                    : isAdded
-                                    ? "fg.default"
-                                    : "fg.default"
-                                }
-                              >
+                              </td>
+                              <td className="diff-code">
                                 {isRemoved || isAdded ? (
-                                  <>
-                                    {highlight(
-                                      row.text.slice(1),
-                                      (isAdded ? pair.left : pair.right)?.text.slice(1),
-                                      isAdded,
-                                    )}
-                                  </>
+                                  highlight(
+                                    row.text.slice(1),
+                                    (isAdded ? pair.left : pair.right)?.text.slice(1),
+                                    isAdded,
+                                  )
                                 ) : (
                                   row.text
                                 )}
-                              </Table.Cell>
-                            </Table.Row>
+                              </td>
+                            </tr>
                           )
                         })
                       })
                     : paired.map((pair, i) => (
-                        <Table.Row key={i}>
+                        <tr key={i}>
                           {(["left", "right"] as const).map((side) => {
                             const row = pair[side]
                             const other = pair[side === "left" ? "right" : "left"]
                             const isRemoved = row?.type === "removed"
                             const isAdded = row?.type === "added"
                             const isHeader = row?.type === "header"
-                            const bg = isRemoved
-                              ? "red.subtle"
+
+                            const className = isRemoved
+                              ? "diff-line-removed"
                               : isAdded
-                              ? "green.subtle"
+                              ? "diff-line-added"
                               : isHeader
-                              ? "bg.subtle"
-                              : "bg.panel"
+                              ? "diff-line-header"
+                              : ""
 
                             return (
-                              <Table.Cell
+                              <td
                                 key={side}
-                                bg={bg}
-                                verticalAlign="top"
-                                whiteSpace="pre"
-                                px="2"
-                                py="0.5"
-                                w="50%"
-                                borderRightWidth={side === "left" ? "1px" : "0"}
-                                borderColor="border.subtle"
+                                className={className}
+                                style={{
+                                  verticalAlign: "top",
+                                  whiteSpace: "pre",
+                                  padding: "0.2rem 0.5rem",
+                                  width: "50%",
+                                  borderRight: side === "left" ? "1px solid var(--cds-border-subtle-01)" : "none",
+                                }}
                               >
-                                <Span
-                                  color="fg.muted"
-                                  mr="3"
-                                  display="inline-block"
-                                  w="8"
-                                  textAlign="right"
-                                  userSelect="none"
-                                  fontSize="2xs"
+                                <span
+                                  style={{
+                                    color: "var(--cds-text-secondary)",
+                                    marginRight: "0.75rem",
+                                    display: "inline-block",
+                                    width: "2rem",
+                                    textAlign: "right",
+                                    userSelect: "none",
+                                    fontSize: "0.75rem",
+                                  }}
                                 >
                                   {side === "left" ? row?.old : row?.next}
-                                </Span>
+                                </span>
                                 {row && (isRemoved || isAdded ? (
                                   <>
-                                    <Text
-                                      as="span"
-                                      fontWeight="bold"
-                                      color={isRemoved ? "red.600" : "green.600"}
-                                      mr="1.5"
+                                    <span
+                                      style={{
+                                        fontWeight: "bold",
+                                        marginRight: "0.35rem",
+                                        color: isRemoved ? "var(--cds-support-error)" : "var(--cds-support-success)",
+                                      }}
                                     >
                                       {row.text[0]}
-                                    </Text>
+                                    </span>
                                     {highlight(row.text.slice(1), other?.text.slice(1), side === "right")}
                                   </>
                                 ) : (
                                   row.text
                                 ))}
-                              </Table.Cell>
+                              </td>
                             )
                           })}
-                        </Table.Row>
+                        </tr>
                       ))}
-                </Table.Body>
-              </Table.Root>
-            </Table.ScrollArea>
+                </tbody>
+              </table>
+            </div>
 
             {/* Footer metadata */}
-            <Flex
-              px="3.5"
-              py="1.5"
-              bg="bg.subtle"
-              borderTopWidth="1px"
-              borderColor="border.subtle"
-              justify="space-between"
-              align="center"
+            <div
+              style={{
+                padding: "0.375rem 0.875rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                borderTop: "1px solid var(--cds-border-subtle-01)",
+                fontSize: "0.75rem",
+                color: "var(--cds-text-secondary)",
+              }}
             >
-              <Text fontSize="2xs" color="fg.muted">
-                Source fingerprint at preview time:{" "}
-                <Text as="span" fontFamily="mono" color="fg.default">
-                  {item.original_digest}
-                </Text>
-              </Text>
-            </Flex>
-          </Box>
+              Source fingerprint at preview time:{" "}
+              <span style={{ fontFamily: "var(--app-font-mono)", color: "var(--cds-text-primary)" }}>
+                {item.original_digest}
+              </span>
+            </div>
+          </div>
         )
       })}
-    </Stack>
+    </div>
   )
 }

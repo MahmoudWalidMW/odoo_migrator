@@ -1,15 +1,5 @@
 import { useEffect, useState } from "react"
-import {
-  Badge,
-  Box,
-  Button,
-  Flex,
-  Heading,
-  HStack,
-  SimpleGrid,
-  Stack,
-  Text,
-} from "@chakra-ui/react"
+import { Button, Tag } from "@carbon/react"
 import { api, type Data, lines } from "./api"
 import { useApp } from "./context"
 import { Panel, PathField, TextField } from "./ui"
@@ -34,9 +24,9 @@ export function Settings() {
   if (!data) {
     return (
       <Panel title="Project Settings">
-        <Text fontSize="sm" color="fg.muted">
+        <span style={{ fontSize: "0.875rem", color: "var(--cds-text-secondary)" }}>
           Loading project settings…
-        </Text>
+        </span>
       </Panel>
     )
   }
@@ -76,58 +66,64 @@ export function Settings() {
   }
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       <Panel
         title="Project Settings"
         subtitle={`Configuration loaded from ${data.path}`}
         badge={
-          <Badge size="sm" variant="outline" fontFamily="mono">
+          <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
             odoo-migrator.toml
-          </Badge>
+          </Tag>
         }
       >
-        <Stack gap="5">
+        <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
           {/* Section: Project Identity */}
-          <Box>
-            <Text
-              fontSize="2xs"
-              fontWeight="semibold"
-              textTransform="uppercase"
-              letterSpacing="wider"
-              color="fg.muted"
-              mb="2"
+          <div>
+            <div
+              style={{
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                color: "var(--cds-text-secondary)",
+                marginBottom: "0.5rem",
+              }}
             >
-              Project Identity & Local Paths
-            </Text>
-            <SimpleGrid columns={{ base: 1, md: 2 }} gap="3.5">
+              Project identity & local paths
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                gap: "0.75rem",
+              }}
+            >
               <TextField label="Project name" value={name} onChange={setName} />
               <TextField label="Project folder" value={root} onChange={setRoot} />
-            </SimpleGrid>
-            <Box mt="3">
+            </div>
+            <div style={{ marginTop: "0.75rem" }}>
               <TextField
                 label="Configuration file within project"
                 value={configPath}
                 onChange={setConfigPath}
                 help="Path relative to the project folder."
               />
-            </Box>
-            <Text fontSize="2xs" color="fg.muted" mt="2" fontFamily="mono">
+            </div>
+            <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", marginTop: "0.5rem", fontFamily: "var(--app-font-mono)" }}>
               Current configuration: {data.path}
-            </Text>
-          </Box>
+            </div>
+          </div>
 
           {/* Section: Addons Paths */}
-          <Box pt="2" borderTopWidth="1px" borderColor="border.subtle">
-            <Text
-              fontSize="2xs"
-              fontWeight="semibold"
-              textTransform="uppercase"
-              letterSpacing="wider"
-              color="fg.muted"
-              mb="2"
+          <div style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--cds-border-subtle-01)" }}>
+            <div
+              style={{
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                color: "var(--cds-text-secondary)",
+                marginBottom: "0.5rem",
+              }}
             >
-              Addons Directories
-            </Text>
+              Addons directories
+            </div>
             <PathField
               pid={project.id}
               label="Addons directory to add"
@@ -139,7 +135,7 @@ export function Settings() {
                 ])
               }
             />
-            <Box mt="3">
+            <div style={{ marginTop: "0.75rem" }}>
               <TextField
                 label="Addons paths"
                 value={cfg.project.addons_paths.join("\n")}
@@ -147,22 +143,28 @@ export function Settings() {
                 multiline
                 help="One local path per line. Relative paths are resolved against the project root."
               />
-            </Box>
-          </Box>
+            </div>
+          </div>
 
           {/* Section: Migration Targets */}
-          <Box pt="2" borderTopWidth="1px" borderColor="border.subtle">
-            <Text
-              fontSize="2xs"
-              fontWeight="semibold"
-              textTransform="uppercase"
-              letterSpacing="wider"
-              color="fg.muted"
-              mb="2"
+          <div style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--cds-border-subtle-01)" }}>
+            <div
+              style={{
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                color: "var(--cds-text-secondary)",
+                marginBottom: "0.5rem",
+              }}
             >
-              Migration Target Versions
-            </Text>
-            <SimpleGrid columns={{ base: 1, md: 2 }} gap="3.5">
+              Migration target versions
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                gap: "0.75rem",
+              }}
+            >
               <TextField
                 label="Source Odoo version"
                 type="number"
@@ -175,22 +177,22 @@ export function Settings() {
                 value={String(cfg.migration.to_version)}
                 onChange={(v) => update("migration", "to_version", Number(v))}
               />
-            </SimpleGrid>
-          </Box>
+            </div>
+          </div>
 
           {/* Section: Upstream Reference Sources */}
-          <Box pt="2" borderTopWidth="1px" borderColor="border.subtle">
-            <Text
-              fontSize="2xs"
-              fontWeight="semibold"
-              textTransform="uppercase"
-              letterSpacing="wider"
-              color="fg.muted"
-              mb="2"
+          <div style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--cds-border-subtle-01)" }}>
+            <div
+              style={{
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                color: "var(--cds-text-secondary)",
+                marginBottom: "0.5rem",
+              }}
             >
-              Upstream Odoo Source References
-            </Text>
-            <Stack gap="3">
+              Upstream Odoo source references
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
               <PathField
                 pid={project.id}
                 label="Community source"
@@ -205,78 +207,90 @@ export function Settings() {
                 onChange={(v) => update("target", "enterprise_path", v || null)}
                 help="Local path to target version Odoo Enterprise source code."
               />
-            </Stack>
-          </Box>
+            </div>
+          </div>
 
           {/* Section: Analysis & Scan Flags */}
-          <Box pt="2" borderTopWidth="1px" borderColor="border.subtle">
-            <Text
-              fontSize="2xs"
-              fontWeight="semibold"
-              textTransform="uppercase"
-              letterSpacing="wider"
-              color="fg.muted"
-              mb="2"
+          <div style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--cds-border-subtle-01)" }}>
+            <div
+              style={{
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                color: "var(--cds-text-secondary)",
+                marginBottom: "0.5rem",
+              }}
             >
-              Active Analysis Checkers
-            </Text>
-            <SimpleGrid columns={{ base: 1, sm: 2, md: 3 }} gap="3">
+              Active analysis checkers
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+                gap: "0.75rem",
+              }}
+            >
               {Object.keys(cfg.scan).map((key) => (
-                <Box key={key} p="2.5" bg="bg.subtle" rounded="sm">
+                <div
+                  key={key}
+                  style={{
+                    padding: "0.625rem",
+                    backgroundColor: "var(--cds-layer-accent-01)",
+                    border: "1px solid var(--cds-border-subtle-01)",
+                  }}
+                >
                   <Toggle
                     label={key.replaceAll("_", " ")}
                     value={cfg.scan[key]}
                     onChange={(v) => update("scan", key, v)}
                   />
-                </Box>
+                </div>
               ))}
-            </SimpleGrid>
-          </Box>
+            </div>
+          </div>
 
           {/* Section: Output Options */}
-          <Box pt="2" borderTopWidth="1px" borderColor="border.subtle">
-            <Text
-              fontSize="2xs"
-              fontWeight="semibold"
-              textTransform="uppercase"
-              letterSpacing="wider"
-              color="fg.muted"
-              mb="2"
+          <div style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--cds-border-subtle-01)" }}>
+            <div
+              style={{
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                color: "var(--cds-text-secondary)",
+                marginBottom: "0.5rem",
+              }}
             >
-              Output & Artifacts
-            </Text>
+              Output & artifacts
+            </div>
             <PathField
               pid={project.id}
               label="JSON report output"
               value={cfg.output.json_report}
               onChange={(v) => update("output", "json_report", v)}
             />
-          </Box>
+          </div>
 
           {/* Save Action & Notice */}
-          <Box pt="2">
-            <Text fontSize="2xs" color="fg.muted" mb="3">
+          <div style={{ paddingTop: "0.5rem" }}>
+            <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", marginBottom: "0.75rem" }}>
               Saving preserves TOML comments and resets workflow progress. Existing reports remain available.
-            </Text>
-            <HStack gap="3">
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
               <Button
-                colorPalette="gray"
-                variant="solid"
-                size="sm"
-                loading={busy}
+                kind="primary"
+                size="md"
+                disabled={busy}
                 onClick={() => void save()}
               >
                 Save settings
               </Button>
               {saved && (
-                <Badge size="sm" variant="subtle" colorPalette="green">
+                <Tag type="green" size="sm" style={{ margin: 0 }}>
                   Settings saved
-                </Badge>
+                </Tag>
               )}
-            </HStack>
-          </Box>
-        </Stack>
+            </div>
+          </div>
+        </div>
       </Panel>
-    </Stack>
+    </div>
   )
 }

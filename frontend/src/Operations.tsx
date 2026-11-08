@@ -1,19 +1,10 @@
 import { useEffect, useState } from "react"
 import {
-  Badge,
-  Box,
   Button,
   Checkbox,
-  Collapsible,
-  Dialog,
-  Flex,
-  Heading,
-  HStack,
-  Portal,
-  SimpleGrid,
-  Stack,
-  Text,
-} from "@chakra-ui/react"
+  Modal,
+  Tag,
+} from "@carbon/react"
 import { api, lines, type Data, type Run } from "./api"
 import { useApp } from "./context"
 import { Empty, Panel, PathField, SelectField, TextField } from "./ui"
@@ -28,14 +19,14 @@ export function Toggle({
   value: boolean
   onChange: (v: boolean) => void
 }) {
+  const id = "toggle-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
   return (
-    <Checkbox.Root checked={value} onCheckedChange={(e) => onChange(e.checked === true)} cursor="pointer">
-      <Checkbox.HiddenInput />
-      <Checkbox.Control />
-      <Checkbox.Label fontSize="xs" color="fg.default" userSelect="none" cursor="pointer">
-        {label}
-      </Checkbox.Label>
-    </Checkbox.Root>
+    <Checkbox
+      id={id}
+      labelText={label}
+      checked={value}
+      onChange={(e) => onChange(e.target.checked)}
+    />
   )
 }
 
@@ -54,6 +45,8 @@ export function Operation({
   const [detail, setDetail] = useState<Run>()
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [applyOptionsOpen, setApplyOptionsOpen] = useState(false)
+  const [overridesOpen, setOverridesOpen] = useState(false)
 
   const relevant = runs.filter((r) => r.command === command)
   const id = selected || relevant[0]?.id
@@ -96,12 +89,11 @@ export function Operation({
       if (command === "fix") {
         if (mode === "safe") {
           if (!detail) return
-          // Apply the exact reviewed selection, not current form edits.
           opts = {
             ...detail.options,
             safe: true,
             propose: false,
-            allow_dirty: !!options.allow_dirty,
+            allow_dirty: Boolean(options.allow_dirty),
             backup_dir: options.backup_dir || undefined,
           }
           previewId = detail.id
@@ -153,19 +145,25 @@ export function Operation({
     previewFiles.length > 0 && previewFiles.every((filePath: string) => selectedFiles.includes(filePath))
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       {/* Configuration & Trigger Card */}
       <Panel
-        title={title || defaultTitles[command] || `${command.toUpperCase()} Configuration`}
+        title={title || defaultTitles[command] || `${command} configuration`}
         badge={
-          <Badge size="sm" variant="outline" fontFamily="mono" fontSize="2xs">
+          <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
             {command}
-          </Badge>
+          </Tag>
         }
       >
         {command === "scan" && (
-          <Stack gap="3">
-            <SimpleGrid columns={{ base: 1, md: 2 }} gap="3.5">
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                gap: "0.75rem",
+              }}
+            >
               {path("baseline", "Baseline file (optional)")}
               <SelectField
                 label="Fail-on threshold"
@@ -178,28 +176,34 @@ export function Operation({
                 ]}
               />
               {path("output_file", "JSON output (optional)")}
-            </SimpleGrid>
-          </Stack>
+            </div>
+          </div>
         )}
 
         {command === "fix" && (
-          <Stack gap="3.5">
-            <Box
-              p="3"
-              bg="bg.subtle"
-              borderLeftWidth="3px"
-              borderColor="blue.500"
-              roundedRight="md"
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+            <div
+              style={{
+                padding: "0.75rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                borderLeft: "3px solid var(--cds-interactive-01)",
+                fontSize: "0.8125rem",
+                color: "var(--cds-text-primary)",
+              }}
             >
-              <Text fontSize="xs" color="fg.default">
-                Preview first. Only allowlisted mechanical fixes can be applied automatically. Python field
-                states and complex overrides require manual developer review.
-              </Text>
-            </Box>
+              Preview first. Only allowlisted mechanical fixes can be applied automatically. Python field
+              states and complex overrides require manual developer review.
+            </div>
 
             {path("target_path", "Target module or directory (optional)")}
 
-            <SimpleGrid columns={{ base: 1, md: 2 }} gap="3.5">
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                gap: "0.75rem",
+              }}
+            >
               {text(
                 "files",
                 "Selected file paths",
@@ -212,29 +216,32 @@ export function Operation({
                 "One rule per line. Empty means all active rules.",
                 true,
               )}
-            </SimpleGrid>
+            </div>
 
             {detail?.result?.diffs?.length > 0 && (
-              <Box
-                p="3.5"
-                bg="bg.subtle"
-                borderWidth="1px"
-                borderColor="border.subtle"
-                rounded="md"
+              <div
+                style={{
+                  padding: "0.875rem",
+                  backgroundColor: "var(--cds-layer-accent-01)",
+                  border: "1px solid var(--cds-border-subtle-01)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.5rem",
+                }}
               >
-                <Flex align="center" justify="space-between" gap="3" mb="2">
-                  <Text fontSize="xs" fontWeight="semibold" color="fg.default">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
+                  <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
                     Quick selection from current preview
-                  </Text>
+                  </span>
                   <Button
-                    size="xs"
-                    variant="outline"
+                    size="sm"
+                    kind="ghost"
                     onClick={() => set("files", allPreviewFilesSelected ? [] : previewFiles)}
                   >
                     {allPreviewFilesSelected ? "Clear all" : "Select all"}
                   </Button>
-                </Flex>
-                <Stack gap="2">
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
                   {detail?.result?.diffs?.map((d: Data) => (
                     <Toggle
                       key={d.file_path}
@@ -250,45 +257,63 @@ export function Operation({
                       }
                     />
                   ))}
-                </Stack>
-                <Text fontSize="2xs" color="fg.muted" mt="2">
+                </div>
+                <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                   Generate a new preview after modifying file selection.
-                </Text>
-              </Box>
+                </span>
+              </div>
             )}
 
-            <Collapsible.Root>
-              <Collapsible.Trigger asChild>
-                <Button size="xs" variant="plain" alignSelf="start">
-                  Apply options
-                </Button>
-              </Collapsible.Trigger>
-              <Collapsible.Content>
-                <Stack gap="3" pt="2" p="3" bg="bg.subtle" rounded="md" mt="1">
+            <div>
+              <Button
+                size="sm"
+                kind="ghost"
+                onClick={() => setApplyOptionsOpen((v) => !v)}
+              >
+                Apply options
+              </Button>
+              {applyOptionsOpen && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "0.75rem",
+                    padding: "0.75rem",
+                    backgroundColor: "var(--cds-layer-accent-01)",
+                    border: "1px solid var(--cds-border-subtle-01)",
+                    marginTop: "0.5rem",
+                  }}
+                >
                   {path("backup_dir", "Backup directory (optional)")}
                   <Toggle
                     label="Allow an uncommitted Git working tree for this application"
-                    value={!!options.allow_dirty}
+                    value={Boolean(options.allow_dirty)}
                     onChange={(v) => set("allow_dirty", v)}
                   />
-                </Stack>
-              </Collapsible.Content>
-            </Collapsible.Root>
-          </Stack>
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
         {command === "validate" && (
-          <Box p="3" bg="bg.subtle" rounded="md">
+          <div
+            style={{
+              padding: "0.75rem",
+              backgroundColor: "var(--cds-layer-accent-01)",
+              border: "1px solid var(--cds-border-subtle-01)",
+            }}
+          >
             <Toggle
               label="Check idempotence (no safe fixes remain)"
-              value={!!options.idempotence}
+              value={Boolean(options.idempotence)}
               onChange={(v) => set("idempotence", v)}
             />
-          </Box>
+          </div>
         )}
 
         {command === "index" && (
-          <Stack gap="3">
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
             {path(
               "cache_path",
               "Index cache path (optional)",
@@ -296,14 +321,14 @@ export function Operation({
             )}
             <Toggle
               label="Force a complete index rebuild"
-              value={!!options.force}
+              value={Boolean(options.force)}
               onChange={(v) => set("force", v)}
             />
-          </Stack>
+          </div>
         )}
 
         {command === "baseline" && (
-          <Stack gap="3">
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
             {path(
               "output",
               "Baseline output",
@@ -316,10 +341,10 @@ export function Operation({
             )}
             <Toggle
               label="Overwrite an existing baseline"
-              value={!!options.force}
+              value={Boolean(options.force)}
               onChange={(v) => set("force", v)}
             />
-          </Stack>
+          </div>
         )}
 
         {command === "report" && path("input_file", "Report JSON path")}
@@ -339,26 +364,50 @@ export function Operation({
         )}
 
         {advanced && (
-          <Collapsible.Root>
-            <Collapsible.Trigger asChild>
-              <Button size="xs" variant="plain" alignSelf="start">
-                Temporary configuration overrides
-              </Button>
-            </Collapsible.Trigger>
-            <Collapsible.Content>
-              <Stack gap="3" pt="2" p="3.5" bg="bg.subtle" rounded="md" mt="1">
-                <Text fontSize="2xs" color="fg.muted">
+          <div>
+            <Button
+              size="sm"
+              kind="ghost"
+              onClick={() => setOverridesOpen((v) => !v)}
+            >
+              Temporary configuration overrides
+            </Button>
+            {overridesOpen && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.75rem",
+                  padding: "0.75rem",
+                  backgroundColor: "var(--cds-layer-accent-01)",
+                  border: "1px solid var(--cds-border-subtle-01)",
+                  marginTop: "0.5rem",
+                }}
+              >
+                <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                   These override values affect this operation only and will not be saved to TOML.
-                </Text>
+                </span>
                 {path("config", "Configuration file (optional)")}
                 {command !== "index" &&
                   text("addons_paths", "Addons paths", "One path per line.", true)}
-                <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                    gap: "0.75rem",
+                  }}
+                >
                   {path("community_path", "Community source (optional)")}
                   {path("enterprise_path", "Enterprise source (optional)")}
-                </SimpleGrid>
+                </div>
                 {!["doctor", "index"].includes(command) && (
-                  <SimpleGrid columns={2} gap="3">
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: "0.75rem",
+                    }}
+                  >
                     <TextField
                       label="From version override"
                       type="number"
@@ -371,29 +420,28 @@ export function Operation({
                       value={String(options.to_version || "")}
                       onChange={(v) => set("to_version", v ? Number(v) : undefined)}
                     />
-                  </SimpleGrid>
+                  </div>
                 )}
-              </Stack>
-            </Collapsible.Content>
-          </Collapsible.Root>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Action Row */}
-        <Flex justify="space-between" align="center" pt="2" flexWrap="wrap" gap="2.5">
-          <HStack gap="2.5" flexWrap="wrap">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem", flexWrap: "wrap", gap: "0.75rem" }}>
+          <div style={{ display: "flex", gap: "0.625rem", flexWrap: "wrap", alignItems: "center" }}>
             <Button
-              size="sm"
-              colorPalette="gray"
-              variant="solid"
-              loading={busy}
+              size="md"
+              kind="primary"
+              disabled={busy}
               onClick={() => void launch()}
             >
               {command === "fix" ? "Generate preview" : "Run " + command}
             </Button>
             {command === "fix" && (
               <Button
-                size="sm"
-                variant="outline"
+                size="md"
+                kind="tertiary"
                 disabled={
                   busy ||
                   !detail?.options?.propose ||
@@ -406,10 +454,10 @@ export function Operation({
                 Apply reviewed preview
               </Button>
             )}
-          </HStack>
+          </div>
 
           {relevant.length > 0 && (
-            <Box minW="48">
+            <div style={{ minWidth: "12rem" }}>
               <SelectField
                 label="Operation results"
                 value={id || ""}
@@ -419,9 +467,9 @@ export function Operation({
                   new Date(r.created_at).toLocaleTimeString() + " · " + r.state,
                 ])}
               />
-            </Box>
+            </div>
           )}
-        </Flex>
+        </div>
       </Panel>
 
       {/* Output / Result Viewer */}
@@ -434,100 +482,82 @@ export function Operation({
       )}
 
       {/* Fix Confirmation Modal */}
-      <Dialog.Root open={confirm} onOpenChange={(e) => setConfirm(e.open)} size="lg">
-        <Portal>
-          <Dialog.Backdrop />
-          <Dialog.Positioner>
-            <Dialog.Content bg="bg.panel" borderColor="border.default">
-              <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle" py="3.5" px="4.5">
-                <Dialog.Title fontSize="md" fontWeight="semibold" color="fg.default">
-                  Apply reviewed fixes
-                </Dialog.Title>
-              </Dialog.Header>
-              <Dialog.Body py="4" px="4.5">
-                <Stack gap="3.5">
-                  <Box
-                    p="3"
-                    bg="orange.subtle"
-                    borderLeftWidth="3px"
-                    borderColor="orange.500"
-                    roundedRight="md"
-                  >
-                    <Text fontSize="xs" color="fg.default">
-                      This writes the exact reviewed selection to disk. A new preview will be required if
-                      source files or configuration are altered.
-                    </Text>
-                  </Box>
+      <Modal
+        open={confirm}
+        onRequestClose={() => setConfirm(false)}
+        modalHeading="Apply reviewed fixes"
+        primaryButtonText="Apply fixes"
+        secondaryButtonText="Cancel"
+        primaryButtonDisabled={busy}
+        onRequestSubmit={() => {
+          void launch("safe")
+          set("allow_dirty", false)
+        }}
+        size="md"
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
+          <div
+            style={{
+              padding: "0.75rem",
+              backgroundColor: "var(--cds-layer-accent-01)",
+              borderLeft: "3px solid var(--cds-support-warning)",
+              fontSize: "0.8125rem",
+              color: "var(--cds-text-primary)",
+            }}
+          >
+            This writes the exact reviewed selection to disk. A new preview will be required if
+            source files or configuration are altered.
+          </div>
 
-                  <Box p="3" bg="bg.subtle" rounded="md" borderWidth="1px" borderColor="border.subtle">
-                    <Heading size="xs" color="fg.default" mb="1.5">
-                      {detail?.result?.diffs?.length || 0} files ·{" "}
-                      {detail?.result?.accounting?.patches_proposed || 0} patches
-                    </Heading>
-                    <Stack gap="1" maxH="32" overflowY="auto">
-                      {detail?.result?.diffs?.map((d: Data) => (
-                        <Text key={d.file_path} fontSize="2xs" fontFamily="mono" color="fg.muted">
-                          {d.file_path}
-                        </Text>
-                      ))}
-                    </Stack>
-                  </Box>
+          <div
+            style={{
+              padding: "0.75rem",
+              backgroundColor: "var(--cds-layer-01)",
+              border: "1px solid var(--cds-border-subtle-01)",
+            }}
+          >
+            <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
+              {detail?.result?.diffs?.length || 0} files ·{" "}
+              {detail?.result?.accounting?.patches_proposed || 0} patches
+            </h5>
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", maxHeight: "8rem", overflowY: "auto" }}>
+              {detail?.result?.diffs?.map((d: Data) => (
+                <span key={d.file_path} style={{ fontSize: "0.75rem", fontFamily: "var(--app-font-mono)", color: "var(--cds-text-secondary)" }}>
+                  {d.file_path}
+                </span>
+              ))}
+            </div>
+          </div>
 
-                  <Box fontSize="xs">
-                    <Text color="fg.muted">Rules:</Text>
-                    <Text fontFamily="mono" color="fg.default">
-                      {Array.from(
-                        new Set(
-                          (detail?.result?.results || [])
-                            .filter((r: Data) => r.status === "applied")
-                            .map((r: Data) => r.rule_id),
-                        ),
-                      ).join(", ") || "None"}
-                    </Text>
-                  </Box>
+          <div style={{ fontSize: "0.8125rem" }}>
+            <span style={{ color: "var(--cds-text-secondary)" }}>Rules: </span>
+            <span style={{ fontFamily: "var(--app-font-mono)", color: "var(--cds-text-primary)" }}>
+              {Array.from(
+                new Set(
+                  (detail?.result?.results || [])
+                    .filter((r: Data) => r.status === "applied")
+                    .map((r: Data) => r.rule_id),
+                ),
+              ).join(", ") || "None"}
+            </span>
+          </div>
 
-                  <HStack justify="space-between" fontSize="xs">
-                    <Text color="fg.muted">
-                      Backup:{" "}
-                      <Text as="span" color="fg.default">
-                        {options.backup_dir || "No backup directory selected"}
-                      </Text>
-                    </Text>
-                    <Text color="fg.muted">
-                      Allow dirty worktree:{" "}
-                      <Text as="span" fontWeight="semibold" color={options.allow_dirty ? "orange.600" : "fg.default"}>
-                        {options.allow_dirty ? "Yes" : "No"}
-                      </Text>
-                    </Text>
-                  </HStack>
-                </Stack>
-              </Dialog.Body>
-              <Dialog.Footer
-                borderTopWidth="1px"
-                borderColor="border.subtle"
-                py="3"
-                px="4.5"
-              >
-                <Button size="xs" variant="outline" onClick={() => setConfirm(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  size="xs"
-                  colorPalette="gray"
-                  variant="solid"
-                  loading={busy}
-                  onClick={() => {
-                    void launch("safe")
-                    set("allow_dirty", false)
-                  }}
-                >
-                  Apply fixes
-                </Button>
-              </Dialog.Footer>
-            </Dialog.Content>
-          </Dialog.Positioner>
-        </Portal>
-      </Dialog.Root>
-    </Stack>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem" }}>
+            <span style={{ color: "var(--cds-text-secondary)" }}>
+              Backup:{" "}
+              <span style={{ color: "var(--cds-text-primary)" }}>
+                {options.backup_dir || "No backup directory selected"}
+              </span>
+            </span>
+            <span style={{ color: "var(--cds-text-secondary)" }}>
+              Allow dirty worktree:{" "}
+              <strong style={{ color: options.allow_dirty ? "var(--cds-support-warning)" : "var(--cds-text-primary)" }}>
+                {options.allow_dirty ? "Yes" : "No"}
+              </strong>
+            </span>
+          </div>
+        </div>
+      </Modal>
+    </div>
   )
 }

@@ -1,15 +1,5 @@
 import { useState } from "react"
-import {
-  Badge,
-  Box,
-  Button,
-  Code,
-  Flex,
-  HStack,
-  SimpleGrid,
-  Stack,
-  Text,
-} from "@chakra-ui/react"
+import { Button, Tag } from "@carbon/react"
 import { type Run, type Data, pretty } from "./api"
 import { DataTable, Panel, Status, StatTile } from "./ui"
 import { Findings } from "./Findings"
@@ -44,162 +34,169 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
   const accounting = result?.summary || result?.accounting
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       <Panel
-        title={`${run.command.toUpperCase()} Execution`}
+        title={`${run.command} execution`}
         subtitle={new Date(run.created_at).toLocaleString()}
         badge={<Status value={run.state} />}
         actions={
-          <HStack gap="2">
+          <div style={{ display: "flex", gap: "0.5rem" }}>
             <Button
-              size="xs"
-              variant="outline"
-              borderColor="border.default"
+              size="sm"
+              kind="tertiary"
               onClick={copyCommand}
             >
               {copied ? "Copied!" : "Copy CLI command"}
             </Button>
             {result && (
-              <Button size="xs" variant="outline" borderColor="border.default" asChild>
-                <a href={`/api/v1/runs/${run.id}/download`} download>
-                  Download JSON
-                </a>
-              </Button>
+              <a
+                href={`/api/v1/runs/${run.id}/download`}
+                download
+                className="cds--btn cds--btn--sm cds--btn--tertiary"
+                style={{ textDecoration: "none" }}
+              >
+                Download JSON
+              </a>
             )}
-          </HStack>
+          </div>
         }
       >
         {/* Run Metadata Strip */}
-        <Flex
-          p="3"
-          bg="bg.subtle"
-          borderWidth="1px"
-          borderColor="border.subtle"
-          rounded="md"
-          gap="4"
-          flexWrap="wrap"
-          align="center"
+        <div
+          style={{
+            display: "flex",
+            padding: "0.75rem",
+            backgroundColor: "var(--cds-layer-accent-01)",
+            border: "1px solid var(--cds-border-subtle-01)",
+            gap: "1rem",
+            flexWrap: "wrap",
+            alignItems: "center",
+          }}
         >
-          <HStack gap="1.5">
-            <Text fontSize="2xs" color="fg.muted" textTransform="uppercase">
-              Exit Code:
-            </Text>
-            <Badge
+          <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
+              Exit code:
+            </span>
+            <Tag
+              type={run.exit_code === 0 ? "green" : run.exit_code !== undefined ? "red" : "cool-gray"}
               size="sm"
-              variant="subtle"
-              colorPalette={run.exit_code === 0 ? "green" : run.exit_code !== undefined ? "red" : "gray"}
-              fontFamily="mono"
-              fontSize="2xs"
+              style={{ margin: 0 }}
             >
               {run.exit_code !== undefined ? `exit ${run.exit_code}` : "running"}
-            </Badge>
-          </HStack>
+            </Tag>
+          </div>
 
-          <HStack gap="1.5">
-            <Text fontSize="2xs" color="fg.muted" textTransform="uppercase">
+          <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
               Duration:
-            </Text>
-            <Text fontSize="xs" fontFamily="mono" fontWeight="medium" color="fg.default">
+            </span>
+            <span style={{ fontSize: "0.8125rem", fontFamily: "var(--app-font-mono)", fontWeight: 500, color: "var(--cds-text-primary)" }}>
               {seconds}s
-            </Text>
-          </HStack>
+            </span>
+          </div>
 
-          <HStack gap="1.5" minW="0" flex="1">
-            <Text fontSize="2xs" color="fg.muted" textTransform="uppercase">
+          <div style={{ display: "flex", gap: "0.35rem", alignItems: "center", minWidth: 0, flex: 1 }}>
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
               Directory:
-            </Text>
-            <Text
-              fontSize="xs"
-              fontFamily="mono"
-              color="fg.muted"
-              truncate
+            </span>
+            <span
+              style={{
+                fontSize: "0.8125rem",
+                fontFamily: "var(--app-font-mono)",
+                color: "var(--cds-text-secondary)",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
               title={run.cwd}
             >
               {run.cwd}
-            </Text>
-          </HStack>
-        </Flex>
+            </span>
+          </div>
+        </div>
 
         {/* Command Box */}
-        <Box>
-          <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="1">
-            Command Invocation
-          </Text>
-          <Box
-            p="3"
-            bg="bg.canvas"
-            borderWidth="1px"
-            borderColor="border.subtle"
-            rounded="md"
-            fontFamily="mono"
-            fontSize="xs"
-            color="fg.default"
-            whiteSpace="pre-wrap"
-            wordBreak="break-all"
-            overflowX="auto"
+        <div>
+          <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.25rem" }}>
+            Command invocation
+          </div>
+          <div
+            style={{
+              padding: "0.75rem",
+              backgroundColor: "var(--cds-layer-accent-01)",
+              border: "1px solid var(--cds-border-subtle-01)",
+              fontFamily: "var(--app-font-mono)",
+              fontSize: "0.8125rem",
+              color: "var(--cds-text-primary)",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-all",
+              overflowX: "auto",
+            }}
           >
-            <Text as="span" color="blue.500" userSelect="none" mr="2">
+            <span style={{ color: "var(--cds-interactive-01)", userSelect: "none", marginRight: "0.5rem" }}>
               $
-            </Text>
+            </span>
             {run.command_text}
-          </Box>
-        </Box>
+          </div>
+        </div>
 
         {/* Execution Events */}
         {run.events.length > 0 && (
-          <Box>
-            <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="1.5">
-              Execution Timeline ({run.events.length} events)
-            </Text>
-            <Stack
-              gap="1"
-              maxH="48"
-              overflowY="auto"
-              p="2.5"
-              bg="bg.subtle"
-              borderWidth="1px"
-              borderColor="border.subtle"
-              rounded="md"
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.35rem" }}>
+              Execution timeline ({run.events.length} events)
+            </div>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.25rem",
+                maxHeight: "12rem",
+                overflowY: "auto",
+                padding: "0.625rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                border: "1px solid var(--cds-border-subtle-01)",
+              }}
             >
               {run.events.map((event, i) => (
-                <HStack key={i} gap="2" fontSize="2xs" fontFamily="mono" align="start">
-                  <Text color="fg.muted" w="16" flexShrink={0}>
+                <div key={i} style={{ display: "flex", gap: "0.5rem", fontSize: "0.75rem", fontFamily: "var(--app-font-mono)", alignItems: "flex-start" }}>
+                  <span style={{ color: "var(--cds-text-secondary)", width: "4.5rem", flexShrink: 0 }}>
                     {new Date(event.at).toLocaleTimeString()}
-                  </Text>
-                  <Text color="fg.default" wordBreak="break-word">
+                  </span>
+                  <span style={{ color: "var(--cds-text-primary)", wordBreak: "break-word" }}>
                     {event.message}
-                  </Text>
-                </HStack>
+                  </span>
+                </div>
               ))}
-            </Stack>
-          </Box>
+            </div>
+          </div>
         )}
 
         {/* Error Callout */}
         {result?.error && (
-          <Box
-            p="3"
-            bg="red.subtle"
-            borderLeftWidth="3px"
-            borderColor="red.500"
-            roundedRight="md"
+          <div
+            style={{
+              padding: "0.75rem",
+              backgroundColor: "var(--cds-layer-accent-01)",
+              borderLeft: "3px solid var(--cds-support-error)",
+            }}
           >
-            <Text fontSize="xs" fontWeight="semibold" color="red.600" mb="1">
-              Operation Error
-            </Text>
-            <Text fontSize="xs" color="fg.default" fontFamily="mono" whiteSpace="pre-wrap">
+            <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-support-error)", marginBottom: "0.25rem" }}>
+              Operation error
+            </div>
+            <div style={{ fontSize: "0.8125rem", color: "var(--cds-text-primary)", fontFamily: "var(--app-font-mono)", whiteSpace: "pre-wrap" }}>
               {result.error}
-            </Text>
-          </Box>
+            </div>
+          </div>
         )}
 
         {/* Summary Metric Tiles */}
         {accounting && (
-          <Box>
-            <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="2">
-              Operation Metrics
-            </Text>
-            <SimpleGrid columns={{ base: 2, sm: 3, md: 4, lg: 6 }} gap="2.5">
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.5rem" }}>
+              Operation metrics
+            </div>
+            <div className="stat-grid">
               {Object.entries(accounting)
                 .filter(([, v]) => typeof v !== "object")
                 .map(([key, v]) => (
@@ -216,20 +213,20 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
                     }
                   />
                 ))}
-            </SimpleGrid>
-          </Box>
+            </div>
+          </div>
         )}
 
         {/* Result Checks Table (Doctor / Validate) */}
         {result?.checks && (
-          <Box>
-            <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="2">
-              Diagnostics & Health Checks
-            </Text>
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.5rem" }}>
+              Diagnostics & health checks
+            </div>
             <DataTable
               rows={result.checks.map((c: Data) => ({
                 ...c,
-                status: c.passed ? "PASS" : "FAIL",
+                status: c.passed ? "Pass" : "Fail",
               }))}
               columns={[
                 ["name", "Check"],
@@ -238,15 +235,15 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
                 ["details", "Details"],
               ]}
             />
-          </Box>
+          </div>
         )}
 
         {/* Issues Table */}
         {result?.issues && (
-          <Box>
-            <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="2">
-              Detected Issues
-            </Text>
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.5rem" }}>
+              Detected issues
+            </div>
             <DataTable
               rows={result.issues}
               columns={[
@@ -256,15 +253,15 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
                 ["message", "Message"],
               ]}
             />
-          </Box>
+          </div>
         )}
 
         {/* Results Table (Fixes) */}
         {result?.results && (
-          <Box>
-            <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="2">
-              Fix Results
-            </Text>
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.5rem" }}>
+              Fix results
+            </div>
             <DataTable
               rows={result.results}
               columns={[
@@ -274,15 +271,15 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
                 ["reason", "Reason"],
               ]}
             />
-          </Box>
+          </div>
         )}
 
         {/* Diagnostics Table */}
         {result?.diagnostics?.length > 0 && (
-          <Box>
-            <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="2">
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.5rem" }}>
               Diagnostics
-            </Text>
+            </div>
             <DataTable
               rows={result?.diagnostics || []}
               columns={[
@@ -290,15 +287,15 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
                 ["message", "Message"],
               ]}
             />
-          </Box>
+          </div>
         )}
 
         {/* Baseline Table */}
         {result?.baseline && (
-          <Box>
-            <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="2">
-              Baseline Entries
-            </Text>
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.5rem" }}>
+              Baseline entries
+            </div>
             <DataTable
               rows={result.baseline.entries}
               columns={[
@@ -307,29 +304,29 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
                 ["reason", "Waiver reason"],
               ]}
             />
-          </Box>
+          </div>
         )}
 
         {/* Rule Inspection */}
         {result?.rule && (
-          <Box>
-            <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="1">
-              Rule Definition
-            </Text>
-            <Box
-              as="pre"
-              p="3"
-              bg="bg.subtle"
-              borderWidth="1px"
-              borderColor="border.subtle"
-              rounded="md"
-              fontFamily="mono"
-              fontSize="xs"
-              whiteSpace="pre-wrap"
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.25rem" }}>
+              Rule definition
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "0.75rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                border: "1px solid var(--cds-border-subtle-01)",
+                fontFamily: "var(--app-font-mono)",
+                fontSize: "0.8125rem",
+                whiteSpace: "pre-wrap",
+              }}
             >
               {pretty(result.rule)}
-            </Box>
-          </Box>
+            </pre>
+          </div>
         )}
       </Panel>
 
@@ -353,6 +350,6 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
 
       {/* Embedded Diffs */}
       {result?.diffs && result.diffs.length > 0 && <DiffView items={result.diffs} />}
-    </Stack>
+    </div>
   )
 }

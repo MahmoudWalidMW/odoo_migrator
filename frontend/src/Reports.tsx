@@ -1,15 +1,5 @@
 import { useEffect, useState } from "react"
-import {
-  Badge,
-  Box,
-  Button,
-  Code,
-  Flex,
-  HStack,
-  SimpleGrid,
-  Stack,
-  Text,
-} from "@chakra-ui/react"
+import { Button, Tag } from "@carbon/react"
 import { api, type Data, type Run } from "./api"
 import { useApp } from "./context"
 import { Empty, Panel, PathField, SelectField, StatTile } from "./ui"
@@ -49,57 +39,64 @@ export function Reports() {
   ]
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       {/* Saved Reports / Import */}
       <Panel
         title="Saved reports"
         badge={
-          <Badge size="sm" variant="subtle" colorPalette="gray" fontFamily="mono">
+          <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
             {reports.length} available
-          </Badge>
+          </Tag>
         }
       >
-        <Text fontSize="xs" color="fg.muted">
+        <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
           Every scan and report run is archived. You can also import standalone JSON reports generated
           via the CLI to audit them in the web interface.
-        </Text>
+        </span>
 
-        <SimpleGrid columns={{ base: 1, md: 2 }} gap="3.5" alignItems="end">
-          <Box>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+            gap: "0.75rem",
+            alignItems: "end",
+          }}
+        >
+          <div>
             <PathField
               pid={project.id}
               label="Import JSON report"
               value={path}
               onChange={setPath}
             />
-            <Button
-              mt="2"
-              size="xs"
-              variant="outline"
-              borderColor="border.default"
-              disabled={!path}
-              onClick={() =>
-                void api(`/projects/${project.id}/reports/import`, { path })
-                  .then(async (r) => {
-                    await refresh()
-                    setSelected(r.id)
-                  })
-                  .catch(error)
-              }
-            >
-              Import report
-            </Button>
-          </Box>
+            <div style={{ marginTop: "0.5rem" }}>
+              <Button
+                size="sm"
+                kind="tertiary"
+                disabled={!path}
+                onClick={() =>
+                  void api(`/projects/${project.id}/reports/import`, { path })
+                    .then(async (r) => {
+                      await refresh()
+                      setSelected(r.id)
+                    })
+                    .catch(error)
+                }
+              >
+                Import report
+              </Button>
+            </div>
+          </div>
 
-          <Box>
+          <div>
             <SelectField
               label="Report"
               value={selected}
               onChange={setSelected}
               options={options}
             />
-          </Box>
-        </SimpleGrid>
+          </div>
+        </div>
       </Panel>
 
       {/* Compare Scans */}
@@ -107,7 +104,13 @@ export function Reports() {
         title="Compare Scans"
         subtitle="Diff findings between two executions"
       >
-        <SimpleGrid columns={{ base: 1, md: 2 }} gap="3.5">
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+            gap: "0.75rem",
+          }}
+        >
           <SelectField
             label="Before"
             value={before}
@@ -126,13 +129,12 @@ export function Reports() {
             }}
             options={options}
           />
-        </SimpleGrid>
+        </div>
 
-        <Flex justify="space-between" align="center" pt="1">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.25rem" }}>
           <Button
-            size="sm"
-            colorPalette="gray"
-            variant="solid"
+            size="md"
+            kind="primary"
             disabled={!before || !after || before === after}
             onClick={() =>
               void api(`/projects/${project.id}/compare?before=${before}&after=${after}`)
@@ -143,42 +145,42 @@ export function Reports() {
             Compare reports
           </Button>
           {before && after && before === after && (
-            <Text fontSize="2xs" color="orange.600">
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-support-warning)" }}>
               Please choose two distinct reports to compare.
-            </Text>
+            </span>
           )}
-        </Flex>
+        </div>
 
         {comparison && (
-          <Box pt="2">
+          <div style={{ paddingTop: "0.5rem" }}>
             {!comparison.compatible ? (
-              <Box
-                p="3"
-                bg="orange.subtle"
-                borderLeftWidth="3px"
-                borderColor="orange.500"
-                roundedRight="md"
+              <div
+                style={{
+                  padding: "0.75rem",
+                  backgroundColor: "var(--cds-layer-accent-01)",
+                  borderLeft: "3px solid var(--cds-support-warning)",
+                }}
               >
-                <Text fontSize="xs" fontWeight="semibold" color="orange.700" mb="1">
-                  Incompatible Comparison
-                </Text>
-                <Text fontSize="xs" color="fg.default" mb="2">
+                <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-support-warning)", marginBottom: "0.25rem" }}>
+                  Incompatible comparison
+                </div>
+                <div style={{ fontSize: "0.8125rem", color: "var(--cds-text-primary)", marginBottom: "0.5rem" }}>
                   These reports cannot establish which findings were resolved:
-                </Text>
-                <Stack gap="1">
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
                   {comparison.reasons?.map((r: string) => (
-                    <Text key={r} fontSize="2xs" fontFamily="mono" color="fg.muted">
+                    <span key={r} style={{ fontSize: "0.75rem", fontFamily: "var(--app-font-mono)", color: "var(--cds-text-secondary)" }}>
                       • {r}
-                    </Text>
+                    </span>
                   ))}
-                </Stack>
-              </Box>
+                </div>
+              </div>
             ) : (
-              <Box>
-                <Text fontSize="2xs" fontWeight="semibold" textTransform="uppercase" color="fg.muted" mb="2">
-                  Comparison Summary
-                </Text>
-                <SimpleGrid columns={{ base: 2, sm: 4 }} gap="2.5">
+              <div>
+                <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.5rem" }}>
+                  Comparison summary
+                </div>
+                <div className="stat-grid">
                   <StatTile
                     label="Resolved findings"
                     value={comparison.resolved?.length ?? 0}
@@ -199,22 +201,22 @@ export function Reports() {
                     value={comparison.waiver_changes?.length ?? 0}
                     status="warning"
                   />
-                </SimpleGrid>
-              </Box>
+                </div>
+              </div>
             )}
-          </Box>
+          </div>
         )}
       </Panel>
 
       {/* Comparison Sections */}
       {comparison?.compatible && (
-        <Stack gap="4">
+        <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           <Panel
             title="Resolved"
             badge={
-              <Badge size="sm" variant="subtle" colorPalette="green">
+              <Tag type="green" size="sm" style={{ margin: 0 }}>
                 {comparison.resolved.length} resolved
-              </Badge>
+              </Tag>
             }
           >
             <Findings report={{ findings: comparison.resolved }} rules={rules} />
@@ -223,9 +225,9 @@ export function Reports() {
           <Panel
             title="Persistent"
             badge={
-              <Badge size="sm" variant="subtle" colorPalette="gray">
+              <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
                 {comparison.persistent.length} persistent
-              </Badge>
+              </Tag>
             }
           >
             <Findings report={{ findings: comparison.persistent }} rules={rules} />
@@ -234,43 +236,45 @@ export function Reports() {
           <Panel
             title="New"
             badge={
-              <Badge
+              <Tag
+                type={comparison.new.length > 0 ? "red" : "cool-gray"}
                 size="sm"
-                variant="subtle"
-                colorPalette={comparison.new.length > 0 ? "red" : "gray"}
+                style={{ margin: 0 }}
               >
                 {comparison.new.length} new
-              </Badge>
+              </Tag>
             }
           >
             <Findings report={{ findings: comparison.new }} rules={rules} />
           </Panel>
 
           {comparison.waiver_changes?.length > 0 && (
-            <Panel title="Waiver Changes">
-              <Stack gap="1.5">
+            <Panel title="Waiver changes">
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
                 {comparison.waiver_changes.map((x: Data) => (
-                  <HStack
+                  <div
                     key={x.after.fingerprint}
-                    p="2"
-                    bg="bg.subtle"
-                    rounded="sm"
-                    fontSize="xs"
-                    fontFamily="mono"
-                    justify="space-between"
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      padding: "0.5rem",
+                      backgroundColor: "var(--cds-layer-accent-01)",
+                      fontSize: "0.8125rem",
+                      fontFamily: "var(--app-font-mono)",
+                    }}
                   >
-                    <Text color="fg.default">
-                      {x.after.file_path} · <Code fontSize="2xs">{x.after.rule_id}</Code>
-                    </Text>
-                    <Badge size="sm" variant="outline">
+                    <span style={{ color: "var(--cds-text-primary)" }}>
+                      {x.after.file_path} · <code style={{ fontSize: "0.75rem" }}>{x.after.rule_id}</code>
+                    </span>
+                    <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
                       {x.before.status} → {x.after.status}
-                    </Badge>
-                  </HStack>
+                    </Tag>
+                  </div>
                 ))}
-              </Stack>
+              </div>
             </Panel>
           )}
-        </Stack>
+        </div>
       )}
 
       {/* Detail Run Viewer or Empty */}
@@ -283,6 +287,6 @@ export function Reports() {
           </Empty>
         )
       )}
-    </Stack>
+    </div>
   )
 }

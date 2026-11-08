@@ -1,19 +1,16 @@
 import { useMemo, useState } from "react"
 import {
-  Badge,
-  Box,
   Button,
-  Code,
-  Drawer,
-  Flex,
-  Heading,
-  HStack,
-  Portal,
-  SimpleGrid,
-  Stack,
+  Modal,
   Table,
-  Text,
-} from "@chakra-ui/react"
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tag,
+} from "@carbon/react"
 import { type Data, pretty } from "./api"
 import { Empty, Panel, SelectField, Status, TextField } from "./ui"
 
@@ -59,22 +56,22 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
   const current = Math.min(page, pages - 1)
   const rule = rules.find((r) => r.rule_id === selected?.rule_id)
 
-  const hasActiveFilters = query || Object.values(filters).some(Boolean)
+  const hasActiveFilters = Boolean(query || Object.values(filters).some(Boolean))
 
   return (
-    <Stack gap="4">
+    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       <Panel
         title="Findings"
         badge={
-          <Badge size="sm" variant="subtle" colorPalette="gray" fontFamily="mono">
+          <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
             {filtered.length} total
-          </Badge>
+          </Tag>
         }
         actions={
           hasActiveFilters ? (
             <Button
-              size="xs"
-              variant="ghost"
+              size="sm"
+              kind="ghost"
               onClick={() => {
                 setQuery("")
                 setFilters({})
@@ -87,7 +84,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
         }
       >
         {/* Search & Filter bar */}
-        <Stack gap="3">
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
           <TextField
             label="Search findings"
             value={query}
@@ -98,7 +95,13 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
             help="Filter by rule ID, title, file path, or error message"
           />
 
-          <SimpleGrid columns={{ base: 2, sm: 3, md: 6 }} gap="2.5">
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+              gap: "0.75rem",
+            }}
+          >
             {[
               ["module", "Module"],
               ["file_path", "File"],
@@ -123,18 +126,18 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
                 ]}
               />
             ))}
-          </SimpleGrid>
-        </Stack>
+          </div>
+        </div>
 
-        <Flex justify="space-between" align="center" pt="1" pb="1">
-          <Text fontSize="xs" color="fg.muted">
-            Showing <Text as="span" fontWeight="medium" color="fg.default">{filtered.length}</Text> findings
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.25rem" }}>
+          <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
+            Showing <strong style={{ color: "var(--cds-text-primary)" }}>{filtered.length}</strong> findings
             {report.summary?.total_waived ? ` · ${report.summary.total_waived} waived` : ""}
-          </Text>
-          <Text fontSize="2xs" color="fg.muted">
+          </span>
+          <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
             Page {current + 1} of {pages}
-          </Text>
-        </Flex>
+          </span>
+        </div>
 
         {!filtered.length ? (
           <Empty title="No matching findings">
@@ -143,342 +146,247 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
               : "No issues detected in the analyzed scope."}
           </Empty>
         ) : (
-          <Table.ScrollArea
-            overflowX="auto"
-            borderWidth="1px"
-            borderColor="border.subtle"
-            rounded="md"
-            bg="bg.panel"
-          >
-            <Table.Root size="sm" striped interactive minW="700px">
-              <Table.Header bg="bg.subtle">
-                <Table.Row>
+          <TableContainer style={{ padding: 0 }}>
+            <Table size="sm" useZebraStyles>
+              <TableHead>
+                <TableRow>
                   {[
-                    ["Impact", "w-24"],
-                    ["Confidence", "w-24"],
-                    ["Location", "w-64"],
-                    ["Rule & finding", ""],
-                    ["Fix policy", "w-28"],
-                    ["", "w-16"],
-                  ].map(([t, w]) => (
-                    <Table.ColumnHeader
-                      key={t}
-                      className={w}
-                      fontSize="2xs"
-                      fontWeight="semibold"
-                      textTransform="uppercase"
-                      letterSpacing="wider"
-                      color="fg.muted"
-                      py="2"
-                      px="3"
-                      borderBottomWidth="1px"
-                      borderColor="border.subtle"
-                    >
+                    "Impact",
+                    "Confidence",
+                    "Location",
+                    "Rule & finding",
+                    "Fix policy",
+                    "",
+                  ].map((t) => (
+                    <TableHeader key={t} style={{ fontSize: "0.75rem", textTransform: "none" }}>
                       {t}
-                    </Table.ColumnHeader>
+                    </TableHeader>
                   ))}
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
+                </TableRow>
+              </TableHead>
+              <TableBody>
                 {filtered.slice(current * limit, (current + 1) * limit).map((f, i) => (
-                  <Table.Row key={(f.fingerprint || "") + i} _hover={{ bg: "bg.subtle" }}>
-                    <Table.Cell py="2" px="3" borderBottomWidth="1px" borderColor="border.subtle">
+                  <TableRow key={(f.fingerprint || "") + i}>
+                    <TableCell style={{ verticalAlign: "middle" }}>
                       <Status value={f.impact} />
-                    </Table.Cell>
-                    <Table.Cell
-                      py="2"
-                      px="3"
-                      fontSize="xs"
-                      fontFamily="mono"
-                      color="fg.muted"
-                      borderBottomWidth="1px"
-                      borderColor="border.subtle"
-                    >
+                    </TableCell>
+                    <TableCell style={{ verticalAlign: "middle", fontFamily: "var(--app-font-mono)", fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
                       {f.confidence}
-                    </Table.Cell>
-                    <Table.Cell py="2" px="3" borderBottomWidth="1px" borderColor="border.subtle">
-                      <Text fontSize="xs" fontWeight="medium" color="fg.default">
+                    </TableCell>
+                    <TableCell style={{ verticalAlign: "middle" }}>
+                      <div style={{ fontWeight: 600, fontSize: "0.8125rem", color: "var(--cds-text-primary)" }}>
                         {moduleName(f)}
-                      </Text>
-                      <Text
-                        fontFamily="mono"
-                        color="fg.muted"
-                        fontSize="2xs"
-                        wordBreak="break-all"
-                      >
+                      </div>
+                      <div style={{ fontFamily: "var(--app-font-mono)", fontSize: "0.75rem", color: "var(--cds-text-secondary)", wordBreak: "break-all" }}>
                         {f.file_path}:{f.start_line}
-                      </Text>
-                    </Table.Cell>
-                    <Table.Cell py="2" px="3" borderBottomWidth="1px" borderColor="border.subtle">
-                      <Text fontSize="xs" fontWeight="semibold" color="fg.default" mb="0.5">
+                      </div>
+                    </TableCell>
+                    <TableCell style={{ verticalAlign: "middle" }}>
+                      <div style={{ fontWeight: 600, fontSize: "0.8125rem", color: "var(--cds-text-primary)", marginBottom: "0.25rem" }}>
                         {f.title}
-                      </Text>
-                      <HStack gap="1.5">
-                        <Code fontSize="2xs" px="1.5" py="0.5" rounded="sm" bg="bg.subtle">
+                      </div>
+                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                        <code style={{ fontSize: "0.75rem", padding: "0.1rem 0.35rem", backgroundColor: "var(--cds-layer-accent-01)", borderRadius: "2px" }}>
                           {f.rule_id}
-                        </Code>
+                        </code>
                         {f.status === "waived" && (
-                          <Badge size="sm" variant="outline" colorPalette="orange" fontSize="2xs">
+                          <Tag type="warm-gray" size="sm" style={{ margin: 0 }}>
                             waived
-                          </Badge>
+                          </Tag>
                         )}
-                      </HStack>
-                    </Table.Cell>
-                    <Table.Cell py="2" px="3" borderBottomWidth="1px" borderColor="border.subtle">
-                      <Badge
+                      </div>
+                    </TableCell>
+                    <TableCell style={{ verticalAlign: "middle" }}>
+                      <Tag
+                        type={f.fix_policy === "safe_auto" ? "green" : "cool-gray"}
                         size="sm"
-                        variant={f.fix_policy === "safe_auto" ? "solid" : "subtle"}
-                        colorPalette={f.fix_policy === "safe_auto" ? "green" : "gray"}
-                        fontSize="2xs"
+                        style={{ margin: 0 }}
                       >
                         {f.fix_policy}
-                      </Badge>
-                    </Table.Cell>
-                    <Table.Cell
-                      py="2"
-                      px="3"
-                      textAlign="right"
-                      borderBottomWidth="1px"
-                      borderColor="border.subtle"
-                    >
+                      </Tag>
+                    </TableCell>
+                    <TableCell style={{ verticalAlign: "middle", textAlign: "right" }}>
                       <Button
-                        size="xs"
-                        variant="outline"
-                        borderColor="border.default"
+                        size="sm"
+                        kind="tertiary"
                         onClick={() => setSelected(f)}
                       >
                         Details
                       </Button>
-                    </Table.Cell>
-                  </Table.Row>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </Table.Body>
-            </Table.Root>
-          </Table.ScrollArea>
+              </TableBody>
+            </Table>
+          </TableContainer>
         )}
 
         {/* Pagination bar */}
-        <Flex justify="space-between" align="center" pt="2">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem" }}>
           <Button
-            size="xs"
-            variant="outline"
+            size="sm"
+            kind="ghost"
             disabled={current === 0}
             onClick={() => setPage(current - 1)}
           >
             Previous
           </Button>
-          <Text fontSize="xs" color="fg.muted">
+          <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
             Page {current + 1} of {pages}
-          </Text>
+          </span>
           <Button
-            size="xs"
-            variant="outline"
+            size="sm"
+            kind="ghost"
             disabled={current + 1 >= pages}
             onClick={() => setPage(current + 1)}
           >
             Next
           </Button>
-        </Flex>
+        </div>
       </Panel>
 
-      {/* Detail Drawer */}
-      <Drawer.Root
-        open={!!selected}
-        onOpenChange={(e) => {
-          if (!e.open) setSelected(undefined)
-        }}
+      {/* Detail Modal */}
+      <Modal
+        open={Boolean(selected)}
+        onRequestClose={() => setSelected(undefined)}
+        modalHeading={selected?.title || "Finding details"}
+        passiveModal
         size="lg"
       >
-        <Portal>
-          <Drawer.Backdrop />
-          <Drawer.Positioner>
-            <Drawer.Content bg="bg.panel" borderColor="border.default">
-              <Drawer.Header
-                borderBottomWidth="1px"
-                borderColor="border.subtle"
-                py="3.5"
-                px="4.5"
+        <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+          {/* Status strip */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.75rem",
+              padding: "0.625rem 0.875rem",
+              backgroundColor: "var(--cds-layer-accent-01)",
+              border: "1px solid var(--cds-border-subtle-01)",
+              flexWrap: "wrap",
+            }}
+          >
+            <Status value={selected?.impact || ""} />
+            <code style={{ fontSize: "0.75rem" }}>{selected?.rule_id}</code>
+            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+              Confidence: {selected?.confidence || "—"}
+            </Tag>
+            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+              Fix policy: {selected?.fix_policy || "—"}
+            </Tag>
+            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+              Scope: {selected?.scope || "runtime"}
+            </Tag>
+          </div>
+
+          {/* Location block */}
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.25rem" }}>
+              Source location
+            </div>
+            <div
+              style={{
+                padding: "0.5rem 0.75rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                border: "1px solid var(--cds-border-subtle-01)",
+                fontFamily: "var(--app-font-mono)",
+                fontSize: "0.8125rem",
+                wordBreak: "break-all",
+              }}
+            >
+              {selected?.file_path}:{selected?.start_line}
+            </div>
+          </div>
+
+          {/* Message */}
+          <div>
+            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.25rem" }}>
+              Finding description
+            </div>
+            <p style={{ margin: 0, fontSize: "0.875rem", lineHeight: 1.5, color: "var(--cds-text-primary)" }}>
+              {selected?.message}
+            </p>
+          </div>
+
+          {/* Recommended Action */}
+          <div>
+            <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
+              Recommended action
+            </h5>
+            <div
+              style={{
+                padding: "0.75rem",
+                backgroundColor: "var(--cds-layer-accent-01)",
+                borderLeft: "3px solid var(--cds-interactive-01)",
+                fontSize: "0.8125rem",
+                color: "var(--cds-text-primary)",
+              }}
+            >
+              {rule?.suggestion || selected?.suggestion || "Review code manually."}
+            </div>
+          </div>
+
+          {/* Why this rule exists */}
+          {(rule?.explanation || selected?.explanation) && (
+            <div>
+              <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
+                Why this rule exists
+              </h5>
+              <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--cds-text-secondary)", lineHeight: 1.5 }}>
+                {rule?.explanation || selected?.explanation}
+              </p>
+            </div>
+          )}
+
+          {/* Evidence */}
+          {selected?.evidence && (
+            <div>
+              <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
+                Evidence / AST match
+              </h5>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: "0.75rem",
+                  backgroundColor: "var(--cds-layer-accent-01)",
+                  border: "1px solid var(--cds-border-subtle-01)",
+                  fontFamily: "var(--app-font-mono)",
+                  fontSize: "0.75rem",
+                  whiteSpace: "pre-wrap",
+                  overflowY: "auto",
+                  maxHeight: "16rem",
+                }}
               >
-                <Stack gap="1.5">
-                  <HStack gap="2">
-                    <Status value={selected?.impact || ""} />
-                    <Code fontSize="2xs">{selected?.rule_id}</Code>
-                  </HStack>
-                  <Drawer.Title fontSize="md" fontWeight="semibold" color="fg.default">
-                    {selected?.title}
-                  </Drawer.Title>
-                </Stack>
-              </Drawer.Header>
-              <Drawer.Body py="4" px="4.5">
-                <Stack gap="4.5">
-                  {/* Badges strip */}
-                  <Flex
-                    p="2.5"
-                    bg="bg.subtle"
-                    rounded="md"
-                    borderWidth="1px"
-                    borderColor="border.subtle"
-                    gap="3"
-                    flexWrap="wrap"
-                  >
-                    <Box>
-                      <Text fontSize="2xs" color="fg.muted">
-                        Confidence
-                      </Text>
-                      <Text fontSize="xs" fontWeight="semibold" fontFamily="mono">
-                        {selected?.confidence || "—"}
-                      </Text>
-                    </Box>
-                    <Box>
-                      <Text fontSize="2xs" color="fg.muted">
-                        Fix Policy
-                      </Text>
-                      <Text fontSize="xs" fontWeight="semibold">
-                        {selected?.fix_policy || "—"}
-                      </Text>
-                    </Box>
-                    <Box>
-                      <Text fontSize="2xs" color="fg.muted">
-                        Fix Risk
-                      </Text>
-                      <Text fontSize="xs" fontWeight="semibold">
-                        {selected?.fix_risk || "—"}
-                      </Text>
-                    </Box>
-                    <Box>
-                      <Text fontSize="2xs" color="fg.muted">
-                        Scope
-                      </Text>
-                      <Text fontSize="xs" fontWeight="semibold">
-                        {selected?.scope || "runtime"}
-                      </Text>
-                    </Box>
-                  </Flex>
+                {pretty(selected.evidence)}
+              </pre>
+            </div>
+          )}
 
-                  {/* Location block */}
-                  <Box>
-                    <Text fontSize="xs" fontWeight="semibold" color="fg.muted" mb="1">
-                      Source Location
-                    </Text>
-                    <Box
-                      p="2"
-                      bg="bg.subtle"
-                      borderWidth="1px"
-                      borderColor="border.subtle"
-                      rounded="sm"
-                      fontFamily="mono"
-                      fontSize="xs"
-                      color="fg.default"
-                      wordBreak="break-all"
-                    >
-                      {selected?.file_path}:{selected?.start_line}
-                    </Box>
-                  </Box>
-
-                  {/* Message */}
-                  <Box>
-                    <Text fontSize="xs" fontWeight="semibold" color="fg.muted" mb="1">
-                      Finding Description
-                    </Text>
-                    <Text fontSize="sm" color="fg.default" lineHeight="tall">
-                      {selected?.message}
-                    </Text>
-                  </Box>
-
-                  {/* Recommended Action */}
-                  <Box>
-                    <Heading size="xs" color="fg.default" mb="1.5">
-                      Recommended Action
-                    </Heading>
-                    <Box
-                      p="3"
-                      bg="bg.subtle"
-                      borderLeftWidth="3px"
-                      borderColor="border.emphasized"
-                      roundedRight="sm"
-                    >
-                      <Text fontSize="xs" color="fg.default" lineHeight="relaxed">
-                        {rule?.suggestion || selected?.suggestion || "Review code manually."}
-                      </Text>
-                    </Box>
-                  </Box>
-
-                  {/* Why this rule exists */}
-                  {(rule?.explanation || selected?.explanation) && (
-                    <Box>
-                      <Heading size="xs" color="fg.default" mb="1.5">
-                        Why This Rule Exists
-                      </Heading>
-                      <Text fontSize="xs" color="fg.muted" lineHeight="relaxed">
-                        {rule?.explanation || selected?.explanation}
-                      </Text>
-                    </Box>
-                  )}
-
-                  {/* Evidence */}
-                  {selected?.evidence && (
-                    <Box>
-                      <Heading size="xs" color="fg.default" mb="1.5">
-                        Evidence / AST Match
-                      </Heading>
-                      <Box
-                        as="pre"
-                        p="3"
-                        bg="bg.subtle"
-                        borderWidth="1px"
-                        borderColor="border.subtle"
-                        rounded="md"
-                        fontFamily="mono"
-                        fontSize="xs"
-                        whiteSpace="pre-wrap"
-                        overflowWrap="anywhere"
-                        maxH="64"
-                        overflowY="auto"
-                      >
-                        {pretty(selected.evidence)}
-                      </Box>
-                    </Box>
-                  )}
-
-                  {/* Target context */}
-                  {selected?.target_context && (
-                    <Box>
-                      <Heading size="xs" color="fg.default" mb="1.5">
-                        Target Odoo Context
-                      </Heading>
-                      <Box
-                        as="pre"
-                        p="3"
-                        bg="bg.subtle"
-                        borderWidth="1px"
-                        borderColor="border.subtle"
-                        rounded="md"
-                        fontFamily="mono"
-                        fontSize="xs"
-                        whiteSpace="pre-wrap"
-                        maxH="48"
-                        overflowY="auto"
-                      >
-                        {pretty(selected.target_context)}
-                      </Box>
-                    </Box>
-                  )}
-                </Stack>
-              </Drawer.Body>
-              <Drawer.Footer
-                borderTopWidth="1px"
-                borderColor="border.subtle"
-                py="2.5"
-                px="4.5"
+          {/* Target context */}
+          {selected?.target_context && (
+            <div>
+              <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
+                Target Odoo context
+              </h5>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: "0.75rem",
+                  backgroundColor: "var(--cds-layer-accent-01)",
+                  border: "1px solid var(--cds-border-subtle-01)",
+                  fontFamily: "var(--app-font-mono)",
+                  fontSize: "0.75rem",
+                  whiteSpace: "pre-wrap",
+                  overflowY: "auto",
+                  maxHeight: "12rem",
+                }}
               >
-                <Button size="xs" variant="outline" onClick={() => setSelected(undefined)}>
-                  Close
-                </Button>
-              </Drawer.Footer>
-            </Drawer.Content>
-          </Drawer.Positioner>
-        </Portal>
-      </Drawer.Root>
-    </Stack>
+                {pretty(selected.target_context)}
+              </pre>
+            </div>
+          )}
+        </div>
+      </Modal>
+    </div>
   )
 }
