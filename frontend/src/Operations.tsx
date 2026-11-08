@@ -2,7 +2,6 @@ import { useEffect, useState } from "react"
 import {
   Button,
   Checkbox,
-  InlineLoading,
   Modal,
   Tag,
 } from "@carbon/react"
@@ -129,6 +128,17 @@ export function Operation({
     />
   )
 
+  const cacheFolder = (cachePath: string) => {
+    if (!cachePath) return ""
+    const normalized = String(cachePath).replaceAll("\\", "/")
+    return normalized.toLowerCase().endsWith(".json") ? normalized.slice(0, normalized.lastIndexOf("/")) || "/" : normalized
+  }
+
+  const setCacheFolder = (folder: string) => {
+    const clean = folder.replace(/[\\/]+$/, "")
+    set("cache_path", clean ? `${clean}/target-v${project.migration?.to_version || 19}-index.json` : undefined)
+  }
+
   const defaultTitles: Record<string, string> = {
     scan: "Scan your addons",
     fix: "Review and apply safe fixes",
@@ -140,7 +150,7 @@ export function Operation({
     explain: "Explain a migration rule",
   }
 
-  const advanced = command !== "explain" && command !== "report"
+  const advanced = !["explain", "report", "scan"].includes(command)
   const previewFiles = (detail?.result?.diffs ?? []).map((d: Data) => d.file_path)
   const selectedFiles = Array.isArray(options.files) ? options.files : []
   const allPreviewFilesSelected =
@@ -151,6 +161,8 @@ export function Operation({
       {/* Configuration & Trigger Card */}
       <Panel
         title={title || defaultTitles[command] || `${command} configuration`}
+        compact={command === "doctor" || command === "scan"}
+        className={`operation-card operation-card--${command}`}
         badge={
           <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
             {command}
@@ -160,13 +172,13 @@ export function Operation({
         {command === "scan" && (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
             <div
+              className="scan-options-grid"
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                gridTemplateColumns: "minmax(15rem, 22rem)",
                 gap: "0.75rem",
               }}
             >
-              {path("baseline", "Baseline file (optional)")}
               <SelectField
                 label="Fail-on threshold"
                 value={options.fail_on || "confirmed"}
@@ -177,7 +189,6 @@ export function Operation({
                   ["review", "Any review finding"],
                 ]}
               />
-              {path("output_file", "JSON output (optional)")}
             </div>
           </div>
         )}
@@ -338,11 +349,13 @@ export function Operation({
 
         {command === "index" && (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-            {path(
-              "cache_path",
-              "Index cache path (optional)",
-              "Leave empty to use the project cache location.",
-            )}
+            <PathField
+              pid={project.id}
+              label="Index cache folder (optional)"
+              value={cacheFolder(options.cache_path || "")}
+              onChange={setCacheFolder}
+              help="Choose a folder only. The cache file name is generated automatically. Leave empty to use the project cache folder."
+            />
             <Toggle
               label="Force a complete index rebuild"
               value={Boolean(options.force)}
@@ -414,6 +427,12 @@ export function Operation({
                 {path("config", "Configuration file (optional)")}
                 {command !== "index" &&
                   text("addons_paths", "Addons paths", "One path per line.", true)}
+                {command === "scan" && (
+                  <div className="operation-advanced-grid">
+                    {path("baseline", "Baseline comparison (optional)", "Compare this scan with a saved baseline.")}
+                    {path("output_file", "JSON report copy (optional)")}
+                  </div>
+                )}
                 <div
                   style={{
                     display: "grid",
@@ -452,8 +471,7 @@ export function Operation({
         )}
 
         {/* Action Row */}
-        {isRunning && <div className="operation-running" role="status"><InlineLoading description={`Running ${command}…`} status="active" /><span>The operation is running. This action will unlock when it finishes.</span></div>}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem", flexWrap: "wrap", gap: "0.75rem" }}>
+        <div className="operation-action-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem", flexWrap: "wrap", gap: "0.75rem" }}>
           <div style={{ display: "flex", gap: "0.625rem", flexWrap: "wrap", alignItems: "center" }}>
             <Button
               size="md"
@@ -461,7 +479,7 @@ export function Operation({
               disabled={isRunning}
               onClick={() => void launch()}
             >
-              {isRunning ? <><span className="operation-spinner" aria-hidden="true" />Running…</> : command === "fix" ? "Generate preview" : "Run " + command}
+              {isRunning ? <><span className="operation-spinner" aria-hidden="true" />Running</> : command === "fix" ? "Generate preview" : "Run " + command}
             </Button>
             {command === "fix" && (
               <Button
@@ -500,8 +518,8 @@ export function Operation({
       {/* Output / Result Viewer */}
       {detail ? (
         <RunView run={detail} rules={rules} />
-      ) : (
-        <Empty title={`No ${command} operations yet`}>
+      ) : command === "scan" ? null : (
+        <Empty compact={command === "scan"} title={`No ${command} operations yet`}>
           Trigger an execution above to view results and diagnostics.
         </Empty>
       )}

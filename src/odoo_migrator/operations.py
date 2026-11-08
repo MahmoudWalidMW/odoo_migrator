@@ -207,6 +207,8 @@ def execute(command: str, options: dict[str, Any]) -> dict:
         if enterprise and not enterprise.is_dir():
             enterprise = None
         cache = Path(options.get("cache_path") or ".odoo-migrator/cache/target-v19-index.json")
+        if cache.exists() and cache.is_dir():
+            cache = cache / f"target-v{cfg.migration.to_version}-index.json"
         if is_protected_reference_tree(cache.resolve()):
             raise ValueError("Cache path is inside a protected reference tree")
         index = build_target_index(community_root=community, enterprise_root=enterprise,

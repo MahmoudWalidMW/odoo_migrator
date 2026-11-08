@@ -28,7 +28,7 @@ export function findingGroup(f: Data) {
   return "low_confidence"
 }
 
-export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
+export function Findings({ report, rules, heading = "Findings" }: { report: Data; rules: Data[]; heading?: string }) {
   const [query, setQuery] = useState("")
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [page, setPage] = useState(0)
@@ -65,8 +65,8 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
       {/* 1. Header & Summary Scope */}
       <Panel
-        title="Findings"
-        subtitle={`Audit of analyzed custom code (${findings.length} total findings detected)`}
+        className="findings-panel"
+        title={heading}
         badge={
           <Tag type={blockerCount > 0 ? "red" : "cool-gray"} size="sm" style={{ margin: 0 }}>
             {blockerCount} Confirmed Blockers
@@ -88,6 +88,10 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
           ) : undefined
         }
       >
+        <div className="findings-audit-summary">
+          <strong>{findings.length}</strong>
+          <span>findings detected</span>
+        </div>
         {/* Search & Multi-Attribute Filter Bar */}
         <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
           <TextField
@@ -152,7 +156,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
           </Empty>
         ) : (
           <TableContainer style={{ padding: 0 }}>
-            <Table size="sm" useZebraStyles>
+            <Table size="sm">
               <TableHead>
                 <TableRow>
                   {[
@@ -190,10 +194,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
                       <div style={{ fontWeight: 600, fontSize: "0.8125rem", color: "var(--cds-text-primary)", marginBottom: "0.25rem" }}>
                         {f.title}
                       </div>
-                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                        <code style={{ fontSize: "0.75rem", padding: "0.1rem 0.35rem", backgroundColor: "var(--cds-layer-accent-01)", borderRadius: "2px" }}>
-                          {f.rule_id}
-                        </code>
+                      <div>
                         {f.status === "waived" && (
                           <Tag type="warm-gray" size="sm" style={{ margin: 0 }}>
                             waived

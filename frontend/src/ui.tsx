@@ -122,6 +122,7 @@ export function Panel({
   actions,
   badge,
   compact = false,
+  className,
 }: {
   title?: string
   subtitle?: string
@@ -129,9 +130,10 @@ export function Panel({
   actions?: ReactNode
   badge?: ReactNode
   compact?: boolean
+  className?: string
 }) {
   return (
-    <section className="panel-card">
+    <section className={`panel-card${className ? ` ${className}` : ""}`}>
       {title && (
         <div
           className="panel-header"
@@ -253,15 +255,17 @@ export function Empty({
   title,
   children,
   action,
+  compact = false,
 }: {
   title?: string
   children: ReactNode
   action?: ReactNode
+  compact?: boolean
 }) {
   return (
     <Tile
       style={{
-        padding: "2.5rem 1.5rem",
+        padding: compact ? "1.25rem 1.5rem" : "2.5rem 1.5rem",
         textAlign: "center",
         backgroundColor: "var(--cds-layer-01)",
         border: "1px solid var(--cds-border-subtle-01)",
@@ -376,7 +380,9 @@ export function DataTable({
             <TableRow key={index}>
               {columns.map(([key]) => (
                 <TableCell key={key} style={{ fontSize: "0.8125rem", whiteSpace: "pre-wrap" }}>
-                  {typeof row[key] === "object" ? JSON.stringify(row[key]) : String(row[key] ?? "—")}
+                  {key === "status"
+                    ? <Status value={String(row[key] ?? "—")} />
+                    : typeof row[key] === "object" ? JSON.stringify(row[key]) : String(row[key] ?? "—")}
                 </TableCell>
               ))}
             </TableRow>
@@ -412,7 +418,7 @@ export function PathField({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+    <div className="path-field" style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
       <label
         htmlFor={inputId}
         style={{
