@@ -121,7 +121,7 @@ export function Workflow() {
       />
 
       {/* 3. Stage Content Areas */}
-      {step === 0 && <Settings />}
+      {step === 0 && <Settings embedded />}
 
       {step >= 1 && step <= 6 && (
         <Operation
