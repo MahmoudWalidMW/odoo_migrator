@@ -86,6 +86,23 @@ def test_path_boundaries(client,tmp_path):
     assert client.post(base+"/runs",json={"command":"fix","options":{"safe":True}}).status_code == 400
 
 
+def test_remove_project_can_delete_config(client, tmp_path):
+    p = add_project(client, tmp_path)
+    config = Path(p["root"]) / "odoo-migrator.toml"
+    response = client.delete(f"/api/v1/projects/{p['id']}", params={"reset_config": "true"})
+    assert response.status_code == 200, response.text
+    assert response.json()["config_deleted"] is True
+    assert not config.exists()
+    assert client.get("/api/v1/projects").json() == []
+
+    recreated = client.post("/api/v1/projects", json={"name": "Sample again", "root": p["root"]})
+    assert recreated.status_code == 201, recreated.text
+    settings = client.get(f"/api/v1/projects/{recreated.json()['id']}/settings")
+    assert settings.status_code == 200
+    assert settings.json()["config"]["project"]["addons_paths"] == []
+    assert settings.json()["config"]["migration"] == {"from_version": None, "to_version": None}
+
+
 def test_restart_marks_unfinished_runs(tmp_path):
     app = create_app(tmp_path/"restart")
     run = app.state.store.put("runs",{"state":"running","project_id":"p","command":"scan","events":[]})

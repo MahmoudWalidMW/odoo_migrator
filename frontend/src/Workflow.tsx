@@ -10,8 +10,8 @@ import { Reports } from "./Reports"
 
 const titles = [
   "Configure",
-  "Doctor",
   "Target Index",
+  "Doctor",
   "Scan",
   "Review & Fix",
   "Validate",
@@ -20,8 +20,8 @@ const titles = [
 
 const descriptions = [
   "Review target Odoo versions and source addon directories.",
-  "Check local Python environment and dependency readiness.",
   "Build or verify upstream Odoo symbol definitions index.",
+  "Check local Python environment and dependency readiness.",
   "Run full static analysis across your custom addons.",
   "Inspect diffs and apply validated mechanical fixes.",
   "Verify syntax, imports, and check migration idempotence.",
@@ -29,8 +29,9 @@ const descriptions = [
 ]
 
 export function Workflow() {
-  const { project, error, refresh } = useApp()
+  const { project, error, refresh, runs } = useApp()
   const step = project.workflow?.step || 0
+  const operationRunning = runs.some((run) => run.state === "queued" || run.state === "running")
 
   async function move(next: number, skip = false) {
     try {
@@ -63,20 +64,20 @@ export function Workflow() {
             <Button
               size="sm"
               kind="ghost"
-              disabled={step === 0}
+              disabled={step === 0 || operationRunning}
               onClick={() => void move(step - 1)}
             >
               Back
             </Button>
             {step === 4 && (
-              <Button size="sm" kind="ghost" onClick={() => void move(5, true)}>
+              <Button size="sm" kind="ghost" disabled={operationRunning} onClick={() => void move(5, true)}>
                 Skip applying fixes
               </Button>
             )}
             <Button
               size="sm"
               kind="primary"
-              disabled={step === 7}
+              disabled={step === 7 || operationRunning}
               onClick={() => void move(step + 1)}
             >
               Next
@@ -99,7 +100,7 @@ export function Workflow() {
                 description={descriptions[index]}
                 complete={isPast}
                 current={isCurrent}
-                disabled={index > step}
+                disabled={index > step || operationRunning}
                 onClick={() => {
                   if (index <= step) void move(index)
                 }}
@@ -126,7 +127,7 @@ export function Workflow() {
       {step >= 1 && step <= 6 && (
         <Operation
           key={step}
-          command={["", "doctor", "index", "scan", "fix", "validate", "scan"][step]}
+          command={["", "index", "doctor", "scan", "fix", "validate", "scan"][step]}
           workflowStep={step}
           title={step === 6 ? "Final scan after review" : undefined}
         />

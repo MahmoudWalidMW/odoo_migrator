@@ -206,20 +206,36 @@ def create_app(data_dir=None, port=8765):
         return store.put("projects", p)
 
     @app.delete("/api/v1/projects/{pid}")
-    def remove_project(pid: str):
-        project(pid)
+    def remove_project(pid: str, reset_config: bool = False):
+        p = project(pid)
         if any(r["project_id"] == pid and r["state"] in ("queued", "running") for r in store.list("runs")):
             raise ValueError("Wait for pending operations before removing this project")
+        config_deleted = False
+        if reset_config:
+            path = checked_path(p, str(config_file(p)), write=True)
+            if path.exists():
+                path.unlink()
+                config_deleted = True
+            for backup in path.parent.glob(f"{path.name}.backup-*"):
+                if backup.is_file() or backup.is_symlink():
+                    backup.unlink()
+                    config_deleted = True
         store.delete("projects", pid)
-        return {"removed": True}
+        return {"removed": True, "config_deleted": config_deleted}
 
     @app.get("/api/v1/projects/{pid}/settings")
     def settings(pid: str):
         p = project(pid)
         path = config_file(p)
-        cfg = load_config(path) if path.exists() else Config()
-        return {"config": asdict(cfg), "text": path.read_text() if path.exists() else "",
-                "path": str(path), "exists": path.exists()}
+        exists = path.exists()
+        cfg = load_config(path) if exists else Config()
+        config = asdict(cfg)
+        if not exists:
+            config["project"]["addons_paths"] = []
+            config["migration"]["from_version"] = None
+            config["migration"]["to_version"] = None
+        return {"config": config, "text": path.read_text() if exists else "",
+                "path": str(path), "exists": exists}
 
     @app.put("/api/v1/projects/{pid}/settings")
     def save_settings(pid: str, body: SettingsInput):
@@ -413,7 +429,7 @@ def create_app(data_dir=None, port=8765):
         if body.workflow_step is not None:
             if body.workflow_step != workflow(p)["step"]:
                 raise ValueError("Workflow step changed")
-            expected_command = {1: "doctor", 2: "index", 3: "scan", 4: "fix", 5: "validate", 6: "scan"}
+            expected_command = {1: "index", 2: "doctor", 3: "scan", 4: "fix", 5: "validate", 6: "scan"}
             if expected_command.get(body.workflow_step) != body.command:
                 raise ValueError("Operation does not match this workflow step")
         with queue.lock:
@@ -502,12 +518,7 @@ def create_app(data_dir=None, port=8765):
                     raise ValueError("Run this step before continuing")
                 run = store.get("runs", rid)
                 if run["state"] != "completed":
-                    # Doctor's missing initial cache must not deadlock the index step.
-                    result = store.result(rid) if store.artifact(rid).exists() else {}
-                    only_cache = current == 1 and result.get("checks") and all(
-                        c["passed"] or c["name"] == "target_index_cache" for c in result["checks"])
-                    if not only_cache:
-                        raise ValueError("Resolve the operation error before continuing")
+                    raise ValueError("Resolve the operation error before continuing")
             wf["skip_fix"] = current == 4 and body.skip_fix
         if body.step < current:
             wf["runs"] = {k: v for k, v in wf["runs"].items() if int(k) < body.step}

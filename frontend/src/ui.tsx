@@ -400,9 +400,6 @@ export function PathField({
   onChange: (v: string) => void
   help?: string
 }) {
-  const [open, setOpen] = useState(false)
-  const [folder, setFolder] = useState<Data>()
-  const [error, setError] = useState("")
   const inputId = "path-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
 
   async function handleBrowse() {
@@ -410,23 +407,8 @@ export function PathField({
       const res = await api<{ path: string | null }>("/pick-folder")
       if (res && res.path) {
         onChange(res.path)
-        return
       }
     } catch {}
-    setOpen(true)
-    void browse(value)
-  }
-
-  async function browse(path: string) {
-    try {
-      const url = pid
-        ? `/projects/${pid}/browse?path=${encodeURIComponent(path)}`
-        : `/browse?path=${encodeURIComponent(path)}`
-      setFolder(await api(url))
-      setError("")
-    } catch (e) {
-      setError(String(e))
-    }
   }
 
   return (
@@ -466,98 +448,6 @@ export function PathField({
         </span>
       )}
 
-      <Modal
-        open={open}
-        onRequestClose={() => setOpen(false)}
-        modalHeading="Browse local file system"
-        primaryButtonText="Select this folder"
-        secondaryButtonText="Cancel"
-        primaryButtonDisabled={!folder}
-        onRequestSubmit={() => {
-          if (folder?.path) {
-            onChange(folder.path)
-            setOpen(false)
-          }
-        }}
-        size="md"
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-          {error && (
-            <div style={{ fontSize: "0.8125rem", color: "var(--cds-support-error)" }}>
-              {error}
-            </div>
-          )}
-          <div
-            style={{
-              padding: "0.5rem 0.75rem",
-              backgroundColor: "var(--cds-layer-accent-01)",
-              border: "1px solid var(--cds-border-subtle-01)",
-              fontFamily: "var(--app-font-mono)",
-              fontSize: "0.8125rem",
-              wordBreak: "break-all",
-            }}
-          >
-            {folder?.path || "—"}
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem" }}>
-            <Button
-              size="sm"
-              kind="ghost"
-              disabled={!folder?.parent}
-              onClick={() => void browse(folder?.parent)}
-            >
-              ↑ Parent folder
-            </Button>
-          </div>
-          <div
-            style={{
-              maxHeight: "18rem",
-              overflowY: "auto",
-              border: "1px solid var(--cds-border-subtle-01)",
-              backgroundColor: "var(--cds-layer-01)",
-              padding: "0.25rem",
-              display: "flex",
-              flexDirection: "column",
-              gap: "0.125rem",
-            }}
-          >
-            {folder?.entries?.map((entry: Data) => (
-              <button
-                key={entry.path}
-                type="button"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  width: "100%",
-                  textAlign: "left",
-                  padding: "0.375rem 0.625rem",
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  fontSize: "0.8125rem",
-                  color: "var(--cds-text-primary)",
-                  fontFamily: entry.directory ? "inherit" : "var(--app-font-mono)",
-                }}
-                className="cds--list-box__menu-item"
-                onClick={() => {
-                  if (entry.directory) void browse(entry.path)
-                  else {
-                    onChange(entry.path)
-                    setOpen(false)
-                  }
-                }}
-              >
-                <span style={{ marginRight: "0.5rem", fontSize: "0.75rem" }}>
-                  {entry.directory ? "📁" : "📄"}
-                </span>
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {entry.name}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </Modal>
     </div>
   )
 }

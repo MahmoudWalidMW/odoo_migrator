@@ -3,6 +3,7 @@ import { useTheme } from "next-themes"
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom"
 import {
   Button,
+  Checkbox,
   ComposedModal,
   ModalBody,
   ModalFooter,
@@ -32,7 +33,7 @@ import { Reports } from "./Reports"
 import { Workflow } from "./Workflow"
 import { RunView } from "./RunView"
 import { runOutcome } from "./presentation"
-import { Analytics, CheckmarkOutline, Code, Document, Flow, SettingsAdjust, Terminal } from "@carbon/icons-react"
+import { Analytics, CheckmarkOutline, Code, Document, Flow, Moon, SettingsAdjust, Sun, Terminal } from "@carbon/icons-react"
 
 type NavEntry = [string, string, ReactNode]
 type NavGroup = { group: string; items: NavEntry[] }
@@ -56,8 +57,8 @@ function ThemeToggle() {
         title={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
         onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
       >
-        <span style={{ marginRight: "0.35rem" }}>
-          {resolvedTheme === "dark" ? "☀️" : "🌙"}
+        <span style={{ marginRight: "0.35rem", color: "#000" }}>
+          {resolvedTheme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
         </span>
         <span>{resolvedTheme === "dark" ? "Light" : "Dark"}</span>
       </Button>
@@ -140,6 +141,7 @@ export default function App() {
   const [config, setConfig] = useState("odoo-migrator.toml")
   const [saving, setSaving] = useState(false)
   const [remove, setRemove] = useState(false)
+  const [resetConfig, setResetConfig] = useState(false)
   const { resolvedTheme } = useTheme()
 
   const error = useCallback((e: unknown) => setMessage(e instanceof Error ? e.message : String(e)), [])
@@ -272,110 +274,30 @@ export default function App() {
   if (!project) {
     return (
       <Theme theme={carbonTheme}>
-        <div
-          style={{
-            minHeight: "100vh",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "1.5rem",
-            position: "relative",
-          }}
-        >
-          {/* Top-right theme toggle */}
-          <div style={{ position: "absolute", top: "1.5rem", right: "1.5rem" }}>
-            <ThemeToggle />
-          </div>
-
-          <div style={{ width: "100%", maxWidth: "26rem" }}>
-            {/* Logo & Intro */}
-            <div style={{ textAlign: "center", marginBottom: "1.5rem", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
-              <div
-                style={{
-                  width: "2.5rem",
-                  height: "2.5rem",
-                  backgroundColor: "var(--cds-layer-accent-01)",
-                  border: "1px solid var(--cds-border-subtle-01)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontWeight: "bold",
-                  fontFamily: "var(--app-font-mono)",
-                }}
-              >
-                Ω
+        <div className="onboarding-page">
+          <div className="onboarding-theme"><ThemeToggle /></div>
+          <div className="onboarding-layout">
+            <section className="onboarding-intro">
+              <div className="onboarding-logo">Ω</div>
+              <span className="settings-eyebrow">Local migration workspace</span>
+              <h1>Start your Odoo migration</h1>
+              <p>Connect a local custom-addons project, confirm the migration context, then run the analysis in guided stages.</p>
+              <div className="onboarding-steps">
+                <div><span>01</span><div><strong>Choose your project folder</strong><small>Select the folder that contains your custom Odoo modules.</small></div></div>
+                <div><span>02</span><div><strong>Complete the required setup</strong><small>Confirm addons, versions, references, scan scope, and report folder.</small></div></div>
+                <div><span>03</span><div><strong>Run the migration workflow</strong><small>Build the target index, check the environment, then scan.</small></div></div>
               </div>
-              <h2 style={{ margin: 0, fontSize: "1.25rem", fontWeight: "bold" }}>
-                Odoo Migrator
-              </h2>
-              <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
-                Select or register a local Odoo addons project
-              </span>
-            </div>
-
-            {/* Card */}
-            <div
-              className="panel-card"
-              style={{
-                padding: "1.5rem",
-                display: "flex",
-                flexDirection: "column",
-                gap: "1rem",
-              }}
-            >
-              {message && (
-                <div
-                  style={{
-                    padding: "0.75rem",
-                    backgroundColor: "var(--cds-layer-accent-01)",
-                    borderLeft: "3px solid var(--cds-support-error)",
-                    fontSize: "0.8125rem",
-                    color: "var(--cds-support-error)",
-                  }}
-                >
-                  {message}
-                </div>
-              )}
-
-              {projects.length > 0 && (
-                <div style={{ paddingBottom: "0.75rem", borderBottom: "1px solid var(--cds-border-subtle-01)" }}>
-                  <label
-                    htmlFor="onboarding-project-select"
-                    style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", display: "block", marginBottom: "0.35rem" }}
-                  >
-                    Open existing project
-                  </label>
-                  <select
-                    id="onboarding-project-select"
-                    aria-label="Current project"
-                    value={pid}
-                    onChange={(e) => setPid(e.target.value)}
-                    className="cds--select-input"
-                    style={{ fontSize: "0.8125rem", height: "2.25rem" }}
-                  >
-                    <option value="" disabled>
-                      Select project
-                    </option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <Button
-                kind="primary"
-                size="md"
-                onClick={() => setNewOpen(true)}
-                style={{ width: "100%", justifyContent: "center" }}
-              >
-                Add your first project
-              </Button>
-            </div>
+            </section>
+            <section className="onboarding-card">
+              <span className="settings-eyebrow">Workspace</span>
+              <h2>{projects.length ? "Open a project" : "Add your first project"}</h2>
+              <p>{projects.length ? "Continue with a saved local project or add another one." : "You only need a local project folder to get started."}</p>
+              {message && <div className="onboarding-error">{message}</div>}
+              {projects.length > 0 && <div className="onboarding-existing"><label htmlFor="onboarding-project-select">Existing project</label><select id="onboarding-project-select" aria-label="Current project" value={pid} onChange={(e) => setPid(e.target.value)} className="cds--select-input"><option value="" disabled>Select project</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
+              <Button kind="primary" size="md" onClick={() => setNewOpen(true)} className="onboarding-primary">{projects.length ? "Add another project" : "Add local project"}</Button>
+              <span className="onboarding-hint">The next screen will guide you through each required setting.</span>
+            </section>
           </div>
-
           {addProjectDialog}
         </div>
       </Theme>
@@ -566,15 +488,19 @@ export default function App() {
         {/* Remove Project Modal */}
         <Modal
           open={remove}
-          onRequestClose={() => setRemove(false)}
+          onRequestClose={() => {
+            setRemove(false)
+            setResetConfig(false)
+          }}
           modalHeading="Remove project from workspace?"
-          primaryButtonText="Remove"
+          primaryButtonText={resetConfig ? "Remove & reset configuration" : "Remove from workspace"}
           secondaryButtonText="Cancel"
           danger
           onRequestSubmit={() =>
-            void api("/projects/" + pid, undefined, "DELETE")
+            void api("/projects/" + pid + (resetConfig ? "?reset_config=true" : ""), undefined, "DELETE")
               .then(async () => {
                 setRemove(false)
+                setResetConfig(false)
                 setPid("")
                 await refresh()
               })
@@ -582,9 +508,22 @@ export default function App() {
           }
           size="sm"
         >
-          <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
-            Your source files, repository history, and saved configuration on disk will remain untouched.
-          </span>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
+            <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
+                Removing a project only forgets it from this workspace. Your source files remain on disk.
+            </span>
+            <Checkbox
+              id="reset-project-config"
+              labelText="Also reset project configuration"
+              checked={resetConfig}
+              onChange={(event) => setResetConfig(event.target.checked)}
+            />
+            {resetConfig && (
+              <div style={{ padding: "0.75rem", backgroundColor: "var(--cds-layer-accent-01)", borderLeft: "3px solid var(--cds-support-warning)", fontSize: "0.75rem", lineHeight: 1.45 }}>
+                <strong>Configuration will be deleted.</strong> The current <code>odoo-migrator.toml</code> will be permanently removed. Re-adding this folder will start with empty project settings.
+              </div>
+            )}
+          </div>
         </Modal>
       </div>
     </Theme>
@@ -740,8 +679,8 @@ function Dashboard() {
           <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
             {[
               ["Configure", "Project paths & target Odoo version", 0],
-              ["Doctor", "Python dependencies & environment health", 1],
-              ["Target Index", "Target upstream Odoo symbol definitions", 2],
+              ["Target Index", "Target upstream Odoo symbol definitions", 1],
+              ["Doctor", "Python dependencies & environment health", 2],
               ["Scan", "Full static analysis & blocker triage", 3],
               ["Review & Fix", "Safe mechanical codemod previews & diffs", 4],
               ["Validate", "Syntax, manifest, and idempotence verify", 5],
@@ -795,8 +734,8 @@ function Dashboard() {
 
             <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
               {[
-                { name: "Python runtime & dependencies (Doctor)", run: doctorRun, cmd: "doctor" },
                 { name: "Target Odoo symbol definitions (Index)", run: indexRun, cmd: "index" },
+                { name: "Python runtime & dependencies (Doctor)", run: doctorRun, cmd: "doctor" },
                 { name: "Source syntax & import sanity (Validate)", run: validateRun, cmd: "validate" },
               ].map((item) => (
                 <div

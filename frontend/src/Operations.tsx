@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import {
   Button,
   Checkbox,
+  InlineLoading,
   Modal,
   Tag,
 } from "@carbon/react"
@@ -51,6 +52,7 @@ export function Operation({
   const relevant = runs.filter((r) => r.command === command)
   const id = selected || relevant[0]?.id
   const state = relevant.find((r) => r.id === id)?.state
+  const isRunning = busy || relevant.some((run) => run.state === "queued" || run.state === "running")
   const set = (key: string, value: unknown) => setOptions((v) => ({ ...v, [key]: value }))
 
   useEffect(() => {
@@ -450,22 +452,23 @@ export function Operation({
         )}
 
         {/* Action Row */}
+        {isRunning && <div className="operation-running" role="status"><InlineLoading description={`Running ${command}…`} status="active" /><span>The operation is running. This action will unlock when it finishes.</span></div>}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem", flexWrap: "wrap", gap: "0.75rem" }}>
           <div style={{ display: "flex", gap: "0.625rem", flexWrap: "wrap", alignItems: "center" }}>
             <Button
               size="md"
               kind="primary"
-              disabled={busy}
+              disabled={isRunning}
               onClick={() => void launch()}
             >
-              {command === "fix" ? "Generate preview" : "Run " + command}
+              {isRunning ? <><span className="operation-spinner" aria-hidden="true" />Running…</> : command === "fix" ? "Generate preview" : "Run " + command}
             </Button>
             {command === "fix" && (
               <Button
                 size="md"
                 kind="tertiary"
                 disabled={
-                  busy ||
+                  isRunning ||
                   !detail?.options?.propose ||
                   detail.state !== "completed" ||
                   detail.applied ||
@@ -510,7 +513,7 @@ export function Operation({
         modalHeading="Apply reviewed fixes"
         primaryButtonText="Apply fixes"
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={busy}
+        primaryButtonDisabled={isRunning}
         onRequestSubmit={() => {
           void launch("safe")
           set("allow_dirty", false)
