@@ -6,13 +6,13 @@ import { useApp } from "./context"
 import { PageHeader, Panel, PathField, TextField } from "./ui"
 import { Toggle } from "./Operations"
 
-type SettingsProps = { embedded?: boolean }
+type SettingsProps = { embedded?: boolean; onRemove?: () => void }
 
 function SettingsSection({ id, index, title, description, children }: { id: string; index: string; title: string; description: string; children: ReactNode }) {
   return <section id={id} className="settings-section"><div className="settings-section-heading"><span className="settings-section-index">{index}</span><div><h2>{title}</h2><p>{description}</p></div></div><div className="settings-section-body">{children}</div></section>
 }
 
-export function Settings({ embedded = false }: SettingsProps) {
+export function Settings({ embedded = false, onRemove }: SettingsProps) {
   const { project, error, refresh } = useApp()
   const [data, setData] = useState<Data>()
   const [name, setName] = useState(project.name)
@@ -51,7 +51,7 @@ export function Settings({ embedded = false }: SettingsProps) {
   }
 
   return <div className="settings-page">
-    {!embedded && <PageHeader title="Project settings" subtitle="Control the migration context, source roots, analysis scope, and output artifacts." tags={<Tag type="cool-gray" size="sm">{cfg.migration.from_version} → {cfg.migration.to_version}</Tag>} actions={<Button kind="primary" size="md" onClick={() => void save()} disabled={busy} renderIcon={Save}>{busy ? "Saving…" : "Save settings"}</Button>} />}
+    {!embedded && <PageHeader title="Project settings" subtitle="Control the migration context, source roots, analysis scope, and output artifacts." actions={<div className="settings-header-actions">{onRemove && <Button kind="danger--ghost" size="md" onClick={onRemove}>Remove project</Button>}<Button kind="primary" size="md" onClick={() => void save()} disabled={busy} renderIcon={Save}>{busy ? "Saving…" : "Save settings"}</Button></div>} />}
     <div className="settings-layout">
       <aside className="settings-index" aria-label="Settings sections">
         <div className="settings-index-title">Configuration</div>

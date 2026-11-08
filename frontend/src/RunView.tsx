@@ -114,7 +114,7 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
               size="sm"
               style={{ margin: 0 }}
             >
-              {outcome.label}
+              {run.exit_code !== undefined ? `Finished with exit code ${run.exit_code}` : outcome.label}
             </Tag>
           </div>
 

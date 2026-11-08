@@ -1,10 +1,5 @@
 import type { Run } from "./api"
 
-export function migrationLabel(project?: { migration?: { from_version: number; to_version: number } }) {
-  const migration = project?.migration
-  return migration ? `v${migration.from_version} → v${migration.to_version}` : "Version not configured"
-}
-
 export type RunOutcome = {
   label: string
   tone: "success" | "warning" | "danger" | "neutral"

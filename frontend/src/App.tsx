@@ -27,20 +27,18 @@ import { Settings } from "./Settings"
 import { Reports } from "./Reports"
 import { Workflow } from "./Workflow"
 import { RunView } from "./RunView"
-import { migrationLabel, runOutcome, toneTag } from "./presentation"
+import { runOutcome, toneTag } from "./presentation"
 import { Analytics, CheckmarkOutline, Code, Document, Flow, SettingsAdjust, Terminal } from "@carbon/icons-react"
 
 type NavEntry = [string, string, ReactNode]
 type NavGroup = { group: string; items: NavEntry[] }
 
 const navItems: NavGroup[] = [
-  { group: "Workflow", items: [["/", "Overview", <Analytics size={16} />], ["/workflow", "Migration workflow", <Flow size={16} />]] },
+  { group: "Workflow", items: [["/", "Dashboard", <Analytics size={16} />], ["/workflow", "Migration workflow", <Flow size={16} />]] },
   { group: "Analysis & remediation", items: [["/scan", "Findings", <Code size={16} />], ["/fixes", "Fixes & diffs", <CheckmarkOutline size={16} />], ["/validation", "Validation", <CheckmarkOutline size={16} />]] },
   { group: "History & audit", items: [["/reports", "Reports", <Document size={16} />], ["/baselines", "Baselines", <Document size={16} />], ["/runs", "Runs", <Terminal size={16} />]] },
   { group: "Configuration", items: [["/environment", "Environment", <SettingsAdjust size={16} />], ["/settings", "Project settings", <SettingsAdjust size={16} />]] },
 ]
-
-const allNav: NavEntry[] = navItems.flatMap((g) => g.items)
 
 function ThemeToggle() {
   const { theme, setTheme, resolvedTheme } = useTheme()
@@ -213,9 +211,6 @@ export default function App() {
   }
 
   const active = runs.find((r) => ["running", "queued"].includes(r.state))
-  const pathname = useLocation().pathname
-  const currentNav = allNav.find(([path]) => path === pathname)
-  const title = currentNav?.[1] || "Odoo Migrator"
   const carbonTheme = resolvedTheme === "dark" ? "g100" : "white"
 
   // Shared Add Project Modal Component
@@ -393,9 +388,9 @@ export default function App() {
       <div className="app-shell">
         {/* Desktop Sidebar */}
         <aside className="app-sidebar">
-          <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem", flex: 1, minHeight: 0, overflowY: "auto" }}>
             {/* Logo / Brand Header */}
-            <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", padding: "0 0.25rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", padding: "0 0.25rem", flexShrink: 0 }}>
               <div
                 style={{
                   width: "1.75rem",
@@ -416,9 +411,6 @@ export default function App() {
                 <h4 style={{ margin: 0, fontSize: "0.875rem", fontWeight: "bold" }}>
                   Odoo Migrator
                 </h4>
-                <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", fontFamily: "var(--app-font-mono)" }}>
-                  {migrationLabel(project)}
-                </span>
               </div>
             </div>
 
@@ -427,7 +419,7 @@ export default function App() {
           </div>
 
           {/* Sidebar Footer */}
-          <div style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--cds-border-subtle-01)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--cds-border-subtle-01)", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
             <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
               <span
                 style={{
@@ -504,33 +496,6 @@ export default function App() {
           {/* Page Content Container */}
           <main className="app-content">
             <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
-              {/* View Sub-Header */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "0.5rem" }}>
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                    <h2 style={{ margin: 0, fontSize: "1.25rem", fontWeight: "bold" }}>
-                      {title}
-                    </h2>
-                    <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-                      {project.name} · {migrationLabel(project)}
-                    </Tag>
-                  </div>
-                  <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", marginTop: "0.25rem" }}>
-                    {project.root}
-                  </div>
-                </div>
-
-                {title === "Project Settings" && (
-                  <Button
-                    kind="danger--ghost"
-                    size="sm"
-                    onClick={() => setRemove(true)}
-                  >
-                    Remove project
-                  </Button>
-                )}
-              </div>
-
               {/* Error Message Toast/Banner */}
               {message && (
                 <div
@@ -565,7 +530,7 @@ export default function App() {
                   <Route path="/fixes" element={<Operation command="fix" />} />
                   <Route path="/validation" element={<Operation command="validate" />} />
                   <Route path="/reports" element={<Reports />} />
-                  <Route path="/settings" element={<Settings />} />
+                  <Route path="/settings" element={<Settings onRemove={() => setRemove(true)} />} />
                   <Route path="/runs" element={<Runs />} />
                   <Route path="/baselines" element={<Baselines />} />
                   <Route path="/environment" element={<Environment />} />
@@ -713,8 +678,7 @@ function Dashboard() {
         title="Migration Overview"
         subtitle={
           <span>
-            Target transition: <strong>Odoo {migrationLabel(project)}</strong>
-            {scan && ` · Last scan: ${new Date(scan.created_at).toLocaleString()}`}
+            {scan ? `Last scan: ${new Date(scan.created_at).toLocaleString()}` : "Current project migration status"}
           </span>
         }
         tags={

@@ -339,7 +339,7 @@ export function Operation({
             {path(
               "cache_path",
               "Index cache path (optional)",
-              "Default: .odoo-migrator/cache/target-v19-index.json",
+              "Leave empty to use the project cache location.",
             )}
             <Toggle
               label="Force a complete index rebuild"
