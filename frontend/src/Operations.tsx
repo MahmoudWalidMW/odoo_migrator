@@ -150,7 +150,7 @@ export function Operation({
     explain: "Explain a migration rule",
   }
 
-  const advanced = !["explain", "report", "scan"].includes(command)
+  const advanced = !["explain", "report", "scan", "fix"].includes(command)
   const previewFiles = (detail?.result?.diffs ?? []).map((d: Data) => d.file_path)
   const selectedFiles = Array.isArray(options.files) ? options.files : []
   const allPreviewFilesSelected =
@@ -195,8 +195,16 @@ export function Operation({
 
         {command === "fix" && (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+            {!detail && (
+              <div className="fix-first-step">
+                <strong>Start here</strong>
+                <span>Generate a preview to see the safe fixes available for this project.</span>
+              </div>
+            )}
             <div
+              className="operation-workflow-note"
               style={{
+                display: "none",
                 padding: "0.75rem 1rem",
                 backgroundColor: "var(--cds-layer-accent-01)",
                 borderLeft: "3px solid var(--cds-interactive-01)",
@@ -208,11 +216,12 @@ export function Operation({
               <strong>Workflow:</strong> Select Scope → Generate Preview → Review Diffs → Apply Reviewed Preview → Validate. Only allowlisted mechanical fixes can be applied automatically. Python field states, logic overrides, and manual-policy rules require manual developer review.
             </div>
 
-            {path("target_path", "Target module or directory (optional)")}
+            {detail && path("target_path", "Target module or directory (optional)")}
 
             <div
+              className="fix-scope-fields"
               style={{
-                display: "grid",
+                display: "none",
                 gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
                 gap: "0.75rem",
               }}
@@ -299,7 +308,7 @@ export function Operation({
               </div>
             )}
 
-            <div>
+            {detail && <div>
               <Button
                 size="sm"
                 kind="ghost"
@@ -327,7 +336,7 @@ export function Operation({
                   />
                 </div>
               )}
-            </div>
+            </div>}
           </div>
         )}
 
@@ -518,7 +527,7 @@ export function Operation({
       {/* Output / Result Viewer */}
       {detail ? (
         <RunView run={detail} rules={rules} />
-      ) : command === "scan" ? null : (
+      ) : ["scan", "fix"].includes(command) ? null : (
         <Empty compact={command === "scan"} title={`No ${command} operations yet`}>
           Trigger an execution above to view results and diagnostics.
         </Empty>

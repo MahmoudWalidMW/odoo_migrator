@@ -147,6 +147,21 @@ code, pre, .mono {
 .operation-card--scan .scan-options-grid { display: block !important; width: 100%; }
 .operation-card--scan .operation-action-row { padding-top: 0; }
 .operation-card--scan .operation-action-row { align-items: flex-end !important; }
+.operation-card--fix .operation-workflow-note,
+.operation-card--fix .fix-scope-fields { display: none; }
+.operation-card--fix .fix-first-step {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.75rem;
+  padding: 0.65rem 0.75rem;
+  border-left: 3px solid var(--cds-interactive-01);
+  background: var(--cds-layer-accent-01);
+  color: var(--cds-text-secondary);
+  font-size: 0.8125rem;
+}
+.operation-card--fix .fix-first-step strong { color: var(--cds-text-primary); }
+.operation-card--fix .fix-first-step span { color: var(--cds-text-secondary); }
 .operation-card--scan .path-field .cds--text-input {
   min-height: 2.5rem;
   background: var(--cds-field-01) !important;
