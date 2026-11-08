@@ -44,14 +44,14 @@ code, pre, .mono {
 }
 
 .app-sidebar {
-  width: 15rem;
+  width: 16rem;
   flex-shrink: 0;
   background-color: var(--cds-layer-01);
   border-right: 1px solid var(--cds-border-subtle-01);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 1rem;
+  padding: 1.25rem 1rem 1rem;
 }
 
 .app-main {
@@ -75,7 +75,7 @@ code, pre, .mono {
   max-width: 82rem;
   width: 100%;
   margin: 0 auto;
-  padding: 1.25rem;
+  padding: 1.75rem 2rem 3rem;
 }
 
 @media (max-width: 768px) {
@@ -86,7 +86,7 @@ code, pre, .mono {
     display: inline-flex !important;
   }
   .app-content {
-    padding: 0.875rem 0.625rem;
+    padding: 1rem 0.75rem 2rem;
   }
   .app-header {
     padding: 0.625rem 0.875rem;
@@ -110,6 +110,7 @@ code, pre, .mono {
   background-color: var(--cds-layer-01);
   border: 1px solid var(--cds-border-subtle-01);
   margin-bottom: 0.875rem;
+  box-shadow: 0 1px 0 var(--cds-border-subtle-01);
 }
 
 .panel-header {
@@ -279,13 +280,62 @@ code, pre, .mono {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 0.45rem 0.625rem;
+  padding: 0.55rem 0.625rem;
   border-radius: 2px;
   text-decoration: none;
   font-size: 0.8125rem;
   color: var(--cds-text-secondary);
   transition: background-color 0.15s ease, color 0.15s ease;
 }
+
+.nav-link-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.shell-page-title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.shell-project-path {
+  margin-top: 0.3rem;
+  color: var(--cds-text-secondary);
+  font-family: var(--app-font-mono);
+  font-size: 0.6875rem;
+  max-width: min(62vw, 48rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.stat-tile {
+  position: relative;
+  overflow: hidden;
+}
+
+.stat-tile::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--cds-border-subtle-01);
+}
+
+.stat-tile--danger::before { background: var(--cds-support-error); }
+.stat-tile--warning::before { background: var(--cds-support-warning); }
+.stat-tile--success::before { background: var(--cds-support-success); }
+.stat-tile--info::before { background: var(--cds-support-info); }
 
 .nav-link-btn:hover {
   background-color: var(--cds-layer-hover-01);
@@ -424,6 +474,74 @@ code, pre, .mono {
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--cds-text-secondary);
+}
+
+.finding-drawer {
+  position: fixed;
+  z-index: 120;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(34rem, 92vw);
+  overflow-y: auto;
+  padding: 1.25rem 1.25rem 2rem;
+  background: var(--cds-layer-01);
+  border-left: 1px solid var(--cds-border-strong-01);
+  box-shadow: -0.75rem 0 2rem rgba(0, 0, 0, 0.18);
+  animation: finding-drawer-in 160ms ease-out;
+}
+
+.finding-drawer::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  top: 0;
+  right: min(34rem, 92vw);
+  bottom: 0;
+  left: 0;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.finding-drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--cds-border-subtle-01);
+}
+
+.finding-drawer-header h2 {
+  margin: 0.15rem 0 0;
+  max-width: 23rem;
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+.finding-drawer-kicker {
+  color: var(--cds-text-secondary);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase !important;
+}
+
+@keyframes finding-drawer-in {
+  from { transform: translateX(1rem); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .finding-drawer { animation: none; }
+}
+
+@media (max-width: 768px) {
+  .finding-drawer {
+    width: 100vw;
+    padding: 1rem 0.875rem 2rem;
+  }
+  .finding-drawer::before { display: none; }
 }
 
 .wb-stepper-container {

@@ -5,6 +5,7 @@ import { type Run, type Data, pretty } from "./api"
 import { ActionBanner, DataTable, Panel, SectionHeader, Status, StatTile } from "./ui"
 import { Findings } from "./Findings"
 import { DiffView } from "./DiffView"
+import { runOutcome } from "./presentation"
 
 function shellQuote(value: string) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
@@ -36,6 +37,7 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
   const isThresholdBlocked = run.command === "scan" && run.exit_code === 2 && Boolean(result?.report?.findings?.length)
   const isExecutionFailed = run.state === "failed" || (run.exit_code !== undefined && run.exit_code !== 0 && !isThresholdBlocked)
   const isExecutionClean = run.state === "completed" && run.exit_code === 0
+  const outcome = runOutcome(run)
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -74,7 +76,7 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
       <Panel
         title={`${run.command} execution overview`}
         subtitle={new Date(run.created_at).toLocaleString()}
-        badge={<Status value={run.state} />}
+        badge={<Status value={outcome.label} />}
         actions={
           <div style={{ display: "flex", gap: "0.5rem" }}>
             <Button size="sm" kind="tertiary" onClick={copyCommand} renderIcon={Copy}>
@@ -108,11 +110,11 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
             <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>Outcome:</span>
             <Tag
-              type={run.exit_code === 0 ? "green" : isThresholdBlocked ? "red" : run.exit_code !== undefined ? "red" : "cool-gray"}
+              type={outcome.tone === "success" ? "green" : outcome.tone === "danger" ? "red" : outcome.tone === "warning" ? "warm-gray" : "cool-gray"}
               size="sm"
               style={{ margin: 0 }}
             >
-              {isThresholdBlocked ? "Exit 2 · Blockers found" : run.exit_code !== undefined ? `Finished with exit code ${run.exit_code}` : "Running"}
+              {outcome.label}
             </Tag>
           </div>
 

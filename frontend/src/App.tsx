@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { useTheme } from "next-themes"
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom"
 import {
@@ -27,15 +27,17 @@ import { Settings } from "./Settings"
 import { Reports } from "./Reports"
 import { Workflow } from "./Workflow"
 import { RunView } from "./RunView"
+import { migrationLabel, runOutcome, toneTag } from "./presentation"
+import { Analytics, CheckmarkOutline, Code, Document, Flow, SettingsAdjust, Terminal } from "@carbon/icons-react"
 
-type NavEntry = [string, string]
+type NavEntry = [string, string, ReactNode]
 type NavGroup = { group: string; items: NavEntry[] }
 
 const navItems: NavGroup[] = [
-  { group: "Workflow", items: [["/", "Dashboard"], ["/workflow", "Guided Workflow"]] },
-  { group: "Remediation", items: [["/scan", "Scan & Findings"], ["/fixes", "Fixes & Diff"], ["/validation", "Validation"]] },
-  { group: "Audit", items: [["/reports", "Reports"], ["/baselines", "Baselines"], ["/runs", "Runs"]] },
-  { group: "Settings", items: [["/environment", "Environment"], ["/settings", "Project Settings"]] },
+  { group: "Workflow", items: [["/", "Overview", <Analytics size={16} />], ["/workflow", "Migration workflow", <Flow size={16} />]] },
+  { group: "Analysis & remediation", items: [["/scan", "Findings", <Code size={16} />], ["/fixes", "Fixes & diffs", <CheckmarkOutline size={16} />], ["/validation", "Validation", <CheckmarkOutline size={16} />]] },
+  { group: "History & audit", items: [["/reports", "Reports", <Document size={16} />], ["/baselines", "Baselines", <Document size={16} />], ["/runs", "Runs", <Terminal size={16} />]] },
+  { group: "Configuration", items: [["/environment", "Environment", <SettingsAdjust size={16} />], ["/settings", "Project settings", <SettingsAdjust size={16} />]] },
 ]
 
 const allNav: NavEntry[] = navItems.flatMap((g) => g.items)
@@ -92,7 +94,7 @@ function Navigation({ close }: { close?: () => void }) {
             {group.group}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
-            {group.items.map(([path, title]) => {
+            {group.items.map(([path, title, icon]) => {
               const active = location.pathname === path
               return (
                 <NavLink
@@ -101,7 +103,7 @@ function Navigation({ close }: { close?: () => void }) {
                   onClick={close}
                   className={`nav-link-btn ${active ? "is-active" : ""}`}
                 >
-                  <span>{title}</span>
+                  <span className="nav-link-content">{icon}{title}</span>
                   {active && (
                     <span
                       style={{
@@ -415,7 +417,7 @@ export default function App() {
                   Odoo Migrator
                 </h4>
                 <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", fontFamily: "var(--app-font-mono)" }}>
-                  {project?.migration ? `v${project.migration.from_version} → v${project.migration.to_version}` : "v16 → v19"}
+                  {migrationLabel(project)}
                 </span>
               </div>
             </div>
@@ -493,7 +495,7 @@ export default function App() {
 
               {/* Right: Active Status & Theme mode */}
               <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                {active && <Status value={active.state} />}
+                {active && <Status value={runOutcome(active).label} />}
                 <ThemeToggle />
               </div>
             </div>
@@ -510,7 +512,7 @@ export default function App() {
                       {title}
                     </h2>
                     <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-                      {project.name}
+                      {project.name} · {migrationLabel(project)}
                     </Tag>
                   </div>
                   <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", marginTop: "0.25rem" }}>
@@ -626,7 +628,7 @@ export default function App() {
 
 function Dashboard() {
   const { runs, rules, error, project } = useApp()
-  const scan = runs.find((r) => r.command === "scan" && r.state === "completed")
+  const scan = runs.find((r) => r.command === "scan" && ["completed", "failed"].includes(r.state))
   const doctorRun = runs.find((r) => r.command === "doctor")
   const indexRun = runs.find((r) => r.command === "index")
   const fixRun = runs.find((r) => r.command === "fix")
@@ -711,18 +713,14 @@ function Dashboard() {
         title="Migration Overview"
         subtitle={
           <span>
-            Target Transition: <strong>Odoo {project.migration ? `v${project.migration.from_version} → v${project.migration.to_version}` : "v16 → v19"}</strong>
+            Target transition: <strong>Odoo {migrationLabel(project)}</strong>
             {scan && ` · Last scan: ${new Date(scan.created_at).toLocaleString()}`}
           </span>
         }
         tags={
           <>
-            <Tag type={confirmedBlockers && confirmedBlockers > 0 ? "red" : scan ? "green" : "cool-gray"} size="sm">
-              {confirmedBlockers && confirmedBlockers > 0
-                ? "Migration Blocked"
-                : scan
-                ? "Scan Passed (No Blockers)"
-                : "Not Scanned"}
+            <Tag type={scan ? toneTag(runOutcome(scan).tone) : "cool-gray"} size="sm">
+              {scan ? runOutcome(scan).label : "Not scanned"}
             </Tag>
             <Tag type="cool-gray" size="sm">
               Coverage: {data?.target_index_coverage || "Symbol index active"}
@@ -906,7 +904,7 @@ function Dashboard() {
 
       {/* 5. Secondary Activity: Recent Operations History */}
       <Panel
-        title="Recent Operations History"
+        title="Recent operations"
         subtitle="Audit log of background CLI invocations for this project"
         actions={
           <Link to="/runs" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
@@ -973,7 +971,7 @@ function RunList({
                 {new Date(r.created_at).toLocaleString()}
               </TableCell>
               <TableCell style={{ verticalAlign: "middle" }}>
-                <Status value={r.state} />
+                <Status value={runOutcome(r).label} />
               </TableCell>
               <TableCell style={{ verticalAlign: "middle", fontSize: "0.75rem", fontFamily: "var(--app-font-mono)", color: "var(--cds-text-secondary)" }}>
                 {r.exit_code !== undefined ? `exit ${r.exit_code}` : "—"}

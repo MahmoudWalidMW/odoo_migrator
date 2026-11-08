@@ -202,7 +202,7 @@ export function StatTile({
 
   return (
     <div
-      className={`stat-tile ${onClick ? "is-clickable" : ""}`}
+      className={`stat-tile stat-tile--${status} ${onClick ? "is-clickable" : ""}`}
       onClick={onClick}
       role={onClick ? "button" : undefined}
       tabIndex={onClick ? 0 : undefined}
@@ -228,9 +228,9 @@ export function StatTile({
 
 export function Status({ value }: { value: string }) {
   const normalized = value.toLowerCase()
-  const isSuccess = ["completed", "applied", "passed", "pass", "clean"].includes(normalized)
-  const isDanger = ["failed", "fail", "error", "blocker", "interrupted"].includes(normalized)
-  const isWarning = ["queued", "running", "manual", "waived", "stale"].includes(normalized)
+  const isSuccess = ["completed", "finished", "applied", "passed", "pass", "clean", "ready"].includes(normalized)
+  const isDanger = ["failed", "fail", "error", "blocker", "blocked", "interrupted", "finished · blockers found", "execution failed"].includes(normalized)
+  const isWarning = ["queued", "running", "manual", "waived", "stale", "warning", "not run"].includes(normalized)
 
   const tagType = isSuccess
     ? "green"

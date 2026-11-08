@@ -4,7 +4,6 @@ import {
   AccordionItem,
   Button,
   CodeSnippet,
-  Modal,
   Table,
   TableBody,
   TableCell,
@@ -251,14 +250,15 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
         </div>
       </Panel>
 
-      {/* 2. Focused Investigation Modal with Progressive Disclosure for Technical Evidence */}
-      <Modal
-        open={Boolean(selected)}
-        onRequestClose={() => setSelected(undefined)}
-        modalHeading={selected?.title || "Finding details"}
-        passiveModal
-        size="lg"
-      >
+      {/* 2. Context-preserving investigation drawer with progressive disclosure */}
+      {selected && <aside className="finding-drawer" aria-label="Finding details">
+        <div className="finding-drawer-header">
+          <div>
+            <div className="finding-drawer-kicker">Investigation</div>
+            <h2>{selected.title || "Finding details"}</h2>
+          </div>
+          <Button size="sm" kind="ghost" onClick={() => setSelected(undefined)} aria-label="Close finding details">Close</Button>
+        </div>
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           {/* Status strip */}
           <div
@@ -361,7 +361,7 @@ export function Findings({ report, rules }: { report: Data; rules: Data[] }) {
             </Accordion>
           )}
         </div>
-      </Modal>
+      </aside>}
     </div>
   )
 }

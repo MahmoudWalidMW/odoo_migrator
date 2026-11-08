@@ -606,28 +606,66 @@ def _eval_removed_core_field(
     target_index: TargetSourceIndex | None,
     context: dict[str, Any],
 ) -> RuleEvaluationResult:
-    if observation.kind not in ("ATTRIBUTE_ACCESS", "FIELD"):
+    if observation.kind not in ("ATTRIBUTE_ACCESS", "FIELD", "FIELD_PATH_ACCESS"):
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a field access or declaration.")
     data = observation.data or {}
     model = (observation.context or {}).get("model_name")
     name = data.get("attribute") or data.get("key") or data.get("name")
-    remediation = REMOVED_CORE_FIELDS.get((model, name))
+    resolved_owner = model
+    # For expressions such as ``self.order_id.analytic_account_id`` the
+    # scanner's class model is sale.order.line, while the removed field is on
+    # the related sale.order record. Resolve the relation before checking the
+    # removed-core-field map.
+    remediation = None
+    if target_index is not None and model and observation.kind == "ATTRIBUTE_ACCESS":
+        base = str(data.get("base") or "")
+        base_parts = [part for part in base.split(".") if part and part != "self"]
+        if base_parts:
+            resolution = target_index.resolve_field_path(model, ".".join(base_parts))
+            if resolution.status == "resolved" and resolution.resolved_models:
+                resolved_owner = resolution.resolved_models[-1]
+                base_exists, _, base_defs = target_index.model_has_field(resolved_owner, base_parts[-1])
+                base_comodels = {item.comodel for item in base_defs if item.comodel}
+                if base_exists and len(base_comodels) == 1:
+                    resolved_owner = next(iter(base_comodels))
+                remediation = REMOVED_CORE_FIELDS.get((resolved_owner, name))
+    if target_index is not None and model and observation.kind == "FIELD_PATH_ACCESS":
+        path_parts = [part for part in str(data.get("path") or "").split(".") if part]
+        for index, part in enumerate(path_parts):
+            owner = model
+            if index:
+                prefix = ".".join(path_parts[:index])
+                resolution = target_index.resolve_field_path(model, prefix)
+                if resolution.status != "resolved" or not resolution.resolved_models:
+                    continue
+                owner = resolution.resolved_models[-1]
+                base_exists, _, base_defs = target_index.model_has_field(owner, path_parts[index - 1])
+                base_comodels = {item.comodel for item in base_defs if item.comodel}
+                if base_exists and len(base_comodels) == 1:
+                    owner = next(iter(base_comodels))
+            candidate = REMOVED_CORE_FIELDS.get((owner, part))
+            if candidate:
+                resolved_owner, name, remediation = owner, part, candidate
+                break
+    if remediation is None:
+        remediation = REMOVED_CORE_FIELDS.get((model, name))
+        resolved_owner = model
     if not remediation:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a known removed core field.")
     if target_index is None or target_index.check_model_coverage().value != "complete_for_query":
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target coverage is incomplete; removed-field absence is unknown.")
-    exists, certainty, _ = target_index.model_has_field(model, name)
+    exists, certainty, _ = target_index.model_has_field(resolved_owner, name)
     if exists or certainty is InheritanceCertainty.UNKNOWN:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target field is present or unresolved.")
     return RuleEvaluationResult(
         state=EvaluationState.MATCH,
-        reason=f"{model}.{name} is a removed or replaced Odoo 19 core field.",
-        target_context={"model": model, "field": name, "remediation": remediation, "classification": "removed_core_field"},
+        reason=f"{resolved_owner}.{name} is a removed or replaced Odoo 19 core field.",
+        target_context={"model": resolved_owner, "field": name, "remediation": remediation, "classification": "removed_core_field"},
         evidence=(EvidenceResolution(
             state=EvidenceState.SATISFIED,
             requirement=EvidenceRequirement.SOURCE_OBSERVATION,
             reason="A known removed core field is referenced on a proven model.",
-            details={"model": model, "field": name, "remediation": remediation},
+            details={"model": resolved_owner, "field": name, "remediation": remediation},
         ),),
     )
 
@@ -3100,7 +3138,7 @@ PY19_REMOVED_CORE_FIELD = RuleDefinition(
     title="Known Odoo 19 core field was removed or replaced",
     explanation="A custom addon references a core field known to be removed or semantically replaced in Odoo 19.",
     suggestion="Review the target model and migrate the business behavior manually; no automatic field deletion is attempted.",
-    observation_kinds=("ATTRIBUTE_ACCESS", "FIELD"),
+    observation_kinds=("ATTRIBUTE_ACCESS", "FIELD", "FIELD_PATH_ACCESS"),
     packs=("common", "target_19", "18_to_19"),
     from_min=16,
     from_max=18,

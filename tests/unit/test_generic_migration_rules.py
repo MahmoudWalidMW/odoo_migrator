@@ -7,6 +7,7 @@ from odoo_migrator.target_index.builder import TargetSourceIndex
 from odoo_migrator.target_index.models import (
     SourceOrigin,
     TargetIndexData,
+    TargetIndexMetadata,
     TargetFieldInfo,
     TargetLocation,
     TargetMethodInfo,
@@ -143,6 +144,41 @@ def test_direct_core_field_path_uses_target_comodel_resolution():
         target_version=19,
     )
     assert any(item.rule_id == "PY19-DIRECT-RENAMED-FIELD-001" for item in findings)
+
+
+def test_removed_core_field_detects_related_sale_order_access():
+    """Detect sale.order.analytic_account_id through sale.order.line.order_id."""
+    location = TargetLocation(SourceOrigin.COMMUNITY, "sale", "sale/models/sale_order.py", 10)
+    target_index = TargetSourceIndex(TargetIndexData(
+        metadata=TargetIndexMetadata(is_complete_target=True, core_models_indexed=True),
+        models={
+            "sale.order.line": [TargetModelInfo("sale.order.line", "SaleOrderLine", location=location)],
+            "sale.order": [TargetModelInfo("sale.order", "SaleOrder", location=location)],
+        },
+        fields={
+            "sale.order.line": {
+                "order_id": [TargetFieldInfo("order_id", "many2one", "sale.order.line", "SaleOrderLine", location, comodel="sale.order")],
+            },
+            "sale.order": {},
+        },
+    ))
+    source = (
+        'from odoo import models\n'
+        'class SaleLine(models.Model):\n'
+        '    _inherit = "sale.order.line"\n'
+        '    def _compute_x(self):\n'
+        '        if self.order_id.analytic_account_id:\n'
+        '            return True\n'
+    )
+    findings = _engine().evaluate(
+        PythonScanner.scan_text(source, "custom_mod", "sales.py"),
+        target_index=target_index,
+        source_version=16,
+        target_version=19,
+    )
+    matching = [item for item in findings if item.rule_id == "PY19-REMOVED-CORE-FIELD-001"]
+    assert matching
+    assert matching[0].target_context["model"] == "sale.order"
 
 
 def test_sql_schema_reference_is_manual_and_detects_dynamic_sql():
