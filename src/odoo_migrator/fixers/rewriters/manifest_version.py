@@ -183,6 +183,81 @@ def generate_manifest_version_patch(
     )
 
 
+def generate_manifest_comodel_dependency_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Add the provider module reported by MAN19-DEP-COMODEL to manifest depends."""
+    dependency = finding.target_context.get("dependency")
+    if not isinstance(dependency, str) or not dependency:
+        for evidence in finding.evidence:
+            dependency = (evidence.metadata or {}).get("dependency")
+            if isinstance(dependency, str) and dependency:
+                break
+    if not isinstance(dependency, str) or not dependency:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Missing provider dependency in finding evidence.", finding_id=finding.id)
+    try:
+        tree = ast.parse(original_text)
+        manifest = ast.literal_eval(original_text)
+    except Exception as exc:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_UNSAFE,
+                         f"Manifest cannot be parsed as a Python literal: {exc}", finding_id=finding.id)
+    if not isinstance(manifest, dict):
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_UNSAFE,
+                         "Manifest root is not a dictionary.", finding_id=finding.id)
+    dict_node = next((n.value for n in tree.body if isinstance(n, ast.Expr) and isinstance(n.value, ast.Dict)), None)
+    if dict_node is None:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Could not locate manifest dictionary.", finding_id=finding.id)
+    deps_node = None
+    deps_value = manifest.get("depends", [])
+    for key_node, value_node in zip(dict_node.keys, dict_node.values):
+        if isinstance(key_node, ast.Constant) and key_node.value == "depends":
+            deps_node = value_node
+            break
+    if deps_node is None or not isinstance(deps_node, (ast.List, ast.Tuple, ast.Set)):
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Manifest depends is not a literal list/tuple/set.", finding_id=finding.id)
+    if dependency in deps_value:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_ALREADY_FIXED,
+                         f"Dependency '{dependency}' is already declared.", finding_id=finding.id)
+    if deps_node.end_lineno is None or deps_node.end_col_offset is None:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Manifest depends node lacks exact source coordinates.", finding_id=finding.id)
+    lines = original_text.splitlines(keepends=True)
+    close = _ast_pos_to_char_offset(lines, deps_node.end_lineno, deps_node.end_col_offset) - 1
+    raw = original_text[_ast_pos_to_char_offset(lines, deps_node.lineno, deps_node.col_offset):close + 1]
+    quote = '"' if '"' in raw and "'" not in raw else "'"
+    literal = f"{quote}{dependency}{quote}"
+    if len(raw.splitlines()) == 1:
+        replacement = f", {literal}" if raw.strip() not in ("[]", "()", "set()") else literal
+        edit_start = close
+        edit_end = close
+    else:
+        indent = re.match(r"\s*", lines[deps_node.end_lineno - 1]).group(0)
+        # The closing bracket may follow a final item without a comma (often
+        # because the manifest has a comment on the next line).  Add the
+        # separator explicitly; adjacent string literals would otherwise be
+        # concatenated by Python and the dependency would remain undeclared.
+        body = raw[:-1].rstrip()
+        separator = "" if body.endswith(",") else ","
+        replacement = f"{separator}\n{indent}{literal},"
+        edit_start = close
+        edit_end = close
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(SourceEdit(edit_start, edit_end, replacement, f"Add '{dependency}' to manifest depends"),),
+        expected_postconditions=("manifest_declares_provider_dependency",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
 def generate_manifest_dep_remap_patch(
     finding: Finding,
     rule: RuleDefinition,

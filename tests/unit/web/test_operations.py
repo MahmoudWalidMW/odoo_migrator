@@ -89,6 +89,28 @@ def test_stale_preview_is_rejected(project, tmp_path):
     assert path.read_bytes() == before
 
 
+def test_apply_can_narrow_reviewed_preview_file_selection(project, tmp_path):
+    root, addon, options = project
+    store = Store(tmp_path / "data")
+    preview_options = {**options, "propose": True}
+    preview = store.put("runs", {
+        "project_id": "p", "cwd": str(root), "command": "fix",
+        "state": "completed", "options": preview_options,
+    })
+    preview_result = perform(store, preview)
+    store.save_result(preview["id"], preview_result)
+    selected_path = str(addon / "views.xml")
+    apply_run = {**preview, "preview_id": preview["id"], "options": {
+        **options, "safe": True, "allow_dirty": True, "files": [selected_path],
+    }}
+
+    result = perform(store, apply_run)
+
+    assert result["accounting"]["files_modified_count"] == 1
+    assert (addon / "views.xml").read_text() == preview_result["diffs"][0]["after"]
+    assert (addon / "models.py").read_text().count("states=") == 1
+
+
 def test_comparison_distinguishes_waivers_and_scope():
     common = {"migration": {"from":16,"to":19}, "config_fingerprint":"cfg",
               "rule_set_fingerprint":"rules", "target_index_fingerprint":"target"}

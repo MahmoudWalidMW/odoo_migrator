@@ -1325,6 +1325,31 @@ def _eval_xml_uom_category_field(
 
 
 KNOWN_COMODEL_MODULE_MAP: dict[str, str] = {
+    "account.tax": "account",
+    "ir.attachment": "base",
+    "res.company": "base",
+    "res.partner": "base",
+    "res.users": "base",
+    "res.currency": "base",
+    "product.category": "product",
+    "product.attribute": "product",
+    "stock.picking.type": "stock",
+    "stock.picking": "stock",
+    "stock.move": "stock",
+    "stock.location": "stock",
+    "stock.lot": "stock",
+    "stock.quant": "stock",
+    "stock.warehouse.orderpoint": "stock",
+    "stock.reference": "mrp",
+    "purchase.order": "purchase",
+    "purchase.order.line": "purchase",
+    "sale.order": "sale",
+    "sale.order.line": "sale",
+    "project.project": "project",
+    "hr.payslip": "hr_payroll",
+    "uom.uom": "uom",
+    "product.product": "product",
+    "product.template": "product",
     "pos.config": "point_of_sale",
     "pos.order": "point_of_sale",
     "pos.session": "point_of_sale",
@@ -1392,6 +1417,13 @@ def _eval_manifest_comodel_depend(
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a MANIFEST_DEPENDS observation.")
     data = observation.data or {}
     declared_deps = set(data.get("value") or [])
+    # A manifest dependency brings its own dependency closure into the
+    # registry.  Compare providers against that closure; requiring every
+    # transitive module directly is both noisy and incorrect.
+    visible_deps = set(declared_deps)
+    if target_index is not None:
+        for dependency in declared_deps:
+            visible_deps.update(target_index.module_dependency_closure(dependency))
 
     module_comodels = context.get("module_comodels", {}).get(observation.module, set())
     missing_deps: dict[str, list[str]] = {}
@@ -1399,15 +1431,22 @@ def _eval_manifest_comodel_depend(
     for comodel in sorted(module_comodels):
         required_modules: set[str] = set()
         if comodel in KNOWN_COMODEL_MODULE_MAP:
-            required_modules.add(KNOWN_COMODEL_MODULE_MAP[comodel])
+            provider = KNOWN_COMODEL_MODULE_MAP[comodel]
+            if provider not in visible_deps:
+                required_modules.add(provider)
         elif target_index is not None and target_index.has_model(comodel):
-            providers = {item.location.module for item in target_index.model_providers(comodel) if item.location.module}
-            visible = providers & declared_deps
+            # The target index contains the base model plus every addon that
+            # extends it.  Only the canonical/base provider belongs in
+            # ``depends``; adding every extension module creates a huge and
+            # incorrect manifest dependency list.
+            provider_defs = [item for item in target_index.model_providers(comodel) if item.location.module]
+            providers = {provider_defs[0].location.module} if provider_defs else set()
+            visible = providers & visible_deps
             if not visible:
                 required_modules.update(providers)
                 provider_evidence[comodel] = sorted(providers)
         for required_mod in sorted(required_modules):
-            if required_mod not in declared_deps and required_mod != observation.module:
+            if required_mod not in visible_deps and required_mod != observation.module:
                 missing_deps.setdefault(required_mod, []).append(comodel)
 
     if not missing_deps:
@@ -2744,7 +2783,7 @@ PY19_FIELD_UNKNOWN_COMODEL = RuleDefinition(
         "During database restore or registry loading, Odoo fails with "
         "'Field ... with unknown comodel_name'."
     ),
-    suggestion="Verify whether the required module should be added to __manifest__.py 'depends', or if the custom field/model is deprecated and should be refactored or removed.",
+    suggestion="Review the provider module and manifest dependency before changing the field integration.",
     observation_kinds=("FIELD",),
     packs=("common", "target_19", "18_to_19"),
     from_min=16,
@@ -2771,7 +2810,7 @@ MAN19_DEP_COMODEL_MISSING = RuleDefinition(
         "the providing module ('point_of_sale') from 'depends' in that module's __manifest__.py. "
         "This causes server crashes during registry setup ('Field ... with unknown comodel_name')."
     ),
-    suggestion="Review whether the provider module is required at runtime, then add it to 'depends' only if the integration is intentional.",
+    suggestion="Add the provider module to the manifest 'depends' list.",
     observation_kinds=("MANIFEST_DEPENDS",),
     packs=("common", "target_19", "18_to_19"),
     from_min=16,
@@ -2781,8 +2820,8 @@ MAN19_DEP_COMODEL_MISSING = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="manifest_comodel_depend",
     lifecycle=RuleLifecycle.PROMOTED,

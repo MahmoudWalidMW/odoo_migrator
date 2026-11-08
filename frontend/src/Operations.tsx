@@ -147,6 +147,10 @@ export function Operation({
   }
 
   const advanced = command !== "explain" && command !== "report"
+  const previewFiles = (detail?.result?.diffs ?? []).map((d: Data) => d.file_path)
+  const selectedFiles = Array.isArray(options.files) ? options.files : []
+  const allPreviewFilesSelected =
+    previewFiles.length > 0 && previewFiles.every((filePath: string) => selectedFiles.includes(filePath))
 
   return (
     <Stack gap="4">
@@ -218,9 +222,18 @@ export function Operation({
                 borderColor="border.subtle"
                 rounded="md"
               >
-                <Text fontSize="xs" fontWeight="semibold" color="fg.default" mb="2">
-                  Quick selection from current preview
-                </Text>
+                <Flex align="center" justify="space-between" gap="3" mb="2">
+                  <Text fontSize="xs" fontWeight="semibold" color="fg.default">
+                    Quick selection from current preview
+                  </Text>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => set("files", allPreviewFilesSelected ? [] : previewFiles)}
+                  >
+                    {allPreviewFilesSelected ? "Clear all" : "Select all"}
+                  </Button>
+                </Flex>
                 <Stack gap="2">
                   {detail?.result?.diffs?.map((d: Data) => (
                     <Toggle

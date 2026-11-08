@@ -396,8 +396,15 @@ def create_app(data_dir=None, port=8765):
             if preview["project_id"] != pid or preview["command"] != "fix" or not preview["options"].get("propose") or preview["state"] != "completed":
                 raise ValueError("Select a completed preview from this project")
             for key in ("files", "rules", "target_path", "config", "addons_paths", "community_path", "enterprise_path", "from_version", "to_version"):
+                if key == "files":
+                    continue
                 if options.get(key) != preview["options"].get(key):
                     raise ValueError("Selection changed. Generate a new preview before applying.")
+            preview_result = store.result(preview["id"])
+            preview_paths = {item["file_path"] for item in preview_result.get("diffs", [])}
+            selected_paths = set(options.get("files") or [])
+            if selected_paths and not selected_paths.issubset(preview_paths):
+                raise ValueError("Selected files must come from the reviewed preview.")
             if preview.get("applied"):
                 raise ValueError("This preview was already submitted. Generate a new preview.")
         if body.workflow_step is not None:

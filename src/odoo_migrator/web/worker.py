@@ -43,7 +43,12 @@ def perform(store, run):
                 raise ValueError("Source changed since preview. Generate a new preview.")
         # Re-simulate and compare complete candidates before any mutation.
         fresh = execute("fix", {**options, "safe": False, "propose": True})
-        if fresh["diffs"] != expected["diffs"]:
+        selected_paths = set(options.get("files") or [])
+        expected_diffs = [
+            item for item in expected["diffs"]
+            if not selected_paths or item["file_path"] in selected_paths
+        ]
+        if fresh["diffs"] != expected_diffs:
             raise ValueError("Fix candidates changed. Generate a new preview.")
     result = execute(run["command"], options)
     if run["command"] == "fix" and options.get("propose"):

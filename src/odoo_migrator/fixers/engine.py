@@ -27,6 +27,7 @@ from .models import (
 from .registry import FixerRegistry
 from .rewriters.manifest_version import (
     generate_manifest_dep_remap_patch,
+    generate_manifest_comodel_dependency_patch,
     generate_manifest_version_patch,
 )
 from .rewriters.py_simple_rewriters import (
@@ -96,6 +97,7 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-KANBAN-BOX-001", generate_xml_kanban_box_patch)
     registry.register("PY19-ORM-SQL-CONSTRAINTS-001", generate_py_sql_constraints_patch)
     registry.register("MAN19-DEP-MISSING-001", generate_manifest_dep_remap_patch)
+    registry.register("MAN19-DEP-COMODEL-001", generate_manifest_comodel_dependency_patch)
     registry.register("XML19-VIEW-XPATH-BROKEN-001", generate_xml_xpath_remap_patch)
     registry.register("XML19-VIEW-INHERIT-MISSING-001", generate_xml_view_inherit_remap_patch)
     registry.register("PY17-ORM-NAME-GET-001", generate_py_name_get_patch)
@@ -422,6 +424,15 @@ class FixEngine:
     ) -> bool:
         """Rescan candidate text to ensure the target finding is resolved and no parse errors arose."""
         try:
+            if finding.rule_id == "MAN19-DEP-COMODEL-001":
+                # This rule depends on project-wide comodel context, which is
+                # intentionally unavailable to the single-file rescan.  The
+                # deterministic proof for this fixer is the manifest value
+                # itself: the reported provider must now be declared.
+                dependency = finding.target_context.get("dependency")
+                manifest = ast.literal_eval(candidate_text)
+                if isinstance(dependency, str) and isinstance(manifest, dict):
+                    return dependency in (manifest.get("depends") or [])
             new_findings = self._scan_findings_for_text(finding, candidate_text)
             if original_content is not None and (
                 original_content.count("\n") != candidate_text.count("\n")
