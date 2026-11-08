@@ -3,6 +3,10 @@ import { useTheme } from "next-themes"
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom"
 import {
   Button,
+  ComposedModal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
   Modal,
   Tab,
   Table,
@@ -27,7 +31,7 @@ import { Settings } from "./Settings"
 import { Reports } from "./Reports"
 import { Workflow } from "./Workflow"
 import { RunView } from "./RunView"
-import { runOutcome, toneTag } from "./presentation"
+import { runOutcome } from "./presentation"
 import { Analytics, CheckmarkOutline, Code, Document, Flow, SettingsAdjust, Terminal } from "@carbon/icons-react"
 
 type NavEntry = [string, string, ReactNode]
@@ -215,44 +219,40 @@ export default function App() {
 
   // Shared Add Project Modal Component
   const addProjectDialog = (
-    <Modal
+    <ComposedModal
       open={newOpen}
-      onRequestClose={() => setNewOpen(false)}
-      modalHeading="Add local project"
-      primaryButtonText="Add project"
-      secondaryButtonText="Cancel"
-      primaryButtonDisabled={!name.trim() || !root.trim() || saving}
-      onRequestSubmit={() => void addProject()}
-      size="md"
+      onClose={() => setNewOpen(false)}
+      className="project-modal"
+      size="sm"
+      selectorPrimaryFocus="#field-project-name"
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
-        <TextField label="Project name" value={name} onChange={setName} />
-        <PathField
-          label="Project folder"
-          value={root}
-          onChange={(val) => {
-            setRoot(val)
-            if (!name && val) {
-              const clean = val.replace(/[/\\]+$/, "")
-              const parts = clean.split(/[/\\]/)
-              setName(parts[parts.length - 1] || "")
-            }
-          }}
-          help="Select your Odoo custom addons directory."
-        />
-        <TextField
-          label="Configuration file"
-          value={config}
-          onChange={setConfig}
-          help="Path relative to the project folder."
-        />
-        {message && (
-          <div style={{ fontSize: "0.8125rem", color: "var(--cds-support-error)" }}>
-            {message}
-          </div>
-        )}
-      </div>
-    </Modal>
+      <ModalHeader title="Add local project" label="Workspace setup" buttonOnClick={() => setNewOpen(false)} />
+      <ModalBody>
+        <div className="project-modal-intro">Connect a local Odoo addons folder to start a migration workspace.</div>
+        <div className="project-modal-fields">
+          <TextField label="Project name" value={name} onChange={setName} />
+          <PathField
+            label="Project folder"
+            value={root}
+            onChange={(val) => {
+              setRoot(val)
+              if (!name && val) {
+                const clean = val.replace(/[/\\]+$/, "")
+                const parts = clean.split(/[/\\]/)
+                setName(parts[parts.length - 1] || "")
+              }
+            }}
+            help="Choose the local folder that contains your custom addons."
+          />
+          <TextField label="Configuration file" value={config} onChange={setConfig} help="Path relative to the project folder." />
+          {message && <div className="project-modal-error">{message}</div>}
+        </div>
+      </ModalBody>
+      <ModalFooter>
+        <Button kind="secondary" onClick={() => setNewOpen(false)}>Cancel</Button>
+        <Button kind="primary" disabled={!name.trim() || !root.trim() || saving} onClick={() => void addProject()}>{saving ? "Adding…" : "Add project"}</Button>
+      </ModalFooter>
+    </ComposedModal>
   )
 
   // 1. Initial daemon connecting state
@@ -631,11 +631,11 @@ function Dashboard() {
 
   if (!scan) {
     nextAction = {
-      title: "Initial migration scan required",
-      desc: "No scan has been completed yet. Run your first analysis to evaluate breaking changes and blocker count.",
-      label: "Run initial scan",
+      title: "Start with a project scan",
+      desc: "Run the analyzer to create your first findings report. You can review the results before making any changes.",
+      label: "Start scan",
       link: "/scan",
-      kind: "warning",
+      kind: "info",
     }
   } else if (confirmedBlockers && confirmedBlockers > 0) {
     nextAction = {
@@ -676,31 +676,6 @@ function Dashboard() {
       {/* 1. Page Header with Project Context & Versioning */}
       <PageHeader
         title="Migration Overview"
-        subtitle={
-          <span>
-            {scan ? `Last scan: ${new Date(scan.created_at).toLocaleString()}` : "Current project migration status"}
-          </span>
-        }
-        tags={
-          <>
-            <Tag type={scan ? toneTag(runOutcome(scan).tone) : "cool-gray"} size="sm">
-              {scan ? runOutcome(scan).label : "Not scanned"}
-            </Tag>
-            <Tag type="cool-gray" size="sm">
-              Coverage: {data?.target_index_coverage || "Symbol index active"}
-            </Tag>
-          </>
-        }
-        actions={
-          <div style={{ display: "flex", gap: "0.5rem" }}>
-            <Link to="/scan" className="cds--btn cds--btn--sm cds--btn--primary" style={{ textDecoration: "none" }}>
-              Run scan
-            </Link>
-            <Link to="/workflow" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
-              {project.workflow?.step ? `Resume workflow (Stage ${step + 1})` : "Start guided workflow"}
-            </Link>
-          </div>
-        }
       />
 
       {/* 2. Decision-Oriented Recommended Next Action Banner */}
@@ -761,11 +736,6 @@ function Dashboard() {
               {step >= 6 ? "Completed" : "In Progress"}
             </Tag>
           }
-          actions={
-            <Link to="/workflow" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
-              Open workflow →
-            </Link>
-          }
         >
           <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
             {[
@@ -812,14 +782,9 @@ function Dashboard() {
         <Panel
           title="Environment Readiness"
           subtitle="Preflight tooling & upstream source health"
-          badge={
-            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-              Independent from code findings
-            </Tag>
-          }
           actions={
             <Link to="/environment" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
-              Inspect environment
+              Open environment checks
             </Link>
           }
         >
@@ -857,11 +822,6 @@ function Dashboard() {
               ))}
             </div>
 
-            <div style={{ paddingTop: "0.25rem" }}>
-              <Link to="/environment" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
-                Run environment preflight checks →
-              </Link>
-            </div>
           </div>
         </Panel>
       </div>
