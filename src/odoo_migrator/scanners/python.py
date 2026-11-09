@@ -63,6 +63,9 @@ class PythonScanner(ast.NodeVisitor):
 
     def _collect_recordset_aliases(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, str]:
         aliases: dict[str, str] = {}
+        model_name = self.current_context.get("model_name")
+        if model_name:
+            aliases["self"] = model_name
         for item in ast.walk(node):
             if isinstance(item, ast.Assign):
                 model = self._infer_recordset_model(item.value)

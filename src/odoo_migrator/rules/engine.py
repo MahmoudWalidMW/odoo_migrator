@@ -193,7 +193,20 @@ class RuleEngine:
             or rule.fix_risk
         )
 
-        message = item.get("message", rule.explanation) if item else rule.explanation
+        if item and "message" in item:
+            message = item["message"]
+        elif result.reason and result.reason != "Source observation matches structural rule contract.":
+            message = result.reason
+        else:
+            message = rule.explanation
+
+        effective_suggestion = (
+            (item.get("suggestion") if item else None)
+            or (item.get("remediation") if item else None)
+            or result.target_context.get("remediation")
+            or result.target_context.get("suggestion")
+            or rule.suggestion
+        )
 
         return Finding(
             id=fingerprint,
@@ -207,7 +220,7 @@ class RuleEngine:
             scope=obs_scope,
             title=rule.title,
             message=message,
-            suggestion=rule.suggestion,
+            suggestion=effective_suggestion,
             fix_policy=effective_fix_policy,
             fix_risk=effective_fix_risk,
             evidence=evidence_list,
