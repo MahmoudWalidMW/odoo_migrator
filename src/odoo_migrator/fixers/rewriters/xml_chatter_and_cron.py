@@ -1132,3 +1132,68 @@ def generate_xml_uom_category_field_patch(
         finding_id=finding.id,
     )
 
+
+def generate_xml_res_groups_category_hidden_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Safely remove obsolete category_id='base.module_category_hidden' on res.groups records in Odoo 19."""
+    lines = original_text.splitlines(keepends=True)
+    target_idx = finding.start_line - 1
+    if not (0 <= target_idx < len(lines)):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Line index out of bounds.",
+            finding_id=finding.id,
+        )
+
+    search_start = max(0, target_idx - 5)
+    search_end = min(len(lines), target_idx + 6)
+    sub_text = "".join(lines[search_start:search_end])
+
+    field_pattern = re.compile(
+        r"^[ \t]*<field\b[^>]*\bname=[\"']category_id[\"'][^>]*\bref=[\"'](?:base\.)?module_category_hidden[\"'][^>]*/>[ \t]*\r?\n?",
+        re.MULTILINE,
+    )
+    m = field_pattern.search(sub_text)
+    if not m:
+        field_pattern_multi = re.compile(
+            r"[ \t]*<field\b[^>]*\bname=[\"']category_id[\"'][^>]*\bref=[\"'](?:base\.)?module_category_hidden[\"'][^>]*>.*?</field>[ \t]*\r?\n?",
+            re.DOTALL,
+        )
+        m = field_pattern_multi.search(sub_text)
+
+    if not m:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Could not match category_id hidden field line in XML.",
+            finding_id=finding.id,
+        )
+
+    prefix_text = "".join(lines[:search_start])
+    start_byte = len(prefix_text.encode("utf-8")) + len(sub_text[:m.start()].encode("utf-8"))
+    end_byte = start_byte + len(m.group(0).encode("utf-8"))
+
+    edit = SourceEdit(
+        start_byte=start_byte,
+        end_byte=end_byte,
+        replacement="",
+        description="Remove obsolete category_id='base.module_category_hidden' on res.groups in Odoo 19",
+    )
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("category_id_hidden_removed", "strict_xml_parse_succeeds"),
+        required_validators=("strict_xml_parse", "rescan_clears_finding"),
+    )
+
+

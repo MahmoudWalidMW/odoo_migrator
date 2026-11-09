@@ -70,6 +70,7 @@ from .rewriters.xml_chatter_and_cron import (
     generate_xml_view_model_patch,
     generate_xml_record_ref_patch,
     generate_xml_uom_category_field_patch,
+    generate_xml_res_groups_category_hidden_patch,
 )
 from .rewriters.xml_tree_list import generate_xml_tree_list_patch
 from .atomic import (
@@ -113,6 +114,7 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-RECORD-REF-REMAP-001", generate_xml_record_ref_patch)
     registry.register("PY19-FIELD-UOM-CATEGORY-001", generate_py_uom_category_field_patch)
     registry.register("XML19-VIEW-UOM-CATEGORY-001", generate_xml_uom_category_field_patch)
+    registry.register("XML19-RES-GROUPS-CATEGORY-HIDDEN-001", generate_xml_res_groups_category_hidden_patch)
     registry.register("PY19-METHOD-CLEAR-CACHES-001", generate_py_method_clear_caches_patch)
     registry.register("PY19-PAYSLIP-CONTRACT-ID-001", generate_py_payslip_contract_id_patch)
     registry.register("PY19-API-DEPENDS-RENAMED-PATH-001", generate_py_renamed_field_path_patch)

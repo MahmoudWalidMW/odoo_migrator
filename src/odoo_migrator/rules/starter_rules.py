@@ -613,6 +613,16 @@ REMOVED_CORE_FIELDS: dict[tuple[str, str], str] = {
         "Odoo 19 stores line analytics in analytic_distribution; "
         "replace the old account-id lookup with the appropriate distribution handling."
     ),
+    ("stock.move", "stock_valuation_layer_ids"): (
+        "In Odoo 19, 'stock.valuation.layer' was removed and valuation is tracked directly on 'stock.move'. "
+        "Remove references to stock_valuation_layer_ids and adapt valuation queries to stock.move / account.move."
+    ),
+    ("product.product", "stock_valuation_layer_ids"): (
+        "In Odoo 19, 'stock.valuation.layer' was removed; adapt product valuation queries."
+    ),
+    ("product.template", "stock_valuation_layer_ids"): (
+        "In Odoo 19, 'stock.valuation.layer' was removed; adapt product valuation queries."
+    ),
 }
 
 
@@ -681,6 +691,9 @@ def _eval_removed_core_field(
             elif any(base.endswith(sfx) for sfx in ("move_id", "invoice_id", "invoice")):
                 resolved_owner = "account.move"
                 remediation = REMOVED_CORE_FIELDS.get(("account.move", name))
+        elif name == "stock_valuation_layer_ids":
+            resolved_owner = "stock.move"
+            remediation = REMOVED_CORE_FIELDS.get(("stock.move", name))
     if remediation is None:
         remediation = REMOVED_CORE_FIELDS.get((resolved_owner, name))
     if not remediation:
@@ -2436,15 +2449,56 @@ def _eval_xml_removed_groups_fields(
             ),),
         )
     if name == "category_id" and model == "res.groups":
+        old_cat = str(data.get("ref") or data.get("eval") or data.get("text") or "")
+        is_hidden = "module_category_hidden" in old_cat
+        if is_hidden:
+            if rule.rule_id == "XML19-RES-GROUPS-CATEGORY-HIDDEN-001":
+                return RuleEvaluationResult(
+                    state=EvaluationState.MATCH,
+                    reason="res.groups.category_id was removed in Odoo 19; hidden category can be safely removed.",
+                    target_context={"model": model, "field": name, "group_xmlid": (observation.context or {}).get("view_xmlid"), "old_category_xmlid": old_cat},
+                    evidence=(EvidenceResolution(
+                        state=EvidenceState.SATISFIED,
+                        requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                        reason="A res.groups record uses obsolete category_id='base.module_category_hidden'.",
+                        details={"model": model, "field": name, "old_category_xmlid": old_cat},
+                    ),),
+                )
+            return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Handled by XML19-RES-GROUPS-CATEGORY-HIDDEN-001.")
+
+        if rule.rule_id == "XML19-RES-GROUPS-CATEGORY-HIDDEN-001":
+            return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a hidden category.")
+
+        cat_ref = data.get("ref") or "category_xmlid"
+        priv_id = f"res_groups_privilege_{cat_ref.split('.')[-1]}"
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason="res.groups.category_id was replaced by privilege_id in Odoo 19 and requires privilege migration.",
-            target_context={"model": model, "field": name, "group_xmlid": (observation.context or {}).get("view_xmlid"), "old_category_xmlid": data.get("ref") or data.get("eval") or data.get("text")},
+            target_context={"model": model, "field": name, "group_xmlid": (observation.context or {}).get("view_xmlid"), "old_category_xmlid": old_cat},
             evidence=(EvidenceResolution(
                 state=EvidenceState.SATISFIED,
                 requirement=EvidenceRequirement.SOURCE_OBSERVATION,
-                reason="A res.groups record uses the removed category_id field.",
-                details={"model": model, "field": name, "replacement": "privilege_id", "group_xmlid": (observation.context or {}).get("view_xmlid"), "old_category_xmlid": data.get("ref") or data.get("eval") or data.get("text"), "source_ref": data.get("ref"), "source_eval": data.get("eval")},
+                reason=(
+                    f"res.groups.category_id was replaced by privilege_id in Odoo 19. "
+                    f"Define a privilege in XML:\n"
+                    f"<record id='{priv_id}' model='res.groups.privilege'>\n"
+                    f"    <field name='name'>Feature Name</field>\n"
+                    f"    <field name='category_id' ref='{cat_ref}'/>\n"
+                    f"</record>\n"
+                    f"Then in this group record, replace category_id with:\n"
+                    f"<field name='privilege_id' ref='{priv_id}'/>"
+                ),
+                details={
+                    "model": model,
+                    "field": name,
+                    "replacement": "privilege_id",
+                    "suggested_privilege_xmlid": priv_id,
+                    "category_ref": cat_ref,
+                    "group_xmlid": (observation.context or {}).get("view_xmlid"),
+                    "old_category_xmlid": old_cat,
+                    "source_ref": data.get("ref"),
+                    "source_eval": data.get("eval"),
+                },
             ),),
         )
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an affected Odoo 19 groups field.")
@@ -3924,6 +3978,33 @@ XML19_REMOVED_GROUP_FIELDS = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
 )
 
+XML19_RES_GROUPS_CATEGORY_HIDDEN = RuleDefinition(
+    rule_id="XML19-RES-GROUPS-CATEGORY-HIDDEN-001",
+    title="Obsolete category_id='base.module_category_hidden' on res.groups in Odoo 19",
+    explanation=(
+        "In Odoo 19, res.groups no longer has a category_id field. "
+        "Groups previously assigned to 'base.module_category_hidden' are now standard technical groups without a privilege. "
+        "The category_id field definition can be safely removed."
+    ),
+    suggestion="Remove <field name='category_id' ref='base.module_category_hidden'/> from the res.groups record.",
+    observation_kinds=("XML_FIELD",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_removed_groups_fields",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_res_groups_category_hidden.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
+)
+
 XML19_KANBAN_BOX = RuleDefinition(
     rule_id="XML19-KANBAN-BOX-001",
     title="Legacy Kanban t-name='kanban-box' QWeb template",
@@ -4094,6 +4175,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     XML19_CRON_NUMBERCALL,
     XML19_CRON_DOALL,
     XML19_REMOVED_GROUP_FIELDS,
+    XML19_RES_GROUPS_CATEGORY_HIDDEN,
     XML19_KANBAN_BOX,
     PY17_ORM_NAME_GET,
     PY19_ORM_SQL_CONSTRAINTS,
