@@ -2220,23 +2220,25 @@ def generate_py_renamed_field_path_patch(
     for scope in scope_nodes:
         for node in ast.walk(scope):
             # 1. @api.depends(...) arguments
-            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) in {"depends", "onchange", "constrains"}:
-                for arg in node.args:
-                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                        new_path, _ = remap_field_path(arg.value, model_name)
-                        if new_path != arg.value and arg.lineno is not None and arg.col_offset is not None:
-                            s = _ast_pos_to_char_offset(lines, arg.lineno, arg.col_offset)
-                            e = _ast_pos_to_char_offset(lines, arg.end_lineno, arg.end_col_offset)
-                            raw = original_text[s:e]
-                            quote = "'" if raw.startswith("'") else '"'
-                            edits.append(
-                                SourceEdit(
-                                    start_byte=s,
-                                    end_byte=e,
-                                    replacement=f"{quote}{new_path}{quote}",
-                                    description=f"Remap @api.depends('{arg.value}') to '{new_path}'",
+            if isinstance(node, ast.Call):
+                func_name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+                if func_name in {"depends", "onchange", "constrains"}:
+                    for arg in node.args:
+                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                            new_path, _ = remap_field_path(arg.value, model_name)
+                            if new_path != arg.value and arg.lineno is not None and arg.col_offset is not None:
+                                s = _ast_pos_to_char_offset(lines, arg.lineno, arg.col_offset)
+                                e = _ast_pos_to_char_offset(lines, arg.end_lineno, arg.end_col_offset)
+                                raw = original_text[s:e]
+                                quote = "'" if raw.startswith("'") else '"'
+                                edits.append(
+                                    SourceEdit(
+                                        start_byte=s,
+                                        end_byte=e,
+                                        replacement=f"{quote}{new_path}{quote}",
+                                        description=f"Remap @api.depends('{arg.value}') to '{new_path}'",
+                                    )
                                 )
-                            )
 
             # 2. related='...' in field declarations
             if isinstance(node, ast.Call):

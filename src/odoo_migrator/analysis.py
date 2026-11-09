@@ -117,11 +117,11 @@ def build_project_context(
 _INDEX_MEM_CACHE: dict[tuple[str, float, str, str], TargetSourceIndex] = {}
 
 
-def resolve_configured_target_index(config: Config) -> TargetSourceIndex | None:
+def resolve_configured_target_index(config: Config, cache_path: str | Path | None = None) -> TargetSourceIndex | None:
     """Resolve TargetSourceIndex from configured paths or local index cache."""
     if not config.target.community_path:
         return None
-    cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
+    cache_path = Path(cache_path or f".odoo-migrator/cache/target-v{config.migration.to_version}-index.json")
     c_str = str(Path(config.target.community_path).resolve())
     e_str = str(Path(config.target.enterprise_path).resolve()) if config.target.enterprise_path else ""
 
@@ -153,6 +153,7 @@ def run_migration_scan(
     target_index: TargetSourceIndex | None = None,
     rule_registry: RuleRegistry | None = None,
     evaluator_registry: EvaluatorRegistry | None = None,
+    cache_path: str | Path | None = None,
 ) -> tuple[MigrationReport, DiscoveryResult]:
     """
     Run canonical migration analysis across configured addons paths.
@@ -183,7 +184,7 @@ def run_migration_scan(
             raise DuplicateModuleError(diag.message)
 
     # 3. Target Source Index resolution
-    resolved_target_index = target_index if target_index is not None else resolve_configured_target_index(config)
+    resolved_target_index = target_index if target_index is not None else resolve_configured_target_index(config, cache_path)
 
     target_fp, target_coverage = get_target_index_fingerprint(
         resolved_target_index.data if resolved_target_index else None

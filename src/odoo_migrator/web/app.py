@@ -407,7 +407,14 @@ def create_app(data_dir=None, port=8765):
     @app.post("/api/v1/projects/{pid}/runs", status_code=202)
     def start_run(pid: str, body: RunInput):
         p = project(pid)
-        options, command_text = normalize_options(p, body.command, body.options)
+        raw_options = dict(body.options)
+        remembered_cache = p.get("index_cache_path")
+        if remembered_cache and body.command in ("doctor", "scan", "fix", "validate"):
+            raw_options.setdefault("cache_path", remembered_cache)
+        options, command_text = normalize_options(p, body.command, raw_options)
+        if body.command == "index" and options.get("cache_path"):
+            p["index_cache_path"] = options["cache_path"]
+            store.put("projects", p)
         if body.command == "fix" and options.get("safe"):
             if not body.preview_id:
                 raise ValueError("Review a preview before applying fixes")

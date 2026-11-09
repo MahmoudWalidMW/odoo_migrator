@@ -54,6 +54,11 @@ def create_parser() -> argparse.ArgumentParser:
         dest="enterprise_path",
         help="Path to Odoo 19 Enterprise source tree",
     )
+    doctor_parser.add_argument(
+        "--cache",
+        dest="cache_path",
+        help="Path to the target index cache file or folder",
+    )
 
     # index
     index_parser = subparsers.add_parser(
@@ -126,6 +131,11 @@ def create_parser() -> argparse.ArgumentParser:
         "--enterprise-path",
         dest="enterprise_path",
         help="Path to Odoo 19 Enterprise source tree",
+    )
+    scan_parser.add_argument(
+        "--cache",
+        dest="cache_path",
+        help="Path to the target index cache file or folder",
     )
     scan_parser.add_argument(
         "--format",
@@ -242,6 +252,11 @@ def create_parser() -> argparse.ArgumentParser:
         help="Target Odoo version (e.g. 19)",
     )
     fix_parser.add_argument(
+        "--cache",
+        dest="cache_path",
+        help="Path to the target index cache file or folder",
+    )
+    fix_parser.add_argument(
         "--path",
         dest="target_path",
         default=None,
@@ -300,6 +315,11 @@ def create_parser() -> argparse.ArgumentParser:
         dest="to_version",
         type=int,
         help="Target Odoo version (e.g. 19)",
+    )
+    validate_parser.add_argument(
+        "--cache",
+        dest="cache_path",
+        help="Path to the target index cache file or folder",
     )
     validate_parser.add_argument(
         "--idempotence",

@@ -31,6 +31,13 @@ from .target_index.cache import get_target_index_fingerprint, load_index_cache
 from .validation import check_idempotence, validate_project_syntax
 
 
+def default_index_cache_path(cfg, options: dict[str, Any] | None = None) -> Path:
+    """Keep the default index cache beside the selected project's config file."""
+    config_path = (options or {}).get("config")
+    project_root = Path(config_path).resolve().parent if config_path else Path.cwd()
+    return project_root / ".odoo-migrator" / "cache" / f"target-v{cfg.migration.to_version}-index.json"
+
+
 def compute_scan_exit_code(report: MigrationReport, fail_on: str = "confirmed") -> int:
     active = [f for f in report.findings if f.status != FindingStatus.WAIVED]
     if any(f.impact == Impact.BLOCKER and f.confidence == Confidence.CONFIRMED for f in active):
@@ -43,7 +50,7 @@ def compute_scan_exit_code(report: MigrationReport, fail_on: str = "confirmed") 
 
 
 def scan(cfg, options):
-    report, discovery = run_migration_scan(cfg)
+    report, discovery = run_migration_scan(cfg, cache_path=options.get("cache_path") or default_index_cache_path(cfg, options))
     if options.get("baseline"):
         baseline = load_and_validate_baseline(
             Path(options["baseline"]), cfg.migration.from_version, cfg.migration.to_version,
@@ -64,7 +71,7 @@ def prepare_fixes(cfg, options):
         if is_protected_reference_tree(path) or _is_readonly_reference_tree(path):
             raise ValueError("Target is inside a protected reference tree")
     rules = get_starter_rule_registry()
-    index = resolve_configured_target_index(cfg)
+    index = resolve_configured_target_index(cfg, options.get("cache_path") or default_index_cache_path(cfg, options))
     observations = []
     scanner = ScannerOrchestrator()
     for path in targets:
@@ -225,7 +232,7 @@ def execute(command: str, options: dict[str, Any], progress: Callable[[dict], No
         enterprise = Path(cfg.target.enterprise_path).resolve() if cfg.target.enterprise_path else None
         if enterprise and not enterprise.is_dir():
             enterprise = None
-        cache = Path(options.get("cache_path") or ".odoo-migrator/cache/target-v19-index.json")
+        cache = Path(options.get("cache_path") or default_index_cache_path(cfg, options))
         if cache.exists() and cache.is_dir():
             cache = cache / f"target-v{cfg.migration.to_version}-index.json"
         if is_protected_reference_tree(cache.resolve()):
@@ -246,19 +253,20 @@ def execute(command: str, options: dict[str, Any], progress: Callable[[dict], No
         if discovery.conflicts:
             raise ValueError(f"Duplicate module names discovered: {', '.join(discovery.conflicts)}")
         if options.get("idempotence"):
-            report, discovery = run_migration_scan(cfg)
+            report, discovery = run_migration_scan(cfg, cache_path=options.get("cache_path") or default_index_cache_path(cfg, options))
             issues = check_idempotence(report.findings, cfg.project.addons_paths,
                                       module_roots={m.name: m.path for m in discovery.modules.values()})
             return {"exit_code": 4 if issues else 0, "passed": not issues,
                     "issues": [i.to_dict() for i in issues], "summary": {"remaining_safe_fixes": len(issues)}}
         if cfg.target.community_path:
-            data = load_index_cache(Path(".odoo-migrator/cache/target-v19-index.json"))
+            cache_path = Path(options.get("cache_path") or default_index_cache_path(cfg, options))
+            data = load_index_cache(cache_path)
             if data is None or data.metadata.target_version != cfg.migration.to_version or get_target_index_fingerprint(data)[1] == "unknown":
                 raise ValueError("Target index unavailable or incompatible. Run 'odoo-migrator index --force'.")
         report = validate_project_syntax(list(discovery.modules.values()))
         return {"exit_code": 0 if report.passed else 4, **report.to_dict()}
     if command == "baseline":
-        report, _ = run_migration_scan(cfg)
+        report, _ = run_migration_scan(cfg, cache_path=options.get("cache_path") or default_index_cache_path(cfg, options))
         baseline = create_baseline(report.findings, options.get("output") or ".odoo-migrator/baseline.json",
                                    cfg.migration.from_version, cfg.migration.to_version,
                                    config_fingerprint=report.config_fingerprint,

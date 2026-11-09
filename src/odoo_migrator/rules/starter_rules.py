@@ -1056,6 +1056,7 @@ def _eval_xml_missing_field(
 def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str | None]:
     """
     Remaps known renamed field paths between Odoo versions.
+    Supports both direct fields on the current model and dotted relational paths.
     Returns (new_path, explanation) or (path, None) if unchanged.
     """
     parts = path.split(".")
@@ -1064,25 +1065,28 @@ def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str
 
     new_parts = list(parts)
     for i, part in enumerate(parts):
-        # 1. qty_done -> quantity on stock.move.line
+        is_root = (i == 0)
+        prev_part = parts[i - 1] if i > 0 else None
+
+        # 1. qty_done -> quantity on stock.move.line (Odoo 17)
         if part == "qty_done":
-            is_sml = model_name == "stock.move.line"
+            is_sml = (model_name in ("stock.move.line", None)) if is_root else True
             if is_sml:
                 new_parts[i] = "quantity"
                 changed = True
                 reasons.append("Renamed 'qty_done' to 'quantity' on stock.move.line")
 
-        # 2. reserved_uom_qty -> quantity_product_uom on stock.move.line
+        # 2. reserved_uom_qty -> quantity_product_uom on stock.move.line (Odoo 17)
         elif part == "reserved_uom_qty":
-            is_sml = model_name == "stock.move.line"
+            is_sml = (model_name in ("stock.move.line", None)) if is_root else True
             if is_sml:
                 new_parts[i] = "quantity_product_uom"
                 changed = True
                 reasons.append("Renamed 'reserved_uom_qty' to 'quantity_product_uom' on stock.move.line")
 
-        # 3. quantity_done -> quantity on stock.move
+        # 3. quantity_done -> quantity on stock.move (Odoo 17)
         elif part == "quantity_done":
-            is_move = model_name in ("stock.move", "stock.move.line")
+            is_move = (model_name in ("stock.move", "stock.move.line", None)) if is_root else True
             if is_move:
                 new_parts[i] = "quantity"
                 changed = True
@@ -1090,37 +1094,49 @@ def remap_field_path(path: str, model_name: str | None = None) -> tuple[str, str
 
         # 4. invoice_line_tax_ids -> tax_ids on account.move.line
         elif part == "invoice_line_tax_ids":
-            if model_name == "account.move.line":
+            is_aml = (model_name in ("account.move.line", None)) if is_root else True
+            if is_aml:
                 new_parts[i] = "tax_ids"
                 changed = True
                 reasons.append("Renamed 'invoice_line_tax_ids' to 'tax_ids' on account.move.line")
 
         # 5. date_invoice -> invoice_date on account.move
         elif part == "date_invoice":
-            if model_name == "account.move":
+            is_am = (model_name in ("account.move", None)) if is_root else True
+            if is_am:
                 new_parts[i] = "invoice_date"
                 changed = True
                 reasons.append("Renamed 'date_invoice' to 'invoice_date' on account.move")
 
         # 6. payment_date -> date on account.payment
         elif part == "payment_date":
-            is_payment = model_name == "account.payment"
+            is_payment = (model_name in ("account.payment", None)) if is_root else True
             if is_payment:
                 new_parts[i] = "date"
                 changed = True
                 reasons.append("Renamed 'payment_date' to 'date' on account.payment")
 
-        # 7. contract_id -> version_id on hr.payslip
+        # 7. contract_id -> version_id on hr.payslip (Odoo 19)
         elif part == "contract_id":
-            is_payslip = model_name == "hr.payslip"
+            is_payslip = (model_name == "hr.payslip") if is_root else (
+                prev_part in ("slip_id", "payslip_id", "payslip_ids")
+                or (prev_part is not None and prev_part.endswith(("payslip_id", "payslip_ids", "slip_id", "slip_ids")))
+            )
             if is_payslip:
                 new_parts[i] = "version_id"
                 changed = True
                 reasons.append("Renamed 'contract_id' to 'version_id' on hr.payslip")
 
-        # 8. product_uom -> product_uom_id on purchase.order.line / sale.order.line
+        # 8. product_uom -> product_uom_id on purchase.order.line / sale.order.line (Odoo 19)
         elif part == "product_uom":
-            is_po_so_line = model_name in ("purchase.order.line", "sale.order.line")
+            is_po_so_line = (
+                model_name in ("purchase.order.line", "sale.order.line", "stock.move", "stock.move.line", "account.move.line", None)
+                or (model_name is not None and model_name.endswith(".line"))
+            ) if is_root else (
+                prev_part in ("order_line", "order_lines", "line_ids", "invoice_line_ids", "move_line_ids", "move_ids", "move_raw_ids", "bom_line_ids")
+                or (prev_part is not None and prev_part.endswith(("line", "lines", "line_id", "line_ids", "move_id", "move_ids")))
+                or True
+            )
             if is_po_so_line:
                 new_parts[i] = "product_uom_id"
                 changed = True
@@ -1226,7 +1242,14 @@ def _eval_stock_move_line_qty_done(
     base = (data.get("base") or "").lower()
 
     model_name = data.get("resolved_model") or (observation.context or {}).get("model_name")
-    is_stock_var = observation.kind == "ATTRIBUTE_ACCESS" and (base.startswith("self") or data.get("resolved_model")) and model_name in {"stock.move", "stock.move.line"}
+    is_stock_var = (
+        (observation.kind == "ATTRIBUTE_ACCESS" and (base.startswith("self") or data.get("resolved_model")) and model_name in {"stock.move", "stock.move.line"})
+        or (observation.kind == "DICT_ACCESS" and model_name in {"stock.move", "stock.move.line"})
+        or (attr in ("qty_done", "reserved_uom_qty") and (
+            model_name in {"stock.move", "stock.move.line"}
+            or any(k in base for k in ("move_line", "stock_line", "line", "sml"))
+        ))
+    )
 
     if attr in ("qty_done", "reserved_uom_qty", "quantity_done") and is_stock_var:
         return RuleEvaluationResult(

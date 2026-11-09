@@ -141,6 +141,8 @@ export function Operation({
     set("cache_path", clean ? `${clean}/target-v${project.migration?.to_version || 19}-index.json` : undefined)
   }
 
+  const defaultIndexCacheFolder = `${project.root.replace(/[\\/]+$/, "")}/.odoo-migrator/cache`
+
   const defaultTitles: Record<string, string> = {
     scan: "Scan your addons",
     fix: "Review and apply safe fixes",
@@ -377,7 +379,7 @@ export function Operation({
             <PathField
               pid={project.id}
               label="Index cache folder (optional)"
-              value={cacheFolder(options.cache_path || "")}
+              value={cacheFolder(options.cache_path || defaultIndexCacheFolder)}
               onChange={setCacheFolder}
               help="Choose a folder only. The cache file name is generated automatically. Leave empty to use the project cache folder."
             />

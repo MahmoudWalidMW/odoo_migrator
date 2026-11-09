@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from odoo_migrator.config import load_config, merge_cli_overrides
-from odoo_migrator.operations import execute
+from odoo_migrator.operations import default_index_cache_path, execute
 from odoo_migrator.rules.registry import compute_rule_set_fingerprint
 from odoo_migrator.rules import get_starter_rule_registry
 from odoo_migrator.analysis import resolve_configured_target_index
@@ -19,7 +19,7 @@ from .store import Store, now
 
 def context_digest(options):
     cfg = merge_cli_overrides(load_config(options.get("config")), options)
-    index = resolve_configured_target_index(cfg)
+    index = resolve_configured_target_index(cfg, options.get("cache_path") or default_index_cache_path(cfg, options))
     payload = {
         "config": asdict(cfg),
         "rules": compute_rule_set_fingerprint(get_starter_rule_registry().active(cfg.migration.from_version, cfg.migration.to_version)),

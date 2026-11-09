@@ -150,12 +150,22 @@ def check_report_directory_writable(cfg: Config) -> DoctorCheck:
         )
 
 
-def check_target_index_cache(cfg: Config) -> DoctorCheck:
+def _cache_path(cfg: Config, cli_overrides: Any = None) -> Path:
+    override = cli_overrides.get("cache_path") if isinstance(cli_overrides, dict) else getattr(cli_overrides, "cache_path", None)
+    config_path = cli_overrides.get("config") if isinstance(cli_overrides, dict) else getattr(cli_overrides, "config", None)
+    project_root = Path(config_path).resolve().parent if config_path else Path.cwd()
+    path = Path(override) if override else project_root / ".odoo-migrator" / "cache" / f"target-v{cfg.migration.to_version}-index.json"
+    if path.exists() and path.is_dir():
+        path = path / f"target-v{cfg.migration.to_version}-index.json"
+    return path
+
+
+def check_target_index_cache(cfg: Config, cli_overrides: Any = None) -> DoctorCheck:
     """
     Verify target source index cache without mutating it.
     Suggests only real CLI commands (e.g. 'odoo-migrator index' or 'odoo-migrator index --force').
     """
-    cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
+    cache_path = _cache_path(cfg, cli_overrides)
     if not cache_path.exists():
         return DoctorCheck(
             name="target_index_cache",
@@ -188,9 +198,9 @@ def check_target_index_cache(cfg: Config) -> DoctorCheck:
         )
 
 
-def check_target_version_match(cfg: Config) -> DoctorCheck:
+def check_target_version_match(cfg: Config, cli_overrides: Any = None) -> DoctorCheck:
     """Check that configured target version matches index cache metadata if cache exists."""
-    cache_path = Path(".odoo-migrator/cache/target-v19-index.json")
+    cache_path = _cache_path(cfg, cli_overrides)
     if not cache_path.exists():
         return DoctorCheck(
             name="target_version_match",
@@ -313,8 +323,8 @@ def run_doctor(config_path: str | Path | None = None, cli_overrides: Any = None)
         report.checks.append(check_addons_paths(cfg))
         report.checks.append(check_target_source(cfg))
         report.checks.append(check_report_directory_writable(cfg))
-        report.checks.append(check_target_index_cache(cfg))
-        report.checks.append(check_target_version_match(cfg))
+        report.checks.append(check_target_index_cache(cfg, cli_overrides))
+        report.checks.append(check_target_version_match(cfg, cli_overrides))
         report.checks.append(check_rule_packs_available(cfg))
 
     report.checks.append(check_fixture_schemas())
