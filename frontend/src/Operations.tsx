@@ -47,6 +47,7 @@ export function Operation({
   const [confirm, setConfirm] = useState(false)
   const [applyOptionsOpen, setApplyOptionsOpen] = useState(false)
   const [overridesOpen, setOverridesOpen] = useState(false)
+  const [showPreviewFiles, setShowPreviewFiles] = useState(false)
 
   const relevant = runs.filter((r) => r.command === command)
   const id = selected || relevant[0]?.id
@@ -58,6 +59,7 @@ export function Operation({
     setOptions({})
     setSelected("")
     setDetail(undefined)
+    setShowPreviewFiles(false)
   }, [project.id, command])
 
   useEffect(() => {
@@ -155,6 +157,13 @@ export function Operation({
   const selectedFiles = Array.isArray(options.files) ? options.files : []
   const allPreviewFilesSelected =
     previewFiles.length > 0 && previewFiles.every((filePath: string) => selectedFiles.includes(filePath))
+  const canApplyFixes = Boolean(
+    command === "fix" &&
+      detail?.options?.propose &&
+      detail.state === "completed" &&
+      !detail.applied &&
+      detail.result?.diffs?.length,
+  )
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
@@ -263,48 +272,55 @@ export function Operation({
             )}
 
             {detail?.result?.diffs?.length > 0 && (
-              <div
-                style={{
-                  padding: "0.875rem",
-                  backgroundColor: "var(--cds-layer-accent-01)",
-                  border: "1px solid var(--cds-border-subtle-01)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "0.5rem",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
-                  <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                    Quick selection from current preview ({detail?.result?.diffs?.length || 0} files)
-                  </span>
-                  <Button
-                    size="sm"
-                    kind="ghost"
-                    onClick={() => set("files", allPreviewFilesSelected ? [] : previewFiles)}
+              <div className="fix-preview-file-picker">
+                <Button size="sm" kind="ghost" onClick={() => setShowPreviewFiles((open) => !open)}>
+                  {showPreviewFiles ? "Hide file selection" : "Choose files for preview"}
+                </Button>
+                {showPreviewFiles && (
+                  <div
+                    style={{
+                      padding: "0.875rem",
+                      backgroundColor: "var(--cds-layer-accent-01)",
+                      border: "1px solid var(--cds-border-subtle-01)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.5rem",
+                    }}
                   >
-                    {allPreviewFilesSelected ? "Clear all" : "Select all"}
-                  </Button>
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
-                  {detail?.result?.diffs?.map((d: Data) => (
-                    <Toggle
-                      key={d.file_path}
-                      label={d.file_path}
-                      value={(options.files || []).includes(d.file_path)}
-                      onChange={(on) =>
-                        set(
-                          "files",
-                          on
-                            ? [...(options.files || []), d.file_path]
-                            : (options.files || []).filter((p: string) => p !== d.file_path),
-                        )
-                      }
-                    />
-                  ))}
-                </div>
-                <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                  Generate a new preview after modifying file selection.
-                </span>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
+                      <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
+                        Select files ({detail?.result?.diffs?.length || 0})
+                      </span>
+                      <Button
+                        size="sm"
+                        kind="ghost"
+                        onClick={() => set("files", allPreviewFilesSelected ? [] : previewFiles)}
+                      >
+                        {allPreviewFilesSelected ? "Clear all" : "Select all"}
+                      </Button>
+                    </div>
+                    <div className="fix-preview-file-list" style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+                      {detail?.result?.diffs?.map((d: Data) => (
+                        <Toggle
+                          key={d.file_path}
+                          label={d.file_path}
+                          value={(options.files || []).includes(d.file_path)}
+                          onChange={(on) =>
+                            set(
+                              "files",
+                              on
+                                ? [...(options.files || []), d.file_path]
+                                : (options.files || []).filter((p: string) => p !== d.file_path),
+                            )
+                          }
+                        />
+                      ))}
+                    </div>
+                    <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
+                      Generate a new preview after changing the selection.
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -484,7 +500,7 @@ export function Operation({
           <div style={{ display: "flex", gap: "0.625rem", flexWrap: "wrap", alignItems: "center" }}>
             <Button
               size="md"
-              kind="primary"
+              kind={command === "fix" && canApplyFixes ? "tertiary" : "primary"}
               disabled={isRunning}
               onClick={() => void launch()}
             >
@@ -493,7 +509,7 @@ export function Operation({
             {command === "fix" && (
               <Button
                 size="md"
-                kind="tertiary"
+                kind={canApplyFixes ? "primary" : "tertiary"}
                 disabled={
                   isRunning ||
                   !detail?.options?.propose ||
@@ -503,7 +519,7 @@ export function Operation({
                 }
                 onClick={() => setConfirm(true)}
               >
-                Apply reviewed preview
+                Apply safe fixes
               </Button>
             )}
           </div>
@@ -537,8 +553,8 @@ export function Operation({
       <Modal
         open={confirm}
         onRequestClose={() => setConfirm(false)}
-        modalHeading="Apply reviewed fixes"
-        primaryButtonText="Apply fixes"
+        modalHeading="Confirm safe fixes"
+        primaryButtonText="Apply safe fixes"
         secondaryButtonText="Cancel"
         primaryButtonDisabled={isRunning}
         onRequestSubmit={() => {
@@ -548,53 +564,26 @@ export function Operation({
         size="md"
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
-          <div
-            style={{
-              padding: "0.75rem",
-              backgroundColor: "var(--cds-layer-accent-01)",
-              borderLeft: "3px solid var(--cds-support-warning)",
-              fontSize: "0.8125rem",
-              color: "var(--cds-text-primary)",
-            }}
-          >
-            This writes the exact reviewed selection to disk. A new preview will be required if
-            source files or configuration are altered.
+          <div className="fix-confirm-note">
+            This will update the project files using the safe fixes from your preview.
+            Review the summary below before continuing.
           </div>
 
-          <div
-            style={{
-              padding: "0.75rem",
-              backgroundColor: "var(--cds-layer-01)",
-              border: "1px solid var(--cds-border-subtle-01)",
-            }}
-          >
-            <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-              {detail?.result?.diffs?.length || 0} files ·{" "}
-              {detail?.result?.accounting?.patches_proposed || 0} patches
-            </h5>
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", maxHeight: "8rem", overflowY: "auto" }}>
+          <div className="fix-confirm-summary">
+            <div><strong>{detail?.result?.diffs?.length || 0}</strong><span>files to update</span></div>
+            <div><strong>{detail?.result?.accounting?.patches_proposed || 0}</strong><span>safe fixes</span></div>
+          </div>
+
+          <details className="fix-confirm-details">
+            <summary>Review files before applying</summary>
+            <div className="fix-confirm-file-list">
               {detail?.result?.diffs?.map((d: Data) => (
-                <span key={d.file_path} style={{ fontSize: "0.75rem", fontFamily: "var(--app-font-mono)", color: "var(--cds-text-secondary)" }}>
-                  {d.file_path}
-                </span>
+                <span key={d.file_path}>{d.file_path}</span>
               ))}
             </div>
-          </div>
+          </details>
 
-          <div style={{ fontSize: "0.8125rem" }}>
-            <span style={{ color: "var(--cds-text-secondary)" }}>Rules: </span>
-            <span style={{ fontFamily: "var(--app-font-mono)", color: "var(--cds-text-primary)" }}>
-              {Array.from(
-                new Set(
-                  (detail?.result?.results || [])
-                    .filter((r: Data) => r.status === "applied")
-                    .map((r: Data) => r.rule_id),
-                ),
-              ).join(", ") || "None"}
-            </span>
-          </div>
-
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem" }}>
+          <div className="fix-confirm-options">
             <span style={{ color: "var(--cds-text-secondary)" }}>
               Backup:{" "}
               <span style={{ color: "var(--cds-text-primary)" }}>

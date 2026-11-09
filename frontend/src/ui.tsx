@@ -232,17 +232,24 @@ export function Status({ value }: { value: string }) {
   const normalized = value.toLowerCase()
   const isSuccess = ["completed", "finished", "applied", "passed", "pass", "clean", "ready"].includes(normalized)
   const isDanger = ["failed", "fail", "error", "blocker", "blocked", "interrupted", "finished · blockers found", "execution failed"].includes(normalized)
-  const isWarning = ["queued", "running", "manual", "waived", "stale", "warning", "not run"].includes(normalized)
+  const isInfo = ["ready to apply", "ready_to_apply"].includes(normalized)
+  const isWarning = ["queued", "running", "manual", "manual_review", "waived", "stale", "warning", "not run"].includes(normalized)
 
   const tagType = isSuccess
     ? "green"
     : isDanger
     ? "red"
+    : isInfo
+    ? "blue"
     : isWarning
     ? "warm-gray"
     : "cool-gray"
 
-  const label = value.replaceAll("_", " ")
+  const label = normalized === "ready_to_apply"
+    ? "Ready to apply"
+    : normalized === "manual_review"
+    ? "Manual review required"
+    : value.replaceAll("_", " ")
 
   return (
     <Tag type={tagType} size="sm" style={{ margin: 0, textTransform: "none" }}>

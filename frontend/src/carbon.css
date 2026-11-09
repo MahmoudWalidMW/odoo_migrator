@@ -162,6 +162,87 @@ code, pre, .mono {
 }
 .operation-card--fix .fix-first-step strong { color: var(--cds-text-primary); }
 .operation-card--fix .fix-first-step span { color: var(--cds-text-secondary); }
+.fix-preview-file-list {
+  max-height: 15rem;
+  overflow-y: auto;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-field-01);
+}
+.fix-preview-file-list .cds--checkbox-label {
+  overflow-wrap: anywhere;
+}
+.fix-preview-file-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.fix-confirm-note {
+  padding: 0.75rem;
+  border-left: 3px solid var(--cds-support-warning);
+  background: var(--cds-layer-accent-01);
+  color: var(--cds-text-primary);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.fix-confirm-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+.fix-confirm-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+}
+.fix-confirm-summary strong { font-size: 1.25rem; line-height: 1; }
+.fix-confirm-summary span,
+.fix-confirm-options { color: var(--cds-text-secondary); font-size: 0.75rem; }
+.fix-confirm-details {
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+}
+.fix-confirm-details summary {
+  cursor: pointer;
+  padding: 0.7rem 0.75rem;
+  color: var(--cds-interactive-01);
+  font-size: 0.8125rem;
+}
+.fix-confirm-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-height: 8rem;
+  overflow-y: auto;
+  padding: 0 0.75rem 0.7rem;
+}
+.fix-confirm-file-list span {
+  color: var(--cds-text-secondary);
+  font-family: var(--app-font-mono);
+  font-size: 0.6875rem;
+  overflow-wrap: anywhere;
+}
+.fix-running-progress {
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-accent-01);
+}
+.fix-running-progress__heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+  color: var(--cds-text-primary);
+  font-size: 0.8125rem;
+}
+.fix-running-progress__heading span {
+  color: var(--cds-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
 .operation-card--scan .path-field .cds--text-input {
   min-height: 2.5rem;
   background: var(--cds-field-01) !important;

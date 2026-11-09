@@ -29,6 +29,11 @@ def context_digest(options):
 
 
 def perform(store, run):
+    def progress(update):
+        current = store.get("runs", run["id"])
+        current["progress"] = update
+        store.put("runs", current)
+
     options = dict(run["options"])
     os.chdir(run["cwd"])
     if run["command"] == "fix" and options.get("safe"):
@@ -42,7 +47,7 @@ def perform(store, run):
             if compute_source_digest(Path(item["file_path"]).read_bytes()) != item["original_digest"]:
                 raise ValueError("Source changed since preview. Generate a new preview.")
         # Re-simulate and compare complete candidates before any mutation.
-        fresh = execute("fix", {**options, "safe": False, "propose": True})
+        fresh = execute("fix", {**options, "safe": False, "propose": True}, progress=progress)
         selected_paths = set(options.get("files") or [])
         expected_diffs = [
             item for item in expected["diffs"]
@@ -50,7 +55,7 @@ def perform(store, run):
         ]
         if fresh["diffs"] != expected_diffs:
             raise ValueError("Fix candidates changed. Generate a new preview.")
-    result = execute(run["command"], options)
+    result = execute(run["command"], options, progress=progress)
     if run["command"] == "fix" and options.get("propose"):
         result["context_digest"] = context_digest(options)
     return result
@@ -70,6 +75,8 @@ def main():
     store.save_result(run["id"], result)
     run.update(state="failed" if result["exit_code"] in (3, 4) else "completed",
                exit_code=result["exit_code"], finished_at=now())
+    if run.get("progress"):
+        run["progress"]["state"] = run["state"]
     run["events"].append({"at": now(), "message": result.get("error", f"Finished with exit code {result['exit_code']}")})
     store.put("runs", run)
 

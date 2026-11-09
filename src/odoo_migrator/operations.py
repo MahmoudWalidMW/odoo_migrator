@@ -5,7 +5,7 @@ No UI dependencies and no parsing of terminal output.
 """
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 import difflib
 import uuid
 
@@ -88,12 +88,23 @@ def prepare_fixes(cfg, options):
     return engine, findings
 
 
-def fix_operation(cfg, options):
+def fix_operation(cfg, options, progress: Callable[[dict], None] | None = None):
     """Simulate in execution order, then commit the exact validated file candidates."""
     engine, findings = prepare_fixes(cfg, options)
     originals, candidates, results = {}, {}, []
-    for f in sorted(findings, key=lambda f: (f.file_path, -f.start_line, f.rule_id, f.fingerprint)):
+    ordered_findings = sorted(findings, key=lambda f: (f.file_path, -f.start_line, f.rule_id, f.fingerprint))
+    total_files = len({f.file_path for f in ordered_findings})
+    processed_files = 0
+    current_path = None
+    if progress:
+        progress({"phase": "Preparing preview", "processed": 0, "total": total_files})
+    for f in ordered_findings:
         path = f.file_path
+        if current_path is not None and path != current_path:
+            processed_files += 1
+            if progress:
+                progress({"phase": "Preparing preview", "processed": processed_files, "total": total_files, "current_file": current_path})
+        current_path = path
         if path not in originals:
             with Path(path).open(encoding="utf-8", newline="") as stream:
                 originals[path] = stream.read()
@@ -102,6 +113,10 @@ def fix_operation(cfg, options):
         results.append(result)
         if plan:
             candidates[path] = plan.apply_in_memory(candidates[path])
+    if current_path is not None:
+        processed_files += 1
+        if progress:
+            progress({"phase": "Preparing preview", "processed": processed_files, "total": total_files, "current_file": current_path})
     diffs = []
     for path, before in originals.items():
         after = candidates[path]
@@ -115,12 +130,14 @@ def fix_operation(cfg, options):
             })
     accounting = FixAccounting(findings_detected=len(findings))
     if options.get("safe"):
+        if progress:
+            progress({"phase": "Applying fixes", "processed": 0, "total": len(diffs)})
         accepted_paths = {}
         # Check every Git root before our first write makes the worktree dirty.
         for item in diffs:
             path = item["file_path"]
             accepted_paths[path] = check_git_clean(path, allow_dirty=options.get("allow_dirty", False))
-        for item in diffs:
+        for index, item in enumerate(diffs, start=1):
             path = item["file_path"]
             clean, reason = accepted_paths[path]
             status = FixStatus.APPLIED
@@ -151,6 +168,8 @@ def fix_operation(cfg, options):
                           original_digest=r.original_digest, diff=r.diff)
                 if r.file_path == path and r.status == FixStatus.APPLIED else r for r in results
             ]
+            if progress:
+                progress({"phase": "Applying fixes", "processed": index, "total": len(diffs), "current_file": path})
         for result in results:
             accounting.record(result)
     else:
@@ -172,7 +191,7 @@ def fix_operation(cfg, options):
             "accounting": accounting.to_dict(), "diffs": diffs}
 
 
-def execute(command: str, options: dict[str, Any]) -> dict:
+def execute(command: str, options: dict[str, Any], progress: Callable[[dict], None] | None = None) -> dict:
     """Return operation data and the existing CLI exit-code contract."""
     if command == "doctor":
         report = run_doctor(options.get("config"), cli_overrides=options)
@@ -198,7 +217,7 @@ def execute(command: str, options: dict[str, Any]) -> dict:
         return {"exit_code": compute_scan_exit_code(report, options.get("fail_on", "confirmed")),
                 "report": report.to_dict()}
     if command == "fix":
-        return fix_operation(cfg, options)
+        return fix_operation(cfg, options, progress)
     if command == "index":
         community = Path(cfg.target.community_path).resolve()
         if not cfg.target.community_path or not community.is_dir():
