@@ -39,8 +39,11 @@ class XmlScanner:
                 if a.get("ref"):
                     add("XML_FIELD_REF", node, {"name": a.get("name"), "ref": a.get("ref").strip(), "parent_model": parent_model})
                 if a.get("eval"):
-                    for m_ref in re.findall(r"ref\(\s*['\"]([^'\"]+)['\"]\s*\)", a.get("eval")):
+                    eval_val = a.get("eval").strip()
+                    for m_ref in re.findall(r"ref\(\s*['\"]([^'\"]+)['\"]\s*\)", eval_val):
                         add("XML_FIELD_REF", node, {"name": a.get("name"), "ref": m_ref.strip(), "parent_model": parent_model, "in_eval": True})
+                    if re.fullmatch(r"[A-Za-z_]\w*", eval_val) and eval_val not in {"True", "False", "None"}:
+                        add("XML_FIELD_EVAL_BARE_REF", node, {"name": a.get("name"), "identifier": eval_val, "parent_model": parent_model})
                 if a.get("name") == "view_mode" and parent_model in ("ir.actions.act_window", None):
                     val = (node.text or "").strip()
                     if val:

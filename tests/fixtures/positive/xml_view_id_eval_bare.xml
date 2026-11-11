@@ -1,0 +1,6 @@
+<odoo>
+    <record id="act_hr_employee_loan_test" model="ir.actions.act_window">
+        <field name="name">Loans</field>
+        <field name="view_id" eval="hr_loan_tree_view"/>
+    </record>
+</odoo>

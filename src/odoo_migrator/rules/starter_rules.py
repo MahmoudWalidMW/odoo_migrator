@@ -1724,6 +1724,35 @@ def _eval_xml_record_ref_remap(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No obsolete XML reference found.")
 
 
+def _eval_xml_view_id_eval_bare(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XML_FIELD_EVAL_BARE_REF where eval='xml_id' is used instead of ref='xml_id'."""
+    if observation.kind != "XML_FIELD_EVAL_BARE_REF":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_FIELD_EVAL_BARE_REF observation.")
+    data = observation.data or {}
+    field_name = data.get("name")
+    identifier = data.get("identifier")
+    if not field_name or not identifier:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Missing field name or identifier.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"XML field '{field_name}' uses eval='{identifier}' without ref(), causing NameError. Use ref='{identifier}' instead.",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"Bare XML ID '{identifier}' passed to eval attribute.",
+                details={"field": field_name, "identifier": identifier},
+            ),
+        ),
+        target_context={"field": field_name, "identifier": identifier},
+    )
+
+
 
 
 def _eval_field_param_select(
@@ -4232,6 +4261,34 @@ XML19_RECORD_REF_REMAP = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/xml_view_inherit_valid.xml",),
 )
 
+XML19_FIELD_EVAL_BARE_REF = RuleDefinition(
+    rule_id="XML19-FIELD-EVAL-BARE-REF-001",
+    title="XML field uses bare record ID in eval instead of ref()",
+    explanation=(
+        "An XML field passes an identifier to eval='...' without wrapping it in ref(), causing a NameError at runtime. "
+        "For relational references, use ref='...' instead."
+    ),
+    suggestion="Change eval='...' to ref='...'.",
+    observation_kinds=("XML_FIELD_EVAL_BARE_REF",),
+    packs=("target_19", "common"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(
+        EvidenceRequirement.SOURCE_OBSERVATION,
+    ),
+    evaluator_id="xml_view_id_eval_bare",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_id_eval_bare.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_inherit_valid.xml",),
+)
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Collections and Registries
@@ -4274,6 +4331,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_BEHAVIOR_STOCK_VALUATION_LAYER,
     XML19_VIEW_MODEL_RENAMED,
     XML19_RECORD_REF_REMAP,
+    XML19_FIELD_EVAL_BARE_REF,
     PY19_FIELD_UOM_CATEGORY,
     XML19_VIEW_UOM_CATEGORY,
     PY19_FIELD_UNKNOWN_COMODEL,
@@ -4332,6 +4390,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "manifest_comodel_depend": _eval_manifest_comodel_depend,
     "xml_view_model_renamed": _eval_xml_view_model_renamed,
     "xml_record_ref_remap": _eval_xml_record_ref_remap,
+    "xml_view_id_eval_bare": _eval_xml_view_id_eval_bare,
     "field_param_select": _eval_field_param_select,
     "field_param_states": _eval_field_param_states,
     "tree_view_node": _eval_tree_view_node,

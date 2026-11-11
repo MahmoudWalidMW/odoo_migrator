@@ -1004,6 +1004,61 @@ def generate_xml_record_ref_patch(
     )
 
 
+def generate_xml_view_id_eval_ref_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Convert broken eval='record_xmlid' on Relational fields (like view_id) to ref='record_xmlid'."""
+    lines = original_text.splitlines(keepends=True)
+    if finding.start_line < 1 or finding.start_line > len(lines):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"Line {finding.start_line} out of range.",
+            finding_id=finding.id,
+        )
+
+    target_line = lines[finding.start_line - 1]
+    line_start_byte = sum(len(lines[i].encode("utf-8")) for i in range(finding.start_line - 1))
+
+    match = re.search(r'\beval=(["\'])([A-Za-z_]\w*)\1', target_line)
+    if not match:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Could not locate eval='identifier' on line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    q = match.group(1)
+    ident = match.group(2)
+    start_byte = line_start_byte + len(target_line[:match.start()].encode("utf-8"))
+    end_byte = line_start_byte + len(target_line[:match.end()].encode("utf-8"))
+
+    edits = [
+        SourceEdit(
+            start_byte=start_byte,
+            end_byte=end_byte,
+            replacement=f'ref={q}{ident}{q}',
+            description=f"Convert invalid eval='{ident}' to ref='{ident}'",
+        )
+    ]
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("xml_eval_converted_to_ref", "strict_xml_parse_succeeds"),
+        required_validators=("strict_xml_parse", "rescan_clears_finding"),
+    )
+
+
 def generate_xml_uom_category_field_patch(
     finding: Finding,
     rule: RuleDefinition,

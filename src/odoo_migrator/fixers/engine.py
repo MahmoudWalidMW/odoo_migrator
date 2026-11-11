@@ -70,6 +70,7 @@ from .rewriters.xml_chatter_and_cron import (
     generate_xml_stock_valuation_layer_patch,
     generate_xml_view_model_patch,
     generate_xml_record_ref_patch,
+    generate_xml_view_id_eval_ref_patch,
     generate_xml_uom_category_field_patch,
     generate_xml_res_groups_category_hidden_patch,
     generate_xml_field_groups_id_patch,
@@ -114,6 +115,7 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-VIEW-STOCK-VALUATION-LAYER-001", generate_xml_stock_valuation_layer_patch)
     registry.register("XML19-VIEW-MODEL-RENAMED-001", generate_xml_view_model_patch)
     registry.register("XML19-RECORD-REF-REMAP-001", generate_xml_record_ref_patch)
+    registry.register("XML19-FIELD-EVAL-BARE-REF-001", generate_xml_view_id_eval_ref_patch)
     registry.register("PY19-FIELD-UOM-CATEGORY-001", generate_py_uom_category_field_patch)
     registry.register("XML19-VIEW-UOM-CATEGORY-001", generate_xml_uom_category_field_patch)
     registry.register("XML19-RES-GROUPS-CATEGORY-HIDDEN-001", generate_xml_res_groups_category_hidden_patch)
