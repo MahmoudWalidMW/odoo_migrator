@@ -15,6 +15,7 @@ from odoo_migrator.rules.starter_rules import (
 from odoo_migrator.rules.engine import RuleEngine
 from odoo_migrator.scanners.javascript import JavaScriptScanner
 from odoo_migrator.scanners.manifest import ManifestScanner
+from odoo_migrator.scanners.description import DescriptionScanner
 from odoo_migrator.scanners.python import PythonScanner
 from odoo_migrator.scanners.xml import XmlScanner
 from .models import (
@@ -30,6 +31,7 @@ from .rewriters.manifest_version import (
     generate_manifest_comodel_dependency_patch,
     generate_manifest_version_patch,
 )
+from .rewriters.description import generate_description_xml_declaration_patch
 from .rewriters.py_simple_rewriters import (
     generate_py_field_select_patch,
     generate_py_model_rename_patch,
@@ -115,6 +117,7 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-VIEW-STOCK-VALUATION-LAYER-001", generate_xml_stock_valuation_layer_patch)
     registry.register("XML19-VIEW-MODEL-RENAMED-001", generate_xml_view_model_patch)
     registry.register("XML19-RECORD-REF-REMAP-001", generate_xml_record_ref_patch)
+    registry.register("XML19-DESCRIPTION-XML-DECLARATION-001", generate_description_xml_declaration_patch)
     registry.register("XML19-FIELD-EVAL-BARE-REF-001", generate_xml_view_id_eval_ref_patch)
     registry.register("PY19-FIELD-UOM-CATEGORY-001", generate_py_uom_category_field_patch)
     registry.register("XML19-VIEW-UOM-CATEGORY-001", generate_xml_uom_category_field_patch)
@@ -403,6 +406,13 @@ class FixEngine:
             )
         elif finding.file_path.endswith(".js"):
             obs_list = JavaScriptScanner.scan_text(
+                text,
+                module=mod_name,
+                file=finding.file_path,
+                scope=scope_str,
+            )
+        elif finding.file_path.replace("\\", "/").endswith("static/description/index.html"):
+            obs_list = DescriptionScanner.scan_text(
                 text,
                 module=mod_name,
                 file=finding.file_path,

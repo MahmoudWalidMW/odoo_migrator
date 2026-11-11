@@ -12,6 +12,7 @@ from typing import Any
 
 from .javascript import JavaScriptScanner
 from .manifest import ManifestScanner
+from .description import DescriptionScanner
 from .models import Observation, normalized
 from .python import PythonScanner
 from .xml import XmlScanner
@@ -114,6 +115,8 @@ class ScannerOrchestrator:
                 result.extend(XmlScanner.scan_text(text, context.module, file_id, scope))
             elif path.suffix in {".js", ".ts"}:
                 result.extend(JavaScriptScanner.scan_text(text, context.module, file_id, scope, classification.is_runtime_referenced_vendor or relative in runtime_assets))
+            elif relative == "static/description/index.html":
+                result.extend(DescriptionScanner.scan_text(text, context.module, file_id, scope))
         return normalized(result), list(context.manifest.diagnostics)
 
     def scan_path(self, target_path: Path | str, absolute_paths: bool = True) -> tuple[list[Observation], list[Any]]:
@@ -173,6 +176,8 @@ class ScannerOrchestrator:
                 obs = XmlScanner.scan_text(text, module_name, file_id, scope)
             elif ext in {".js", ".ts"}:
                 obs = JavaScriptScanner.scan_text(text, module_name, file_id, scope)
+            elif rel_posix == "static/description/index.html":
+                obs = DescriptionScanner.scan_text(text, module_name, file_id, scope)
             return normalized(obs), diag
 
         if (path / "__manifest__.py").exists():

@@ -2652,6 +2652,32 @@ def _eval_py_sql_constraints(
 # Rule definitions
 # ═══════════════════════════════════════════════════════════════════════════
 
+XML19_DESCRIPTION_XML_DECLARATION = RuleDefinition(
+    rule_id="XML19-DESCRIPTION-XML-DECLARATION-001",
+    title="XML encoding declaration in module description HTML",
+    explanation=(
+        "Odoo 19 parses static/description/index.html as Unicode HTML; an XML encoding declaration "
+        "is rejected by lxml in that input mode."
+    ),
+    suggestion="Remove the XML encoding declaration from static/description/index.html.",
+    observation_kinds=("DESCRIPTION_XML_DECLARATION",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=19,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.DESCRIPTION,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="source_observation",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/html_description_xml_declaration.html",),
+    negative_fixtures=("tests/fixtures/negative/html_description_without_xml_declaration.html",),
+)
+
 PY16_DECORATOR_API_ONE = RuleDefinition(
     rule_id="PY16-DECO-API-ONE-001",
     title="Removed @api.one decorator",
@@ -4301,6 +4327,7 @@ XML19_FIELD_EVAL_BARE_REF = RuleDefinition(
 # ═══════════════════════════════════════════════════════════════════════════
 
 STARTER_RULES: tuple[RuleDefinition, ...] = (
+    XML19_DESCRIPTION_XML_DECLARATION,
     PY16_DECORATOR_API_ONE,
     PY16_DECORATOR_API_MULTI,
     PY19_ROUTE_TYPE_JSON,
