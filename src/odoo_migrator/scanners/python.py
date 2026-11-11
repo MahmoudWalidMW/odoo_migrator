@@ -31,6 +31,17 @@ WELL_KNOWN_RELATIONAL_COMODELS: dict[str, str] = {
     "picking_id": "stock.picking",
 }
 
+WELL_KNOWN_MODEL_FIELD_COMODELS: dict[tuple[str | None, str], str] = {
+    ("purchase.order", "order_line"): "purchase.order.line",
+    ("sale.order", "order_line"): "sale.order.line",
+    (None, "purchase_lines"): "purchase.order.line",
+    (None, "move_line_ids"): "stock.move.line",
+    (None, "move_line_ids_without_package"): "stock.move.line",
+    (None, "move_ids"): "stock.move",
+    (None, "move_ids_without_package"): "stock.move",
+    ("account.move", "invoice_line_ids"): "account.move.line",
+}
+
 
 def _domain(value):
     """Recognize only literal Odoo-domain grammar, never dictionaries."""
@@ -56,10 +67,11 @@ class PythonScanner(ast.NodeVisitor):
     def current_recordset_aliases(self) -> dict[str, str]:
         return self.recordset_alias_stack[-1] if self.recordset_alias_stack else {}
 
-    def _infer_recordset_model(self, node) -> str | None:
+    def _infer_recordset_model(self, node, aliases: dict[str, str] | None = None) -> str | None:
         """Infer only explicit env/model recordsets; never infer from variable names."""
+        active_aliases = aliases if aliases is not None else self.current_recordset_aliases
         if isinstance(node, ast.Name):
-            return self.current_recordset_aliases.get(node.id)
+            return active_aliases.get(node.id)
         if isinstance(node, ast.Subscript) and (
             (isinstance(node.value, ast.Attribute) and node.value.attr == "env")
             or (isinstance(node.value, ast.Name) and node.value.id == "env")
@@ -68,11 +80,16 @@ class PythonScanner(ast.NodeVisitor):
             return key if isinstance(key, str) else None
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr in {"browse", "search", "search_count", "sudo", "with_context", "with_company", "with_user", "filtered", "sorted", "mapped"}:
-                return self._infer_recordset_model(node.func.value)
+                return self._infer_recordset_model(node.func.value, active_aliases)
         if isinstance(node, ast.Attribute):
+            parent_model = self._infer_recordset_model(node.value, active_aliases)
+            if (parent_model, node.attr) in WELL_KNOWN_MODEL_FIELD_COMODELS:
+                return WELL_KNOWN_MODEL_FIELD_COMODELS[(parent_model, node.attr)]
+            if (None, node.attr) in WELL_KNOWN_MODEL_FIELD_COMODELS:
+                return WELL_KNOWN_MODEL_FIELD_COMODELS[(None, node.attr)]
             if node.attr in WELL_KNOWN_RELATIONAL_COMODELS:
                 return WELL_KNOWN_RELATIONAL_COMODELS[node.attr]
-            return self._infer_recordset_model(node.value)
+            return parent_model
         return None
 
     def _collect_recordset_aliases(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, str]:
@@ -80,17 +97,18 @@ class PythonScanner(ast.NodeVisitor):
         model_name = self.current_context.get("model_name")
         if model_name:
             aliases["self"] = model_name
-        for item in ast.walk(node):
-            if isinstance(item, ast.Assign):
-                model = self._infer_recordset_model(item.value)
-                if model:
-                    for target in item.targets:
-                        if isinstance(target, ast.Name):
-                            aliases[target.id] = model
-            elif isinstance(item, (ast.For, ast.AsyncFor)):
-                model = self._infer_recordset_model(item.iter)
-                if model and isinstance(item.target, ast.Name):
-                    aliases[item.target.id] = model
+        for _ in range(2):
+            for item in ast.walk(node):
+                if isinstance(item, ast.Assign):
+                    model = self._infer_recordset_model(item.value, aliases)
+                    if model:
+                        for target in item.targets:
+                            if isinstance(target, ast.Name):
+                                aliases[target.id] = model
+                elif isinstance(item, (ast.For, ast.AsyncFor)):
+                    model = self._infer_recordset_model(item.iter, aliases)
+                    if model and isinstance(item.target, ast.Name):
+                        aliases[item.target.id] = model
         return aliases
 
     def _inspect_class_model(self, node: ast.ClassDef) -> tuple[str | None, ResolutionCertainty]:

@@ -44,7 +44,12 @@ def generate_xml_act_view_mode_patch(
         )
 
     target_elem = None
-    for rec in root.xpath(".//record[@model='ir.actions.act_window'] | .//act_window"):
+    for rec in root.xpath(
+        ".//record[@model='ir.actions.act_window'] | "
+        ".//record[@model='ir.actions.act_window.view'] | "
+        ".//act_window | "
+        ".//field[@name='view_ids']//record"
+    ):
         for field in rec.xpath("./field[@name='view_mode']"):
             if finding.start_line and field.sourceline == finding.start_line:
                 target_elem = field

@@ -808,6 +808,7 @@ DIRECT_RENAMED_FIELDS: dict[tuple[str, str], str] = {
     ("stock.move.line", "reserved_uom_qty"): "quantity_product_uom",
     ("stock.move", "quantity_done"): "quantity",
     ("purchase.order.line", "product_uom"): "product_uom_id",
+    ("purchase.order.line", "taxes_id"): "tax_ids",
     ("sale.order.line", "product_uom"): "product_uom_id",
     ("account.move.line", "invoice_line_tax_ids"): "tax_ids",
     ("account.move", "date_invoice"): "invoice_date",
@@ -1321,10 +1322,6 @@ def _eval_stock_move_line_qty_done(
     is_stock_var = (
         (observation.kind == "ATTRIBUTE_ACCESS" and (base.startswith("self") or data.get("resolved_model")) and model_name in {"stock.move", "stock.move.line"})
         or (observation.kind == "DICT_ACCESS" and model_name in {"stock.move", "stock.move.line"})
-        or (attr in ("qty_done", "reserved_uom_qty") and (
-            model_name in {"stock.move", "stock.move.line"}
-            or any(k in base for k in ("move_line", "stock_line", "line", "sml"))
-        ))
     )
 
     if attr in ("qty_done", "reserved_uom_qty", "quantity_done") and is_stock_var:
@@ -1509,7 +1506,7 @@ def _eval_field_unknown_comodel(
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No string comodel.")
 
     provider_modules: set[str] = set()
-    project_dependencies = context.get("project_dependencies", {}).get(observation.module, set())
+    project_dependencies = set(context.get("project_dependencies", {}).get(observation.module, set())) | {"base"}
     known_provider = KNOWN_COMODEL_MODULE_MAP.get(comodel)
     if known_provider and known_provider in project_dependencies:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Known comodel provider is declared in the addon's dependencies.")
@@ -2088,6 +2085,49 @@ def _eval_view_inherit_missing(
     if "." not in parent_xmlid and observation.module:
         parent_xmlid = f"{observation.module}.{parent_xmlid}"
 
+    if parent_xmlid.startswith("account_reports.search_template") or parent_xmlid in (
+        "account_reports.filter_info_template",
+        "account_reports.main_template",
+        "account_reports.line_template",
+    ):
+        return RuleEvaluationResult(
+            state=EvaluationState.NO_MATCH,
+            reason="Handled by specialized rule XML19-ACCOUNT-REPORTS-TEMPLATE-001.",
+        )
+
+    from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _KNOWN_VIEW_INHERIT_REMAPS
+    mapped_view = _KNOWN_VIEW_INHERIT_REMAPS.get(parent_xmlid)
+    if mapped_view and (target_index is None or not target_index.has_xmlid(parent_xmlid)):
+        new_mod = mapped_view.split(".", 1)[0] if "." in mapped_view else ""
+        can_auto_remap = (
+            target_index is None
+            or not target_index.has_module(new_mod)
+            or not bool(getattr(target_index.data, "xmlids", None))
+            or target_index.has_xmlid(mapped_view)
+        )
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"Inherited view references renamed parent XML ID '{parent_xmlid}' -> '{mapped_view}'.",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"View inherits from '{parent_xmlid}'.",
+                    details={"parent_xmlid": parent_xmlid, "mapped_view": mapped_view},
+                ),
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.TARGET_XMLID_ABSENT_CERTAIN,
+                    reason=f"Parent XML ID '{parent_xmlid}' was renamed to '{mapped_view}' in Odoo 19.",
+                    details={"xmlid": parent_xmlid, "mapped_view": mapped_view},
+                ),
+            ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO if can_auto_remap else FixPolicy.MANUAL,
+                "fix_risk": FixRisk.MECHANICAL if can_auto_remap else FixRisk.SEMANTIC,
+            },
+        )
+
     res = resolve_target_xmlid_absent_certain(
         rule,
         observation,
@@ -2095,8 +2135,6 @@ def _eval_view_inherit_missing(
         {**context, "xmlid": parent_xmlid},
     )
     if res.state is EvidenceState.SATISFIED:
-        from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _KNOWN_VIEW_INHERIT_REMAPS
-        mapped_view = _KNOWN_VIEW_INHERIT_REMAPS.get(parent_xmlid)
         can_auto_remap = bool(mapped_view and (target_index is None or target_index.has_xmlid(mapped_view)))
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
@@ -2142,6 +2180,49 @@ def _eval_view_xpath_broken(
 
     if "." not in parent_xmlid and observation.module:
         parent_xmlid = f"{observation.module}.{parent_xmlid}"
+
+    # Defer stock.view_picking_form inline move form XPath to XML19-PICKING-INLINE-MOVE-FORM-001
+    if parent_xmlid == "stock.view_picking_form" and re.search(r"move_ids(?:_without_package)?/form\b", selector):
+        return RuleEvaluationResult(
+            state=EvaluationState.NO_MATCH,
+            reason="Handled by specialized rule XML19-PICKING-INLINE-MOVE-FORM-001.",
+        )
+
+    # Defer module-specific res.config.settings legacy XPaths to XML19-RES-CONFIG-SETTINGS-001
+    if parent_xmlid != "base.res_config_settings_view_form" and "res_config_settings" in parent_xmlid and "//div" in selector:
+        return RuleEvaluationResult(
+            state=EvaluationState.NO_MATCH,
+            reason="Handled by specialized rule XML19-RES-CONFIG-SETTINGS-001.",
+        )
+
+    # In Odoo 18/19, <tree> is completely replaced by <list> in all ir.ui.view architectures
+    if (
+        not obs_ctx.get("qweb_template")
+        and obs_ctx.get("record_model") == "ir.ui.view"
+        and re.search(r"(^|/)tree(?=$|/|\[)", selector)
+    ):
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=f"XPath '{selector}' uses legacy 'tree' view node step in '{parent_xmlid}' (replaced by 'list' in Odoo 18/19).",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"XPath '{selector}' targets legacy <tree> step in '{parent_xmlid}'.",
+                    details={"selector": selector, "parent_xmlid": parent_xmlid},
+                ),
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.DIRECT_PARENT_VIEW_AVAILABLE,
+                    reason="Odoo 18/19 view architectures replace all <tree> view tags with <list>.",
+                    details={"parent_xmlid": parent_xmlid},
+                ),
+            ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO,
+                "fix_risk": FixRisk.MECHANICAL,
+            },
+        )
 
     # A qualified action XMLID is intentionally namespace-safe in a custom
     # inherited view; do not classify it as a broken XPath merely because the
@@ -4181,10 +4262,9 @@ XML19_CRON_DOALL = RuleDefinition(
     rule_id="XML19-CRON-DOALL-001",
     title="Removed ir.cron.doall field in Odoo 19",
     explanation=(
-        "The ir.cron.doall field is not available in the Odoo 19 target model. "
-        "Its removal changes missed-execution behavior, so the source must be reviewed manually."
+        "The ir.cron.doall field was removed from the ir.cron model in Odoo 19."
     ),
-    suggestion="Review the cron's missed-execution requirement and remove or redesign the field manually.",
+    suggestion="Remove <field name='doall'>...</field> from the ir.cron record.",
     observation_kinds=("CRON_FIELD",),
     packs=("18_to_19",),
     from_min=16,
@@ -4194,8 +4274,8 @@ XML19_CRON_DOALL = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.COMPATIBILITY,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="xml_cron_doall",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -4205,13 +4285,11 @@ XML19_CRON_DOALL = RuleDefinition(
 
 XML19_REMOVED_GROUP_FIELDS = RuleDefinition(
     rule_id="XML19-REMOVED-GROUP-FIELDS-001",
-    title="Odoo 19 groups field migration requires review",
+    title="Odoo 19 res.groups category_id migration to res.groups.privilege",
     explanation=(
-        "Odoo 19 renamed groups_id to group_ids on affected technical models. "
-        "res.groups.category_id was replaced by privilege_id and a res.groups.privilege record, "
-        "so category migration is semantic rather than a blind field rename."
+        "Odoo 19 replaced res.groups.category_id with privilege_id referencing a res.groups.privilege record."
     ),
-    suggestion="Use group_ids for proven technical-model mappings; manually migrate res.groups categories to privileges.",
+    suggestion="Migrate res.groups category_id to a res.groups.privilege record and privilege_id, or remove external category_id.",
     observation_kinds=("XML_FIELD",),
     packs=("18_to_19", "target_19"),
     from_min=16,
@@ -4221,8 +4299,8 @@ XML19_REMOVED_GROUP_FIELDS = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.MANUAL,
-    fix_risk=FixRisk.SEMANTIC,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="xml_removed_groups_fields",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -4477,6 +4555,566 @@ XML19_FIELD_EVAL_BARE_REF = RuleDefinition(
 )
 
 
+def _eval_xml_view_field_rename(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XML_FIELD or VIEW_NODE in views/subviews using renamed or removed Odoo 19 core fields."""
+    obs_ctx = observation.context or {}
+    if not obs_ctx.get("view_arch") or obs_ctx.get("record_model") != "ir.ui.view":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not inside an ir.ui.view arch.")
+
+    view_model = obs_ctx.get("view_model") or ""
+    if not view_model:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="View model is unknown.")
+
+    data = observation.data or {}
+    if observation.kind == "VIEW_NODE":
+        decorations = data.get("decorations") or {}
+        if view_model == "stock.move" and any("scrapped" in str(v) for v in decorations.values()):
+            return RuleEvaluationResult(
+                state=EvaluationState.MATCH,
+                reason="stock.move.scrapped was removed in Odoo 19; remove 'scrapped' from list/tree decoration attributes.",
+                target_context={
+                    "model": view_model,
+                    "action": "remove_decoration",
+                    "old_field": "scrapped",
+                    "tag": data.get("tag") or "list",
+                },
+                evidence=(
+                    EvidenceResolution(
+                        state=EvidenceState.SATISFIED,
+                        requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                        reason="View decoration references removed field 'scrapped' on stock.move.",
+                        details={"model": view_model, "decorations": decorations},
+                    ),
+                ),
+            )
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No obsolete decoration on view node.")
+
+    if observation.kind == "XML_FIELD":
+        field_name = data.get("name") or ""
+        if view_model == "stock.move" and field_name == "scrapped":
+            return RuleEvaluationResult(
+                state=EvaluationState.MATCH,
+                reason="stock.move.scrapped was removed in Odoo 19; remove <field name='scrapped'/> from view.",
+                target_context={
+                    "model": view_model,
+                    "action": "remove_field",
+                    "old_field": "scrapped",
+                },
+                evidence=(
+                    EvidenceResolution(
+                        state=EvidenceState.SATISFIED,
+                        requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                        reason="View references removed field 'scrapped' on stock.move.",
+                        details={"model": view_model, "field": field_name},
+                    ),
+                ),
+            )
+        replacement = DIRECT_RENAMED_FIELDS.get((view_model, field_name))
+        if replacement:
+            return RuleEvaluationResult(
+                state=EvaluationState.MATCH,
+                reason=f"View field '{field_name}' on '{view_model}' was renamed to '{replacement}' in Odoo 19.",
+                target_context={
+                    "model": view_model,
+                    "action": "rename",
+                    "old_field": field_name,
+                    "target_field": replacement,
+                },
+                evidence=(
+                    EvidenceResolution(
+                        state=EvidenceState.SATISFIED,
+                        requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                        reason=f"View <field name='{field_name}'> belongs to '{view_model}' (renamed to '{replacement}').",
+                        details={"model": view_model, "old_field": field_name, "target_field": replacement},
+                    ),
+                ),
+            )
+
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a renamed or removed view field.")
+
+
+def _eval_xml_act_window_target_inline(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match ACT_WINDOW_TARGET observations where target='inline'."""
+    if observation.kind != "ACT_WINDOW_TARGET":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ACT_WINDOW_TARGET observation.")
+    val = str((observation.data or {}).get("value") or "").strip()
+    if val == "inline":
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="ir.actions.act_window target='inline' is obsolete in Odoo 19 (views open in standard 'current' target).",
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="Action specifies <field name='target'>inline</field>.",
+                    details={"value": val, "record_id": (observation.data or {}).get("record_id")},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Action target is not 'inline'.")
+
+
+def _eval_xml_res_config_settings(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match RES_CONFIG_SETTINGS_LEGACY observations on res.config.settings views."""
+    if observation.kind != "RES_CONFIG_SETTINGS_LEGACY":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a RES_CONFIG_SETTINGS_LEGACY observation.")
+    data = observation.data or {}
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=(
+            "res.config.settings view uses legacy Bootstrap settings layout "
+            "(app_settings_block / o_settings_container / o_setting_box / <div position='...'>) "
+            "instead of Odoo 19 <app>, <block>, and <setting> tags."
+        ),
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="Detected legacy res.config.settings structure.",
+                details=data,
+            ),
+        ),
+    )
+
+
+def _eval_xml_report_tag(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match REPORT_TAG observations (<report .../> removed in Odoo 19)."""
+    if observation.kind != "REPORT_TAG":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a REPORT_TAG observation.")
+    data = observation.data or {}
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason="The <report> XML shortcut tag was removed in Odoo 19; use <record model='ir.actions.report'> instead.",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="Detected deprecated <report> XML tag.",
+                details=data,
+            ),
+        ),
+    )
+
+
+def _eval_xml_picking_inline_move_form(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XPATH targeting removed inline <form> inside move_ids_without_package / move_ids on stock.view_picking_form."""
+    if observation.kind != "XPATH":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XPATH observation.")
+    selector = str((observation.data or {}).get("selector") or "").strip()
+    obs_ctx = observation.context or {}
+    parent_xmlid = str(obs_ctx.get("parent_xmlid") or "").strip()
+    view_model = str(obs_ctx.get("view_model") or "").strip()
+    if (parent_xmlid == "stock.view_picking_form" or view_model == "stock.picking") and re.search(
+        r"move_ids(?:_without_package)?['\"\]]*/form\b", selector
+    ):
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=(
+                "stock.view_picking_form no longer defines an inline <form> inside move_ids_without_package / move_ids in Odoo 19. "
+                "Migrate custom fields to 'stock.view_stock_move_operations' or the list subview, or unlink this view from __manifest__.py if redundant."
+            ),
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"XPath '{selector}' targets removed inline move <form> in '{parent_xmlid}'.",
+                    details={"selector": selector, "parent_xmlid": parent_xmlid},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Does not target inline move form on stock.picking.")
+
+
+def _eval_xml_account_reports_template(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match QWEB_TEMPLATE inheriting removed or refactored account_reports templates in Odoo 19."""
+    if observation.kind != "QWEB_TEMPLATE":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a QWEB_TEMPLATE observation.")
+    inherit_id = str((observation.data or {}).get("inherit_id") or "").strip()
+    if not inherit_id:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No inherit_id on template.")
+
+    if inherit_id.startswith("account_reports.search_template"):
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=(
+                f"Template inherits removed QWeb search template '{inherit_id}'. "
+                "In Odoo 17–19, account_reports search filters were migrated to OWL components "
+                "(AccountReportFilters / account_reports.AccountReportFiltersCustomizable). "
+                "Remove this legacy QWeb template from __manifest__.py or migrate the filter to an OWL component extension."
+            ),
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"QWeb template inherits removed '{inherit_id}'.",
+                    details={"inherit_id": inherit_id, "template_id": (observation.data or {}).get("id")},
+                ),
+            ),
+        )
+    if inherit_id == "account_reports.filter_info_template":
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=(
+                "Template inherits 'account_reports.filter_info_template', which was replaced by "
+                "'account_reports.pdf_export_filters' in Odoo 19 (where filter data is passed via 'filters' instead of 'options')."
+            ),
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason="QWeb template inherits obsolete 'account_reports.filter_info_template'.",
+                    details={
+                        "inherit_id": inherit_id,
+                        "replacement": "account_reports.pdf_export_filters",
+                        "template_id": (observation.data or {}).get("id"),
+                    },
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a legacy account_reports QWeb template.")
+
+
+def _eval_xml_qweb_destructive_page_replace(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XPATH position='replace' on //div[@class='page'] or //div[hasclass('page')] in a non-primary extension QWeb template."""
+    if observation.kind != "XPATH":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XPATH observation.")
+    obs_ctx = observation.context or {}
+    if not obs_ctx.get("qweb_template"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not inside a QWeb <template>.")
+    data = observation.data or {}
+    pos = (data.get("position") or "").strip()
+    selector = (data.get("selector") or "").strip()
+    tmpl_id = (obs_ctx.get("view_xmlid") or "").strip()
+    parent_xmlid = (obs_ctx.get("parent_xmlid") or "").strip()
+    tmpl_full_xmlid = f"{observation.module}.{tmpl_id}" if (tmpl_id and "." not in tmpl_id) else tmpl_id
+    primary = str(obs_ctx.get("template_primary") or "").strip().lower() in ("true", "1")
+
+    if (
+        pos == "replace"
+        and tmpl_id
+        and parent_xmlid
+        and tmpl_full_xmlid != parent_xmlid
+        and not primary
+        and re.search(r"//div\[(?:@class=['\"]page['\"]|hasclass\(['\"]page['\"]\))\]$", selector)
+    ):
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=(
+                f"Template '{tmpl_id}' inherits '{parent_xmlid}' without primary='True' and replaces the entire '.page' container "
+                f"({selector}), which destructively overwrites the parent report layout and breaks downstream XPath hooks "
+                "(such as div[@name='address_same_block']). Add primary='True' if this is a standalone report template, "
+                "and use hasclass('page') instead of @class='page'."
+            ),
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"Non-primary extension template '{tmpl_id}' replaces '{selector}' on '{parent_xmlid}'.",
+                    details={"template_id": tmpl_id, "parent_xmlid": parent_xmlid, "selector": selector},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a destructive non-primary .page replacement.")
+
+
+def _eval_manifest_xml_inherit_depend(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match VIEW_INHERIT_ID where the parent XMLID's external module is missing from the addon's declared manifest dependencies."""
+    if observation.kind != "VIEW_INHERIT_ID":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a VIEW_INHERIT_ID observation.")
+    parent_xmlid = str((observation.data or {}).get("parent_xmlid") or "").strip()
+    if "." not in parent_xmlid:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Same-module XMLID.")
+    ext_mod = parent_xmlid.split(".", 1)[0]
+    if not ext_mod or ext_mod == observation.module or ext_mod == "base":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Same module or base.")
+
+    project_deps_map = context.get("project_dependencies") or {}
+    if observation.module not in project_deps_map:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No manifest dependency context for module.")
+
+    declared_deps = set(project_deps_map.get(observation.module) or ())
+    visible_deps = set(declared_deps) | {"base", observation.module}
+    if target_index is not None:
+        for dep in declared_deps:
+            visible_deps.update(target_index.module_dependency_closure(dep))
+
+    if ext_mod not in visible_deps:
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=(
+                f"XML view/template inherits from '{parent_xmlid}', but module '{ext_mod}' is not declared in "
+                f"'{observation.module}/__manifest__.py' depends ({sorted(declared_deps)})."
+            ),
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"External inherit_id '{parent_xmlid}' requires module '{ext_mod}' in manifest 'depends'.",
+                    details={
+                        "parent_xmlid": parent_xmlid,
+                        "missing_dependency": ext_mod,
+                        "declared_dependencies": sorted(declared_deps),
+                    },
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Parent view module is in dependency closure.")
+
+
+XML19_VIEW_FIELD_RENAME = RuleDefinition(
+    rule_id="XML19-VIEW-FIELD-RENAME-001",
+    title="XML view or subview uses renamed or removed Odoo 19 core field",
+    explanation=(
+        "An ir.ui.view or embedded relational subview references a core field that was renamed "
+        "(e.g. product_uom -> product_uom_id, taxes_id -> tax_ids on purchase.order.line; quantity_done -> quantity on stock.move) "
+        "or removed (stock.move.scrapped) in Odoo 19."
+    ),
+    suggestion="Rename the view field to its Odoo 19 name or remove obsolete stock.move.scrapped references.",
+    observation_kinds=("XML_FIELD", "VIEW_NODE"),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_view_field_rename",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_direct_renamed_fields.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
+)
+
+XML19_ACT_WINDOW_TARGET_INLINE = RuleDefinition(
+    rule_id="XML19-ACT-WINDOW-TARGET-INLINE-001",
+    title="Obsolete target='inline' on ir.actions.act_window in Odoo 19",
+    explanation=(
+        "The 'inline' target mode on ir.actions.act_window is obsolete in Odoo 19; standard actions open in the 'current' target."
+    ),
+    suggestion="Remove <field name='target'>inline</field> from the ir.actions.act_window record.",
+    observation_kinds=("ACT_WINDOW_TARGET",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_act_window_target_inline",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_act_window_tree_mode.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
+)
+
+XML19_RES_CONFIG_SETTINGS = RuleDefinition(
+    rule_id="XML19-RES-CONFIG-SETTINGS-001",
+    title="Legacy res.config.settings Bootstrap layout in Odoo 19",
+    explanation=(
+        "In Odoo 17–19, res.config.settings views replaced legacy Bootstrap containers "
+        "(div.app_settings_block, div.o_settings_container, div.o_setting_box, div.o_setting_left_pane, div.o_setting_right_pane) "
+        "with semantic <app>, <block>, and <setting> components."
+    ),
+    suggestion="Convert legacy res.config.settings HTML containers and XPath locators to <app>, <block>, and <setting> tags.",
+    observation_kinds=("RES_CONFIG_SETTINGS_LEGACY",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_res_config_settings",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_xpath_broken.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_xpath_valid.xml",),
+)
+
+XML19_REPORT_TAG = RuleDefinition(
+    rule_id="XML19-REPORT-TAG-001",
+    title="Removed <report> XML shortcut tag in Odoo 19",
+    explanation=(
+        "The legacy <report .../> XML shortcut tag was removed from Odoo's RNG schema and convert.py parser in Odoo 19."
+    ),
+    suggestion="Convert <report .../> into an explicit <record id='...' model='ir.actions.report'> definition.",
+    observation_kinds=("REPORT_TAG",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_report_tag",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_inherit_missing.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
+)
+
+XML19_PICKING_INLINE_MOVE_FORM = RuleDefinition(
+    rule_id="XML19-PICKING-INLINE-MOVE-FORM-001",
+    title="XPath targets removed inline <form> inside stock.picking move_ids in Odoo 19",
+    explanation=(
+        "In Odoo 19, stock.view_picking_form no longer defines an inline <form> subview inside move_ids_without_package / move_ids. "
+        "Detailed stock move form operations are handled by stock.view_stock_move_operations."
+    ),
+    suggestion="Move custom fields to inherit 'stock.view_stock_move_operations' or the list subview, or remove the obsolete view from __manifest__.py.",
+    observation_kinds=("XPATH",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_picking_inline_move_form",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_xpath_broken.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_xpath_valid.xml",),
+)
+
+XML19_ACCOUNT_REPORTS_TEMPLATE = RuleDefinition(
+    rule_id="XML19-ACCOUNT-REPORTS-TEMPLATE-001",
+    title="QWeb template inherits removed or refactored account_reports template in Odoo 19",
+    explanation=(
+        "In Odoo 17–19, account_reports replaced server-side QWeb search templates (account_reports.search_template*) "
+        "with OWL components (AccountReportFilters), and replaced account_reports.filter_info_template with "
+        "account_reports.pdf_export_filters."
+    ),
+    suggestion=(
+        "For search_template*: migrate the filter to an OWL component extension or unlink the legacy XML file from __manifest__.py. "
+        "For filter_info_template: inherit 'account_reports.pdf_export_filters' and read filter values from the 'filters' dict."
+    ),
+    observation_kinds=("QWEB_TEMPLATE",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_account_reports_template",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_inherit_missing.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_inherit_valid.xml",),
+)
+
+XML19_QWEB_DESTRUCTIVE_PAGE_REPLACE = RuleDefinition(
+    rule_id="XML19-QWEB-DESTRUCTIVE-PAGE-REPLACE-001",
+    title="Extension QWeb report template replaces entire .page container without primary='True'",
+    explanation=(
+        "A QWeb <template> with a distinct ID inherits a base report template without primary='True' and replaces "
+        "//div[@class='page'] or //div[hasclass('page')]. In Odoo 19, this overwrites the parent report layout globally "
+        "and breaks downstream XPath hooks (such as div[@name='address_same_block'])."
+    ),
+    suggestion="Add primary='True' to the <template> if it is a standalone report template, and use hasclass('page') in the XPath.",
+    observation_kinds=("XPATH",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_qweb_destructive_page_replace",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_xpath_broken.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_xpath_valid.xml",),
+)
+
+MAN19_DEP_XML_INHERIT = RuleDefinition(
+    rule_id="MAN19-DEP-XML-INHERIT-001",
+    title="XML view or template inherits from external module missing from manifest 'depends'",
+    explanation=(
+        "An XML view or QWeb template references an external module in inherit_id='module.xml_id', "
+        "but that module is not present in the addon's __manifest__.py 'depends' closure."
+    ),
+    suggestion="Add the inherited view's module to 'depends' in __manifest__.py.",
+    observation_kinds=("VIEW_INHERIT_ID",),
+    packs=("common", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="manifest_xml_inherit_depend",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_inherit_missing.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_inherit_valid.xml",),
+)
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Collections and Registries
 # ═══════════════════════════════════════════════════════════════════════════
@@ -4545,6 +5183,14 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_API_DEPENDS_RENAMED_PATH,
     PY17_STOCK_MOVE_LINE_QTY_DONE,
     PY18_PURCHASE_ORDER_LINE_UOM,
+    XML19_VIEW_FIELD_RENAME,
+    XML19_ACT_WINDOW_TARGET_INLINE,
+    XML19_RES_CONFIG_SETTINGS,
+    XML19_REPORT_TAG,
+    XML19_PICKING_INLINE_MOVE_FORM,
+    XML19_ACCOUNT_REPORTS_TEMPLATE,
+    XML19_QWEB_DESTRUCTIVE_PAGE_REPLACE,
+    MAN19_DEP_XML_INHERIT,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -4606,6 +5252,14 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "xml_kanban_box": _eval_xml_kanban_box,
     "py_name_get": _eval_py_name_get,
     "py_sql_constraints": _eval_py_sql_constraints,
+    "xml_view_field_rename": _eval_xml_view_field_rename,
+    "xml_act_window_target_inline": _eval_xml_act_window_target_inline,
+    "xml_res_config_settings": _eval_xml_res_config_settings,
+    "xml_report_tag": _eval_xml_report_tag,
+    "xml_picking_inline_move_form": _eval_xml_picking_inline_move_form,
+    "xml_account_reports_template": _eval_xml_account_reports_template,
+    "xml_qweb_destructive_page_replace": _eval_xml_qweb_destructive_page_replace,
+    "manifest_xml_inherit_depend": _eval_manifest_xml_inherit_depend,
 }
 
 

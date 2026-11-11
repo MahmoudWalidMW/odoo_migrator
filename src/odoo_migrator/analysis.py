@@ -92,11 +92,14 @@ def build_project_context(
                 else:
                     qualified = rec_id
                 if data.get("model") == "ir.ui.view" or kind == "QWEB_TEMPLATE":
+                    raw_arch = data.get("arch") or ""
                     view_meta = {
                         "xmlid": qualified,
                         "module": getattr(obs, "module", ""),
                         "model": ctx.get("view_model", ""),
                         "file": getattr(obs, "file", ""),
+                        "arch": raw_arch,
+                        "inherit_id": data.get("inherit_id") or ctx.get("parent_xmlid"),
                     }
                     project_views[rec_id] = view_meta
                     project_views[qualified] = view_meta

@@ -233,7 +233,13 @@ def generate_manifest_comodel_dependency_patch(
     quote = '"' if '"' in raw and "'" not in raw else "'"
     literal = f"{quote}{dependency}{quote}"
     if len(raw.splitlines()) == 1:
-        replacement = f", {literal}" if raw.strip() not in ("[]", "()", "set()") else literal
+        body = raw[:-1].rstrip()
+        if raw.strip() in ("[]", "()", "set()"):
+            replacement = literal
+        elif body.endswith(","):
+            replacement = f" {literal}"
+        else:
+            replacement = f", {literal}"
         edit_start = close
         edit_end = close
     else:

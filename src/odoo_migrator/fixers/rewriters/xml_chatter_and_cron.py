@@ -16,6 +16,7 @@ _KNOWN_VIEW_INHERIT_REMAPS: dict[str, str] = {
     "account_asset.view_account_asset_expense_form": "account_asset.view_account_asset_form",
     "hr.res_users_view_form_profile": "hr.res_users_view_form_preferences",
     "hr_contract.hr_contract_view_form": "hr.hr_contract_template_form_view",
+    "l10n_gcc_invoice.arabic_english_invoice": "l10n_gcc_invoice.l10n_gcc_report_invoice_document",
 }
 
 # Known Odoo 16 -> 19 record ref and group XML ID renames
@@ -509,6 +510,9 @@ def _candidate_xpath_replacements(expr: str, parent_xmlid: str) -> list[tuple[st
         ("ref", "memo", "account."),
         ("group_id", "plan_id", "analytic."),
         ("qty_done", "quantity", "stock."),
+        ("quantity_done", "quantity", ""),
+        ("product_uom", "product_uom_id", "purchase."),
+        ("taxes_id", "tax_ids", "purchase."),
         ("contract_id", "version_id", "hr_payroll."),
     )
     for old_fname, new_fname, view_prefix in _VIEW_FIELD_RENAMES:
@@ -611,30 +615,31 @@ def generate_xml_xpath_remap_patch(
         parent_xmlid = f"{mod_name}.{parent_xmlid}"
 
     parent_root = _resolve_parent_view_root(parent_xmlid, context) if parent_xmlid else None
-    if parent_root is None:
-        return FixResult(
-            rule_id=rule.rule_id,
-            file_path=finding.file_path,
-            status=FixStatus.SKIPPED_AMBIGUOUS,
-            reason=f"Parent view '{parent_xmlid}' architecture is unavailable for XPath verification.",
-            finding_id=finding.id,
-        )
-
-    parent_tree = etree.ElementTree(parent_root)
     verified_expr: str | None = None
     verified_reason: str = ""
-    for cand_expr, cand_reason in _candidate_xpath_replacements(expr, parent_xmlid):
-        try:
-            matched = parent_tree.xpath(cand_expr)
-            if isinstance(matched, list) and len(matched) >= 1:
-                # For simplified field path fallback, require an unambiguous single match in parent arch
-                if cand_reason.startswith("Simplify brittle container") and len(matched) != 1:
-                    continue
-                verified_expr = cand_expr
-                verified_reason = cand_reason
-                break
-        except Exception:
-            continue
+
+    if parent_root is not None:
+        parent_tree = etree.ElementTree(parent_root)
+        for cand_expr, cand_reason in _candidate_xpath_replacements(expr, parent_xmlid):
+            try:
+                matched = parent_tree.xpath(cand_expr)
+                if isinstance(matched, list) and len(matched) >= 1:
+                    if cand_reason.startswith("Simplify brittle container") and len(matched) != 1:
+                        continue
+                    verified_expr = cand_expr
+                    verified_reason = cand_reason
+                    break
+            except Exception:
+                continue
+
+    if verified_expr is None and record is not None and re.search(r"(^|/)tree(?=$|/|\[)", expr):
+        expr_list = re.sub(r"(^|/)tree(?=$|/|\[)", r"\1list", expr)
+        if "move_ids" in expr_list and ("@name='quantity_done'" in expr_list or '@name="quantity_done"' in expr_list):
+            expr_list = expr_list.replace("@name='quantity_done'", "@name='quantity'").replace('@name="quantity_done"', '@name="quantity"')
+            verified_reason = "Rename <tree> step to <list> and 'quantity_done' to 'quantity' in XPath expression"
+        else:
+            verified_reason = "Rename <tree> step to <list> in XPath expression"
+        verified_expr = expr_list
 
     if verified_expr is None:
         return FixResult(
@@ -701,7 +706,7 @@ def generate_xml_view_inherit_remap_patch(
     original_text: str,
     context: dict[str, Any],
 ) -> PatchPlan | FixResult:
-    """Remap known renamed Odoo 19 parent view XML IDs in <field name='inherit_id' ref='...'/>."""
+    """Remap known renamed Odoo 19 parent view XML IDs in <field name='inherit_id' ref='...'/> or <template inherit_id='...'/>."""
     try:
         parser = etree.XMLParser(recover=False, remove_blank_text=False)
         root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
@@ -715,21 +720,31 @@ def generate_xml_view_inherit_remap_patch(
         )
 
     target_field = None
+    target_tag = "field"
+    attr_name = "ref"
     for elem in root.iter("field"):
         if elem.sourceline == finding.start_line and elem.get("name") == "inherit_id":
             target_field = elem
             break
 
     if target_field is None:
+        for elem in root.iter("template"):
+            if elem.sourceline == finding.start_line and elem.get("inherit_id"):
+                target_field = elem
+                target_tag = "template"
+                attr_name = "inherit_id"
+                break
+
+    if target_field is None:
         return FixResult(
             rule_id=rule.rule_id,
             file_path=finding.file_path,
             status=FixStatus.SKIPPED_STALE,
-            reason=f"No <field name='inherit_id'> found at line {finding.start_line}.",
+            reason=f"No <field name='inherit_id'> or <template inherit_id='...'> found at line {finding.start_line}.",
             finding_id=finding.id,
         )
 
-    old_ref = (target_field.get("ref") or "").strip()
+    old_ref = (target_field.get(attr_name) or "").strip()
     if not old_ref or old_ref not in _KNOWN_VIEW_INHERIT_REMAPS:
         return FixResult(
             rule_id=rule.rule_id,
@@ -741,7 +756,13 @@ def generate_xml_view_inherit_remap_patch(
 
     new_ref = _KNOWN_VIEW_INHERIT_REMAPS[old_ref]
     target_index = context.get("target_index")
-    if target_index is not None and not target_index.has_xmlid(new_ref):
+    new_mod = new_ref.split(".", 1)[0] if "." in new_ref else ""
+    if (
+        target_index is not None
+        and target_index.has_module(new_mod)
+        and bool(getattr(target_index.data, "xmlids", None))
+        and not target_index.has_xmlid(new_ref)
+    ):
         return FixResult(
             rule_id=rule.rule_id,
             file_path=finding.file_path,
@@ -750,31 +771,31 @@ def generate_xml_view_inherit_remap_patch(
             finding_id=finding.id,
         )
 
-    tag_span = _find_opening_tag_span(original_text, finding.start_line, "field", required_attr="ref")
+    tag_span = _find_opening_tag_span(original_text, finding.start_line, target_tag, required_attr=attr_name)
     if tag_span is None:
         return FixResult(
             rule_id=rule.rule_id,
             file_path=finding.file_path,
             status=FixStatus.SKIPPED_AMBIGUOUS,
-            reason=f"Cannot locate opening <field name='inherit_id'> tag at line {finding.start_line}.",
+            reason=f"Cannot locate opening <{target_tag}> tag at line {finding.start_line}.",
             finding_id=finding.id,
         )
 
     tag_start, tag_end = tag_span
     tag_text = original_text[tag_start:tag_end]
-    attr_span = _find_attr_span_in_tag(tag_text, "ref")
+    attr_span = _find_attr_span_in_tag(tag_text, attr_name)
     if attr_span is None:
         return FixResult(
             rule_id=rule.rule_id,
             file_path=finding.file_path,
             status=FixStatus.SKIPPED_AMBIGUOUS,
-            reason="Cannot locate ref attribute in <field name='inherit_id'> tag.",
+            reason=f"Cannot locate {attr_name} attribute in <{target_tag}> tag.",
             finding_id=finding.id,
         )
 
     raw_attr = tag_text[attr_span[0]:attr_span[1]]
     quote_char = "'" if "'" in raw_attr and '"' not in raw_attr else '"'
-    replacement = f"ref={quote_char}{new_ref}{quote_char}"
+    replacement = f"{attr_name}={quote_char}{new_ref}{quote_char}"
 
     edit = SourceEdit(
         start_byte=tag_start + attr_span[0],
@@ -1418,6 +1439,871 @@ def generate_xml_unqualified_view_action_ref_patch(
         expected_postconditions=("view_action_xmlid_qualified", "strict_xml_parse_succeeds"),
         required_validators=("strict_xml_parse", "rescan_clears_finding"),
     )
+
+
+def generate_xml_cron_doall_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remove <field name="doall">...</field> from ir.cron XML records."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_field = None
+    for rec in root.xpath(".//record[@model='ir.cron']"):
+        for field in rec.xpath("./field[@name='doall']"):
+            if field.sourceline == finding.start_line:
+                target_field = field
+                break
+        if target_field is not None:
+            break
+
+    if target_field is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <field name='doall'> on ir.cron found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    if finding.start_line > len(lines):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="Finding line exceeds file length.",
+            finding_id=finding.id,
+        )
+
+    line_start = sum(len(line) for line in lines[:finding.start_line - 1])
+    line_text = lines[finding.start_line - 1]
+    pattern = re.compile(
+        r"^[ \t]*<field\b[^>]*\bname\s*=\s*['\"]doall['\"][^>]*(?:/>|>[^<]*</field>)[ \t]*\r?\n?"
+    )
+    match = pattern.match(line_text)
+    if not match:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot cleanly isolate single-line <field name='doall'> at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    edit = SourceEdit(
+        start_byte=line_start,
+        end_byte=line_start + len(line_text),
+        replacement="",
+        description="Remove removed <field name='doall'> from ir.cron record",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("cron_doall_removed", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_xml_act_window_target_inline_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Remove obsolete <field name="target">inline</field> from ir.actions.act_window records."""
+    lines = original_text.splitlines(keepends=True)
+    if finding.start_line < 1 or finding.start_line > len(lines):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="Finding line out of range.",
+            finding_id=finding.id,
+        )
+
+    line_start = sum(len(line) for line in lines[:finding.start_line - 1])
+    line_text = lines[finding.start_line - 1]
+    pattern = re.compile(
+        r"^[ \t]*<field\b[^>]*\bname\s*=\s*['\"]target['\"][^>]*>\s*inline\s*</field>[ \t]*\r?\n?"
+    )
+    match = pattern.match(line_text)
+    if not match:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot isolate single-line <field name='target'>inline</field> at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    edit = SourceEdit(
+        start_byte=line_start,
+        end_byte=line_start + len(line_text),
+        replacement="",
+        description="Remove obsolete <field name='target'>inline</field> from ir.actions.act_window",
+    )
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("act_window_target_inline_removed", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_xml_res_groups_category_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Migrate res.groups <field name='category_id'/> to res.groups.privilege or remove external category_id."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    target_idx = finding.start_line - 1
+    if not (0 <= target_idx < len(lines)):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="Line index out of bounds.",
+            finding_id=finding.id,
+        )
+
+    target_field = None
+    target_group_rec = None
+    for rec in root.xpath(".//record[@model='res.groups']"):
+        for fld in rec.xpath("./field[@name='category_id']"):
+            if fld.sourceline == finding.start_line:
+                target_field = fld
+                target_group_rec = rec
+                break
+        if target_field is not None:
+            break
+
+    if target_field is None or target_group_rec is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <field name='category_id'> on res.groups found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    cat_ref = (target_field.get("ref") or target_field.text or "").strip()
+    cat_short = cat_ref.split(".")[-1] if cat_ref else ""
+
+    # Check if this category is defined locally in the same file OR shared by multiple groups in the file
+    local_cat_rec = None
+    for rec in root.xpath(".//record[@model='ir.module.category']"):
+        rid = (rec.get("id") or "").strip()
+        if rid and (rid == cat_ref or rid == cat_short):
+            local_cat_rec = rec
+            break
+
+    groups_sharing_cat = 0
+    for rec in root.xpath(".//record[@model='res.groups']"):
+        for fld in rec.xpath("./field[@name='category_id']"):
+            r = (fld.get("ref") or fld.text or "").strip()
+            if r == cat_ref and cat_ref:
+                groups_sharing_cat += 1
+
+    should_create_privilege = (local_cat_rec is not None) or (groups_sharing_cat >= 2 and bool(cat_short))
+
+    line_start = sum(len(line) for line in lines[:target_idx])
+    line_text = lines[target_idx]
+
+    if not should_create_privilege:
+        field_pattern = re.compile(
+            r"^[ \t]*<field\b[^>]*\bname=[\"']category_id[\"'][^>]*(?:/>|>.*?</field>)[ \t]*\r?\n?"
+        )
+        m = field_pattern.match(line_text)
+        if not m:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_AMBIGUOUS,
+                reason=f"Could not isolate <field name='category_id'> line at {finding.start_line}.",
+                finding_id=finding.id,
+            )
+        edit = SourceEdit(
+            start_byte=line_start,
+            end_byte=line_start + len(line_text),
+            replacement="",
+            description=f"Remove obsolete category_id='{cat_ref}' from res.groups record in Odoo 19",
+        )
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=(edit,),
+            expected_postconditions=("res_groups_category_migrated", "strict_xml_parse_succeeds"),
+            required_validators=("xml_strict_parse", "rescan_clears_finding"),
+        )
+
+    # Derive privilege XMLID and display name
+    mod_name = (finding.metadata or {}).get("module") or ""
+    slug = cat_short
+    for prefix in ("module_category_human_resources_", "module_category_", "module_", "bi_"):
+        if slug.startswith(prefix) and len(slug) > len(prefix):
+            slug = slug[len(prefix):]
+            break
+    if slug.endswith("_category") and len(slug) > len("_category"):
+        slug = slug[:-len("_category")]
+    if slug == "crm" and mod_name:
+        slug = mod_name
+    elif slug == "rests" and mod_name:
+        slug = mod_name
+    priv_id = f"res_groups_privilege_{slug}"
+
+    priv_name = ""
+    if local_cat_rec is not None:
+        for fld in local_cat_rec.xpath("./field[@name='name']"):
+            priv_name = (fld.text or "").strip()
+            break
+    if not priv_name:
+        priv_name = slug.replace("_", " ").title()
+
+    priv_ref = f"{mod_name}.{priv_id}" if (mod_name and "." in cat_ref and not cat_ref.startswith("base.")) else priv_id
+    m_indent = re.match(r"^([ \t]*)", line_text)
+    field_indent = m_indent.group(1) if m_indent else "        "
+    replacement_field_line = f'{field_indent}<field name="privilege_id" ref="{priv_ref}"/>\n'
+
+    edits: list[SourceEdit] = [
+        SourceEdit(
+            start_byte=line_start,
+            end_byte=line_start + len(line_text),
+            replacement=replacement_field_line,
+            description=f"Replace category_id='{cat_ref}' with privilege_id='{priv_ref}' on res.groups",
+        )
+    ]
+
+    # Check if privilege record already exists in the file
+    existing_priv = any(
+        rec.get("id") in (priv_id, priv_ref)
+        for rec in root.xpath(".//record[@model='res.groups.privilege']")
+    )
+    if not existing_priv and target_group_rec.sourceline:
+        rec_line_idx = target_group_rec.sourceline - 1
+        rec_line_start = sum(len(line) for line in lines[:rec_line_idx])
+        rec_indent_match = re.match(r"^([ \t]*)", lines[rec_line_idx])
+        rec_indent = rec_indent_match.group(1) if rec_indent_match else "    "
+        inner_indent = rec_indent + "    "
+        priv_block = (
+            f'{rec_indent}<record model="res.groups.privilege" id="{priv_id}">\n'
+            f'{inner_indent}<field name="name">{priv_name}</field>\n'
+            f'{inner_indent}<field name="category_id" ref="{cat_ref}"/>\n'
+            f'{rec_indent}</record>\n\n'
+        )
+        edits.append(
+            SourceEdit(
+                start_byte=rec_line_start,
+                end_byte=rec_line_start,
+                replacement=priv_block,
+                description=f"Insert res.groups.privilege record '{priv_id}' for category '{cat_ref}'",
+            )
+        )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("res_groups_category_migrated", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def generate_xml_view_field_rename_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Rename or remove obsolete core fields (product_uom, taxes_id, quantity_done, scrapped) in XML views/subviews."""
+    action = (finding.target_context or {}).get("action") or "rename"
+    old_field = (finding.target_context or {}).get("old_field") or ""
+    new_field = (finding.target_context or {}).get("target_field") or ""
+    lines = original_text.splitlines(keepends=True)
+
+    if finding.start_line < 1 or finding.start_line > len(lines):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="Finding line out of range.",
+            finding_id=finding.id,
+        )
+
+    if action == "remove_field":
+        line_idx = finding.start_line - 1
+        line_start = sum(len(line) for line in lines[:line_idx])
+        line_text = lines[line_idx]
+        pattern = re.compile(
+            rf"^[ \t]*<field\b[^>]*\bname\s*=\s*['\"]{re.escape(old_field)}['\"][^>]*(?:/>|>[^<]*</field>)[ \t]*\r?\n?"
+        )
+        if pattern.match(line_text):
+            edit = SourceEdit(
+                start_byte=line_start,
+                end_byte=line_start + len(line_text),
+                replacement="",
+                description=f"Remove removed Odoo 19 field <field name='{old_field}'/> from view",
+            )
+            return PatchPlan(
+                finding_id=finding.id,
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                source_digest=compute_source_digest(original_text),
+                edits=(edit,),
+                expected_postconditions=("xml_view_field_updated", "strict_xml_parse_succeeds"),
+                required_validators=("xml_strict_parse", "rescan_clears_finding"),
+            )
+
+    if action == "remove_decoration":
+        tag_name = (finding.target_context or {}).get("tag") or "list"
+        tag_span = _find_opening_tag_span(original_text, finding.start_line, tag_name)
+        if tag_span is None:
+            tag_span = _find_opening_tag_span(original_text, finding.start_line, "tree" if tag_name == "list" else "list")
+        if tag_span is not None:
+            tag_start, tag_end = tag_span
+            tag_text = original_text[tag_start:tag_end]
+            new_tag = re.sub(
+                r"\s+\bdecoration-[a-z]+\s*=\s*(?:\"[^\"]*\bscrapped\b[^\"]*\"|'[^']*\bscrapped\b[^']*')",
+                "",
+                tag_text,
+            )
+            if new_tag != tag_text:
+                edit = SourceEdit(
+                    start_byte=tag_start,
+                    end_byte=tag_end,
+                    replacement=new_tag,
+                    description="Remove decoration attribute referencing removed field 'scrapped' on stock.move",
+                )
+                return PatchPlan(
+                    finding_id=finding.id,
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    source_digest=compute_source_digest(original_text),
+                    edits=(edit,),
+                    expected_postconditions=("xml_view_field_updated", "strict_xml_parse_succeeds"),
+                    required_validators=("xml_strict_parse", "rescan_clears_finding"),
+                )
+
+    if action == "rename" and old_field and new_field:
+        tag_span = _find_opening_tag_span(original_text, finding.start_line, "field", required_attr="name")
+        if tag_span is not None:
+            tag_start, tag_end = tag_span
+            tag_text = original_text[tag_start:tag_end]
+            attr_span = _find_attr_span_in_tag(tag_text, "name")
+            if attr_span is not None:
+                raw_attr = tag_text[attr_span[0]:attr_span[1]]
+                quote_char = "'" if "'" in raw_attr and '"' not in raw_attr else '"'
+                replacement = f"name={quote_char}{new_field}{quote_char}"
+                edit = SourceEdit(
+                    start_byte=tag_start + attr_span[0],
+                    end_byte=tag_start + attr_span[1],
+                    replacement=replacement,
+                    description=f"Rename view field '{old_field}' to '{new_field}'",
+                )
+                return PatchPlan(
+                    finding_id=finding.id,
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    source_digest=compute_source_digest(original_text),
+                    edits=(edit,),
+                    expected_postconditions=("xml_view_field_updated", "strict_xml_parse_succeeds"),
+                    required_validators=("xml_strict_parse", "rescan_clears_finding"),
+                )
+
+    return FixResult(
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        status=FixStatus.SKIPPED_AMBIGUOUS,
+        reason=f"Cannot safely locate target XML view field at line {finding.start_line}.",
+        finding_id=finding.id,
+    )
+
+
+def generate_xml_report_tag_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Convert deprecated <report .../> shortcut tag to <record model='ir.actions.report'>."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_report = None
+    for elem in root.iter("report"):
+        if elem.sourceline == finding.start_line:
+            target_report = elem
+            break
+
+    if target_report is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <report> element found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    rep_id = (target_report.get("id") or "").strip()
+    rep_model = (target_report.get("model") or "").strip()
+    rep_string = (target_report.get("string") or "").strip()
+    rep_type = (target_report.get("report_type") or "qweb-pdf").strip()
+    rep_name = (target_report.get("name") or "").strip()
+    rep_file = (target_report.get("file") or rep_name).strip()
+    rep_print_name = (target_report.get("print_report_name") or "").strip()
+    rep_paperformat = (target_report.get("paperformat") or target_report.get("paperformat_id") or "").strip()
+
+    if not rep_id or not rep_model or not rep_name:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="<report> tag is missing required id, model, or name attribute.",
+            finding_id=finding.id,
+        )
+
+    tag_span = _find_opening_tag_span(original_text, finding.start_line, "report")
+    if tag_span is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot locate <report> tag span at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    tag_start, tag_end = tag_span
+    if not original_text[tag_start:tag_end].endswith("/>"):
+        close_idx = original_text.find("</report>", tag_end)
+        if close_idx != -1:
+            tag_end = close_idx + len("</report>")
+
+    # Include leading indentation on the line of tag_start
+    line_begin = original_text.rfind("\n", 0, tag_start) + 1
+    leading_ws = original_text[line_begin:tag_start]
+    indent = leading_ws if leading_ws.strip() == "" else "        "
+
+    from odoo_migrator.rules.starter_rules import KNOWN_COMODEL_MODULE_MAP
+    model_underscored = f"model_{rep_model.replace('.', '_')}"
+    core_mod = KNOWN_COMODEL_MODULE_MAP.get(rep_model)
+    binding_ref = f"{core_mod}.{model_underscored}" if core_mod else model_underscored
+
+    # Check if a <record id="{rep_id}" model="ir.actions.report"> already exists in this file
+    existing_rec = None
+    for rec in root.xpath(".//record[@model='ir.actions.report']"):
+        if (rec.get("id") or "").strip() == rep_id:
+            existing_rec = rec
+            break
+
+    if existing_rec is not None:
+        edits: list[SourceEdit] = []
+        # Remove the duplicate <report .../> element (including trailing newline)
+        del_start = line_begin if leading_ws.strip() == "" else tag_start
+        del_end = tag_end
+        while del_end < len(original_text) and original_text[del_end] in (" ", "\t"):
+            del_end += 1
+        if del_end < len(original_text) and original_text[del_end] == "\r":
+            del_end += 1
+        if del_end < len(original_text) and original_text[del_end] == "\n":
+            del_end += 1
+        edits.append(
+            SourceEdit(
+                start_byte=del_start,
+                end_byte=del_end,
+                replacement="",
+                description=f"Remove duplicate <report id='{rep_id}'/> tag",
+            )
+        )
+
+        # Merge missing print_report_name / binding_model_id / binding_type into existing_rec
+        existing_fields = {f.get("name") for f in existing_rec.findall("field")}
+        extra_lines: list[str] = []
+        field_indent = indent + "    "
+        if rep_print_name and "print_report_name" not in existing_fields:
+            extra_lines.append(f'{field_indent}<field name="print_report_name">{rep_print_name}</field>\n')
+        if "binding_model_id" not in existing_fields:
+            extra_lines.append(f'{field_indent}<field name="binding_model_id" ref="{binding_ref}"/>\n')
+        if "binding_type" not in existing_fields:
+            extra_lines.append(f'{field_indent}<field name="binding_type">report</field>\n')
+
+        if extra_lines:
+            rec_id_esc = re.escape(rep_id)
+            rec_match = re.search(
+                rf"<record\b[^>]*\bid=[\"']{rec_id_esc}[\"'][^>]*>.*?(</record>)",
+                original_text,
+                flags=re.DOTALL,
+            )
+            if rec_match:
+                close_rec_start = rec_match.start(1)
+                line_start_close = original_text.rfind("\n", 0, close_rec_start) + 1
+                edits.append(
+                    SourceEdit(
+                        start_byte=line_start_close,
+                        end_byte=line_start_close,
+                        replacement="".join(extra_lines),
+                        description=f"Merge attributes from <report id='{rep_id}'/> into existing ir.actions.report record",
+                    )
+                )
+
+        return PatchPlan(
+            finding_id=finding.id,
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            source_digest=compute_source_digest(original_text),
+            edits=tuple(edits),
+            expected_postconditions=("report_tag_converted_to_record", "strict_xml_parse_succeeds"),
+            required_validators=("xml_strict_parse", "rescan_clears_finding"),
+        )
+
+    inner_indent = indent + "    "
+    rec_lines = [
+        f'<record id="{rep_id}" model="ir.actions.report">',
+        f'{inner_indent}<field name="name">{rep_string}</field>',
+        f'{inner_indent}<field name="model">{rep_model}</field>',
+        f'{inner_indent}<field name="report_type">{rep_type}</field>',
+        f'{inner_indent}<field name="report_name">{rep_name}</field>',
+        f'{inner_indent}<field name="report_file">{rep_file}</field>',
+    ]
+    if rep_print_name:
+        rec_lines.append(f'{inner_indent}<field name="print_report_name">{rep_print_name}</field>')
+    if rep_paperformat:
+        rec_lines.append(f'{inner_indent}<field name="paperformat_id" ref="{rep_paperformat}"/>')
+    rec_lines.append(f'{inner_indent}<field name="binding_model_id" ref="{binding_ref}"/>')
+    rec_lines.append(f'{inner_indent}<field name="binding_type">report</field>')
+    rec_lines.append(f'{indent}</record>')
+
+    edit = SourceEdit(
+        start_byte=tag_start,
+        end_byte=tag_end,
+        replacement="\n".join(rec_lines),
+        description=f"Convert deprecated <report id='{rep_id}'/> tag to <record model='ir.actions.report'>",
+    )
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("report_tag_converted_to_record", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
+def _convert_setting_box_element(box_el: etree._Element) -> etree._Element:
+    """Transform a legacy <div class='... o_setting_box ...'> element into an Odoo 19 <setting> element."""
+    setting_el = etree.Element("setting")
+    if box_el.get("id"):
+        setting_el.set("id", box_el.get("id"))
+    if box_el.get("invisible"):
+        setting_el.set("invisible", box_el.get("invisible"))
+    if box_el.get("groups"):
+        setting_el.set("groups", box_el.get("groups"))
+
+    # Find string/title from <span class="o_form_label"> or primary <label>
+    label_text = ""
+    for span in box_el.xpath(".//span[contains(@class, 'o_form_label')]"):
+        txt = "".join(span.itertext()).strip()
+        if txt:
+            label_text = txt
+            break
+    if not label_text:
+        for lbl in box_el.xpath(".//div[contains(@class, 'o_setting_right_pane')]/label"):
+            txt = (lbl.get("string") or "".join(lbl.itertext())).strip()
+            if txt:
+                label_text = txt
+                break
+    if label_text:
+        setting_el.set("string", label_text)
+
+    # Find help text from <div class="text-muted">
+    help_texts: list[str] = []
+    for muted in box_el.xpath(".//div[contains(@class, 'text-muted')]"):
+        if len(muted) == 0:
+            txt = " ".join("".join(muted.itertext()).split())
+            if txt:
+                help_texts.append(txt)
+    if help_texts:
+        setting_el.set("help", " ".join(help_texts))
+
+    # Collect left pane fields and right pane content groups / fields
+    for left_fld in box_el.xpath("./div[contains(@class, 'o_setting_left_pane')]//field"):
+        setting_el.append(etree.fromstring(etree.tostring(left_fld, encoding="unicode")))
+
+    right_panes = box_el.xpath("./div[contains(@class, 'o_setting_right_pane')]")
+    if right_panes:
+        for rp in right_panes:
+            for child in rp:
+                if not isinstance(child.tag, str):
+                    continue
+                c_cls = child.get("class") or ""
+                if child.tag == "span" and "o_form_label" in c_cls:
+                    continue
+                if child.tag == "label" and (
+                    (child.get("string") or "".join(child.itertext())).strip() == label_text
+                    or not (child.get("string") or "".join(child.itertext())).strip()
+                ):
+                    continue
+                if child.tag == "div" and "text-muted" in c_cls and len(child) == 0:
+                    continue
+                setting_el.append(etree.fromstring(etree.tostring(child, encoding="unicode")))
+    else:
+        for child in box_el:
+            if isinstance(child.tag, str):
+                setting_el.append(etree.fromstring(etree.tostring(child, encoding="unicode")))
+
+    return setting_el
+
+
+def _transform_res_config_arch_node(arch_el: etree._Element, inherit_id: str) -> None:
+    """In-place modernize a res.config.settings <field name='arch'> subtree for Odoo 19."""
+    # 1. Convert shorthand <div id="X" position="Y"> / <div name="X" position="Y"> to <xpath>
+    for div_el in list(arch_el.xpath(".//div[@position]")):
+        pos = div_el.get("position")
+        div_id = div_el.get("id")
+        div_name = div_el.get("name")
+        if div_id or div_name:
+            div_el.tag = "xpath"
+            if div_id:
+                del div_el.attrib["id"]
+                div_el.set("expr", f"//block[@id='{div_id}']")
+            elif div_name:
+                del div_el.attrib["name"]
+                div_el.set("expr", f"//block[@name='{div_name}']")
+            div_el.attrib.pop("position", None)
+            div_el.set("position", pos)
+
+    # 2. Update <xpath expr="..."> expressions targeting legacy res.config.settings divs
+    for xp in arch_el.xpath(".//xpath[@expr]"):
+        expr = xp.get("expr") or ""
+        new_expr = expr
+        mod_prefix = (
+            inherit_id.split(".", 1)[0]
+            if (inherit_id and "." in inherit_id and not inherit_id.startswith("base."))
+            else ""
+        )
+        if expr.strip() in ("//div[hasclass('settings')]", '//div[hasclass("settings")]'):
+            new_expr = f"//app[@name='{mod_prefix}']" if mod_prefix else "//form"
+        elif "app_settings_block" in expr:
+            m_key = re.search(r"@data-key=['\"]([^'\"]+)['\"]", expr)
+            app_name = m_key.group(1) if m_key else mod_prefix
+            if "/div[1]" in expr and app_name:
+                new_expr = f"//app[@name='{app_name}']/block[1]"
+            elif app_name:
+                new_expr = f"//app[@name='{app_name}']"
+            else:
+                new_expr = "//form"
+        elif "o_settings_container" in expr:
+            if inherit_id == "hr_attendance.res_config_settings_view_form":
+                new_expr = "//block[@name='overtime_settings']"
+                xp.set("position", "after")
+            else:
+                new_expr = "//block[1]"
+        elif "//div[@id=" in expr or "//div[@name=" in expr:
+            new_expr = expr.replace("//div[@id=", "//block[@id=").replace("//div[@name=", "//block[@name=")
+        if new_expr != expr:
+            xp.set("expr", new_expr)
+
+    # 3. Unwrap <div class="app_settings_block"> inside <xpath>
+    for app_div in list(arch_el.xpath(".//div[contains(@class, 'app_settings_block')]")):
+        parent = app_div.getparent()
+        if parent is not None:
+            idx = list(parent).index(app_div)
+            for child in list(app_div):
+                parent.insert(idx, child)
+                idx += 1
+            parent.remove(app_div)
+
+    # 4. Convert <h2>Title</h2> + <div class="... o_settings_container ..."> into <block title="Title">
+    for cont_div in list(arch_el.xpath(".//div[contains(@class, 'o_settings_container')]")):
+        parent = cont_div.getparent()
+        prev = cont_div.getprevious()
+        title_str = ""
+        if prev is not None and isinstance(prev.tag, str) and prev.tag == "h2":
+            title_str = "".join(prev.itertext()).strip()
+            if parent is not None:
+                parent.remove(prev)
+        cont_div.tag = "block"
+        cont_div.attrib.pop("class", None)
+        if title_str:
+            cont_div.set("title", title_str)
+
+    # 5. Convert <div class="... o_setting_box ..."> into <setting>
+    for box_div in list(arch_el.xpath(".//div[contains(@class, 'o_setting_box')]")):
+        parent = box_div.getparent()
+        if parent is not None:
+            setting_el = _convert_setting_box_element(box_div)
+            idx = list(parent).index(box_div)
+            parent.insert(idx, setting_el)
+            parent.remove(box_div)
+            # If the setting was placed directly under an <xpath expr="//block[...]" position="after"> without an enclosing <block>, wrap in <block>
+            if parent.tag == "xpath" and (parent.get("position") in ("after", "before")) and "block" in (parent.get("expr") or ""):
+                block_wrapper = etree.Element("block")
+                p_idx = list(parent).index(setting_el)
+                parent.remove(setting_el)
+                block_wrapper.append(setting_el)
+                parent.insert(p_idx, block_wrapper)
+
+
+def generate_xml_res_config_settings_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Modernize legacy res.config.settings view XML to Odoo 19 <app>/<block>/<setting> tags."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=True)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_rec = None
+    for rec in root.xpath(".//record[@model='ir.ui.view']"):
+        if rec.sourceline == finding.start_line:
+            target_rec = rec
+            break
+
+    if target_rec is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <record model='ir.ui.view'> found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    rec_id = (target_rec.get("id") or "").strip()
+    inherit_id = ""
+    arch_field = None
+    for fld in target_rec.findall("field"):
+        if fld.get("name") == "inherit_id":
+            inherit_id = (fld.get("ref") or fld.text or "").strip()
+        elif fld.get("name") == "arch":
+            arch_field = fld
+
+    if arch_field is None or not rec_id:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Cannot locate <field name='arch'> on target settings view record.",
+            finding_id=finding.id,
+        )
+
+    _transform_res_config_arch_node(arch_field, inherit_id)
+
+    rec_pattern = re.compile(
+        rf"([ \t]*)<record\b[^>]*\bid=[\"']{re.escape(rec_id)}[\"'][^>]*>.*?</record>",
+        flags=re.DOTALL,
+    )
+    m_rec = rec_pattern.search(original_text)
+    if not m_rec:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot locate byte span of <record id='{rec_id}'>.",
+            finding_id=finding.id,
+        )
+
+    rec_slice = m_rec.group(0)
+    arch_match = re.search(
+        r"([ \t]*<field\b[^>]*\bname=[\"']arch[\"'][^>]*>).*?(</field>)",
+        rec_slice,
+        flags=re.DOTALL,
+    )
+    if not arch_match:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Cannot locate <field name='arch'> slice inside settings view record.",
+            finding_id=finding.id,
+        )
+
+    etree.indent(arch_field, space="    ", level=3)
+    serialized_arch = etree.tostring(arch_field, encoding="unicode").strip()
+
+    field_open_line = arch_match.group(1)
+    m_ws = re.match(r"^([ \t]*)", field_open_line)
+    field_indent = m_ws.group(1) if m_ws else "        "
+
+    # Extract inner serialized children of arch_field
+    inner_serialized = re.sub(r"^<field\b[^>]*>", "", serialized_arch, count=1)
+    inner_serialized = re.sub(r"</field>\s*$", "", inner_serialized, count=1)
+    replacement_arch = f"{field_open_line}{inner_serialized}\n{field_indent}</field>"
+
+    start_byte = m_rec.start() + arch_match.start()
+    end_byte = m_rec.start() + arch_match.end()
+
+    edit = SourceEdit(
+        start_byte=start_byte,
+        end_byte=end_byte,
+        replacement=replacement_arch,
+        description=f"Modernize res.config.settings view '{rec_id}' to Odoo 19 <block>/<setting> tags",
+    )
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("res_config_settings_modernized", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
 
 
 

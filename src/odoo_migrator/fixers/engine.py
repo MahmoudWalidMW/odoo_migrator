@@ -78,6 +78,12 @@ from .rewriters.xml_chatter_and_cron import (
     generate_xml_field_groups_id_patch,
     generate_xml_res_groups_users_patch,
     generate_xml_unqualified_view_action_ref_patch,
+    generate_xml_cron_doall_patch,
+    generate_xml_act_window_target_inline_patch,
+    generate_xml_res_groups_category_patch,
+    generate_xml_view_field_rename_patch,
+    generate_xml_report_tag_patch,
+    generate_xml_res_config_settings_patch,
 )
 from .rewriters.xml_tree_list import generate_xml_tree_list_patch
 from .atomic import (
@@ -135,6 +141,12 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("PY19-STOCK-QUANT-APPLY-INVENTORY-001", generate_py_stock_quant_apply_inventory_patch)
     registry.register("PY19-STOCK-QUANT-INVENTORY-MOVE-VALUES-001", generate_py_stock_quant_inventory_move_values_patch)
     registry.register("PY19-ACCOUNT-REPORT-GET-LINES-001", generate_py_account_report_get_lines_patch)
+    registry.register("XML19-CRON-DOALL-001", generate_xml_cron_doall_patch)
+    registry.register("XML19-REMOVED-GROUP-FIELDS-001", generate_xml_res_groups_category_patch)
+    registry.register("XML19-VIEW-FIELD-RENAME-001", generate_xml_view_field_rename_patch)
+    registry.register("XML19-ACT-WINDOW-TARGET-INLINE-001", generate_xml_act_window_target_inline_patch)
+    registry.register("XML19-RES-CONFIG-SETTINGS-001", generate_xml_res_config_settings_patch)
+    registry.register("XML19-REPORT-TAG-001", generate_xml_report_tag_patch)
     return registry
 
 
