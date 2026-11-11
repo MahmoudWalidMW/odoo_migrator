@@ -19,6 +19,18 @@ def _name(node):
 
 RELATIONAL_FIELDS = {"Many2one", "One2many", "Many2many"}
 
+WELL_KNOWN_RELATIONAL_COMODELS: dict[str, str] = {
+    "account_id": "account.account",
+    "partner_id": "res.partner",
+    "company_id": "res.company",
+    "currency_id": "res.currency",
+    "journal_id": "account.journal",
+    "product_id": "product.product",
+    "order_id": "sale.order",
+    "move_id": "account.move",
+    "picking_id": "stock.picking",
+}
+
 
 def _domain(value):
     """Recognize only literal Odoo-domain grammar, never dictionaries."""
@@ -55,9 +67,11 @@ class PythonScanner(ast.NodeVisitor):
             key = _literal(node.slice)
             return key if isinstance(key, str) else None
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            if node.func.attr in {"browse", "search", "search_count", "sudo", "with_context", "with_company", "with_user"}:
+            if node.func.attr in {"browse", "search", "search_count", "sudo", "with_context", "with_company", "with_user", "filtered", "sorted", "mapped"}:
                 return self._infer_recordset_model(node.func.value)
         if isinstance(node, ast.Attribute):
+            if node.attr in WELL_KNOWN_RELATIONAL_COMODELS:
+                return WELL_KNOWN_RELATIONAL_COMODELS[node.attr]
             return self._infer_recordset_model(node.value)
         return None
 

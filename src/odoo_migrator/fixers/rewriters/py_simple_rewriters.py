@@ -169,6 +169,95 @@ def _ast_pos_to_char_offset(lines: list[str], lineno: int, col_offset: int) -> i
     return line_start + char_col
 
 
+def generate_py_account_report_get_lines_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Add Odoo 17+ 'warnings=None' parameter to account.report._get_lines and forward it to super()."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_UNSAFE,
+                         f"Python AST parse failed: {exc}", finding_id=finding.id)
+
+    target = next(
+        (node for node in ast.walk(tree)
+         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+         and node.name == "_get_lines" and node.lineno == finding.start_line),
+        None,
+    )
+    if target is None:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_STALE,
+                         "_get_lines not found in AST at finding line.", finding_id=finding.id)
+
+    arg_names = [a.arg for a in target.args.posonlyargs + target.args.args]
+    if "warnings" in arg_names or "warnings" in [a.arg for a in target.args.kwonlyargs]:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_STALE,
+                         "_get_lines already has warnings parameter.", finding_id=finding.id)
+
+    lines = original_text.splitlines(keepends=True)
+    def_start = _ast_pos_to_char_offset(lines, target.lineno, target.col_offset)
+    def_line_end = sum(len(line) for line in lines[:target.lineno])
+    def_text = original_text[def_start:def_line_end]
+
+    sig_match = re.search(r"def\s+_get_lines\s*\([^)]*\)\s*:", def_text)
+    if not sig_match:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Could not parse _get_lines definition signature.", finding_id=finding.id)
+
+    sig_full = sig_match.group(0)
+    sig_close_idx = sig_full.rfind(")")
+    new_sig = sig_full[:sig_close_idx].rstrip() + ", warnings=None" + sig_full[sig_close_idx:]
+
+    edits = [SourceEdit(
+        start_byte=def_start + sig_match.start(),
+        end_byte=def_start + sig_match.end(),
+        replacement=new_sig,
+        description="Add warnings=None to account.report._get_lines signature",
+    )]
+
+    # Locate super()._get_lines(...) or super(Class, self)._get_lines(...) call
+    super_call = next(
+        (node for node in ast.walk(target)
+         if isinstance(node, ast.Call)
+         and isinstance(node.func, ast.Attribute)
+         and node.func.attr == "_get_lines"),
+        None,
+    )
+    if super_call and super_call.end_col_offset is not None and super_call.col_offset is not None:
+        call_start = _ast_pos_to_char_offset(lines, super_call.lineno, super_call.col_offset)
+        call_end = _ast_pos_to_char_offset(lines, super_call.end_lineno, super_call.end_col_offset)
+        call_text = original_text[call_start:call_end]
+        close_paren_idx = call_text.rfind(")")
+        if close_paren_idx != -1:
+            inner_args = call_text[call_text.find("(") + 1:close_paren_idx].strip()
+            if "warnings" not in inner_args:
+                new_call = call_text[:close_paren_idx].rstrip()
+                if inner_args:
+                    new_call += ", warnings=warnings"
+                else:
+                    new_call += "warnings=warnings"
+                new_call += call_text[close_paren_idx:]
+                edits.append(SourceEdit(
+                    start_byte=call_start,
+                    end_byte=call_end,
+                    replacement=new_call,
+                    description="Forward warnings to super()._get_lines()",
+                ))
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=tuple(edits),
+        expected_postconditions=("account_report_get_lines_signature_updated",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
 def generate_py_route_json_patch(
     finding: Finding,
     rule: RuleDefinition,

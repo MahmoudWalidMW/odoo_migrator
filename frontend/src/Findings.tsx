@@ -117,6 +117,7 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
               ["rule_id", "Rule ID"],
               ["group", "Group / Category"],
               ["confidence", "Confidence"],
+              ["fix_policy", "Fix policy"],
               ["status", "Waiver Status"],
             ].map(([key, label]) => (
               <SelectField
@@ -186,38 +187,16 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
                       <div style={{ fontWeight: 600, fontSize: "0.8125rem", color: "var(--cds-text-primary)" }}>
                         {moduleName(f)}
                       </div>
-                      <div style={{ fontFamily: "var(--app-font-mono)", fontSize: "0.75rem", color: "var(--cds-text-secondary)", wordBreak: "break-all" }}>
+                      <div
+                        className="finding-file-path"
+                        title={`${f.file_path}:${f.start_line}`}
+                      >
                         {f.file_path}:{f.start_line}
                       </div>
                     </TableCell>
                     <TableCell style={{ verticalAlign: "middle" }}>
-                      <div style={{ fontWeight: 600, fontSize: "0.8125rem", color: "var(--cds-text-primary)", marginBottom: "0.25rem" }}>
-                        {f.title}
-                      </div>
-                      {f.message && f.message !== f.title && (
-                        <div style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", marginBottom: "0.25rem", lineHeight: 1.35 }}>
-                          {f.message}
-                        </div>
-                      )}
-                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", marginTop: "0.25rem" }}>
-                        {f.target_context?.model && f.target_context?.field && (
-                          <span style={{
-                            fontFamily: "var(--app-font-mono)",
-                            fontSize: "0.6875rem",
-                            backgroundColor: "var(--cds-layer-accent-01)",
-                            padding: "0.125rem 0.375rem",
-                            border: "1px solid var(--cds-border-subtle-01)",
-                            color: "var(--cds-interactive-01)",
-                            fontWeight: 600,
-                          }}>
-                            {f.target_context.model}.{f.target_context.field}
-                          </span>
-                        )}
-                        {f.status === "waived" && (
-                          <Tag type="warm-gray" size="sm" style={{ margin: 0 }}>
-                            waived
-                          </Tag>
-                        )}
+                      <div className="finding-error-message" title={f.message || f.title}>
+                        {f.message || f.title}
                       </div>
                     </TableCell>
                     <TableCell style={{ verticalAlign: "middle" }}>

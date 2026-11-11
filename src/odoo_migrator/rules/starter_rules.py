@@ -489,6 +489,13 @@ def _eval_method_override_signature(
     target_defs = target_index.method_definitions(model_name, method_name)
     if not target_defs:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target model has no method with this name.")
+    # Exclude methods handled by dedicated safe auto-fixers from the generic manual rule
+    if rule.rule_id == "PY19-METHOD-OVERRIDE-SIGNATURE-001" and (model_name, method_name) in {
+        ("stock.quant", "_apply_inventory"),
+        ("stock.quant", "_get_inventory_move_values"),
+        ("account.report", "_get_lines"),
+    }:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason=f"{model_name}.{method_name} is handled by a specialized rule.")
     target_signatures = [list(item.parameters) for item in target_defs]
     if any(source_params == signature for signature in target_signatures):
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Custom signature matches a target signature.")
@@ -523,6 +530,26 @@ def _eval_stock_quant_apply_inventory_signature(
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a stock.quant method.")
     if (observation.data or {}).get("name") != "_apply_inventory":
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not _apply_inventory.")
+    return _eval_method_override_signature(rule, observation, target_index, context)
+
+
+def _eval_account_report_get_lines_signature(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Detect the Odoo 17+ account.report._get_lines warnings parameter drift."""
+    if observation.kind != "FUNCTION":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a function observation.")
+    obs_context = observation.context or {}
+    if obs_context.get("model_name") != "account.report":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an account.report method.")
+    if (observation.data or {}).get("name") != "_get_lines":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not _get_lines.")
+    params = list((observation.data or {}).get("parameters") or [])
+    if "warnings" in params:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="_get_lines already has warnings parameter.")
     return _eval_method_override_signature(rule, observation, target_index, context)
 
 
@@ -622,6 +649,10 @@ REMOVED_CORE_FIELDS: dict[tuple[str, str], str] = {
     ),
     ("product.template", "stock_valuation_layer_ids"): (
         "In Odoo 19, 'stock.valuation.layer' was removed; adapt product valuation queries."
+    ),
+    ("account.account", "deprecated"): (
+        "In Odoo 19, 'account.account.deprecated' was removed in favor of standard archiving ('active'). "
+        "Update code checking 'account.deprecated' to check 'not account.active' (or 'active' in domain)."
     ),
 }
 
@@ -2437,6 +2468,8 @@ def _eval_xml_removed_groups_fields(
     name = data.get("name")
     model = (observation.context or {}).get("record_model")
     if name == "groups_id" and model in {"res.users", "ir.ui.view", "ir.ui.menu", "ir.actions.act_window", "ir.actions.server", "ir.actions.report", "website.page.properties"}:
+        if rule.rule_id != "XML19-FIELD-GROUPS-ID-001":
+            return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Handled by XML19-FIELD-GROUPS-ID-001.")
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason=f"{model}.groups_id was renamed to group_ids in Odoo 19.",
@@ -2466,8 +2499,8 @@ def _eval_xml_removed_groups_fields(
                 )
             return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Handled by XML19-RES-GROUPS-CATEGORY-HIDDEN-001.")
 
-        if rule.rule_id == "XML19-RES-GROUPS-CATEGORY-HIDDEN-001":
-            return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a hidden category.")
+        if rule.rule_id == "XML19-RES-GROUPS-CATEGORY-HIDDEN-001" or rule.rule_id == "XML19-FIELD-GROUPS-ID-001":
+            return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Handled by XML19-REMOVED-GROUP-FIELDS-001.")
 
         cat_ref = data.get("ref") or "category_xmlid"
         priv_id = f"res_groups_privilege_{cat_ref.split('.')[-1]}"
@@ -3135,6 +3168,32 @@ PY19_STOCK_QUANT_INVENTORY_MOVE_VALUES = RuleDefinition(
     evaluator_id="stock_quant_inventory_move_values_signature",
     lifecycle=RuleLifecycle.PROMOTED,
     positive_fixtures=("tests/fixtures/positive/py_method_signature_drift.py",),
+    negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
+)
+
+PY19_ACCOUNT_REPORT_GET_LINES = RuleDefinition(
+    rule_id="PY19-ACCOUNT-REPORT-GET-LINES-001",
+    title="Update account.report._get_lines signature",
+    explanation=(
+        "Since Odoo 17, account.report._get_lines() accepts a 'warnings' parameter. "
+        "A legacy override without warnings=None raises TypeError: _get_lines() got an unexpected keyword argument 'warnings'."
+    ),
+    suggestion="Add warnings=None to the override signature and forward warnings through to super().",
+    observation_kinds=("FUNCTION",),
+    packs=("common", "target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="account_report_get_lines_signature",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_account_report_get_lines.py",),
     negative_fixtures=("tests/fixtures/negative/py_api_model.py",),
 )
 
@@ -4005,6 +4064,33 @@ XML19_RES_GROUPS_CATEGORY_HIDDEN = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
 )
 
+XML19_FIELD_GROUPS_ID = RuleDefinition(
+    rule_id="XML19-FIELD-GROUPS-ID-001",
+    title="Technical record uses renamed groups_id field in Odoo 19",
+    explanation=(
+        "In Odoo 19, the Many2many field 'groups_id' on technical models "
+        "(res.users, ir.ui.view, ir.ui.menu, ir.actions.act_window, ir.actions.server, "
+        "ir.actions.report, website.page.properties) was renamed to 'group_ids'."
+    ),
+    suggestion="Rename <field name='groups_id'...> to <field name='group_ids'...>.",
+    observation_kinds=("XML_FIELD",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_removed_groups_fields",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_removed_group_fields.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
+)
+
 XML19_KANBAN_BOX = RuleDefinition(
     rule_id="XML19-KANBAN-BOX-001",
     title="Legacy Kanban t-name='kanban-box' QWeb template",
@@ -4176,6 +4262,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     XML19_CRON_DOALL,
     XML19_REMOVED_GROUP_FIELDS,
     XML19_RES_GROUPS_CATEGORY_HIDDEN,
+    XML19_FIELD_GROUPS_ID,
     XML19_KANBAN_BOX,
     PY17_ORM_NAME_GET,
     PY19_ORM_SQL_CONSTRAINTS,
@@ -4197,6 +4284,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     PY19_METHOD_OVERRIDE_SIGNATURE,
     PY19_STOCK_QUANT_APPLY_INVENTORY,
     PY19_STOCK_QUANT_INVENTORY_MOVE_VALUES,
+    PY19_ACCOUNT_REPORT_GET_LINES,
     PY19_DIRECT_RENAMED_FIELD_ACCESS,
     PY19_AMBIGUOUS_RENAMED_FIELD,
     PY19_SQL_SCHEMA_REFERENCE,
@@ -4223,6 +4311,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "method_override_signature": _eval_method_override_signature,
     "stock_quant_apply_inventory_signature": _eval_stock_quant_apply_inventory_signature,
     "stock_quant_inventory_move_values_signature": _eval_stock_quant_inventory_move_values_signature,
+    "account_report_get_lines_signature": _eval_account_report_get_lines_signature,
     "direct_renamed_field_access": _eval_direct_renamed_field_access,
     "ambiguous_renamed_field": _eval_ambiguous_renamed_field,
     "sql_schema_reference": _eval_sql_schema_reference,

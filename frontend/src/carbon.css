@@ -10,6 +10,102 @@
   --app-font-mono: "IBM Plex Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 
+/* Keep dark-mode surfaces calm; the default Carbon border tokens are too bright
+   for this dense workflow UI. Focus rings and semantic status colors remain intact. */
+html[data-carbon-theme="g100"] {
+  --cds-border-subtle-01: #303030;
+  --cds-border-strong-01: #454545;
+}
+
+/* Dark surfaces should be separated by tone and spacing, not bright boxes. */
+html[data-carbon-theme="g100"] .panel-card,
+html[data-carbon-theme="g100"] .run-metric-card,
+html[data-carbon-theme="g100"] .wb-action-banner,
+html[data-carbon-theme="g100"] .fix-running-progress {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-carbon-theme="g100"] .run-metric-card {
+  border-left-color: transparent;
+}
+
+html[data-carbon-theme="g100"] .panel-header,
+html[data-carbon-theme="g100"] .wb-action-banner {
+  border-bottom-color: transparent;
+}
+
+html[data-carbon-theme="white"] .panel-card,
+html[data-carbon-theme="white"] .run-metric-card,
+html[data-carbon-theme="white"] .wb-action-banner,
+html[data-carbon-theme="white"] .fix-running-progress {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-carbon-theme="white"] .run-metric-card {
+  border-left-color: transparent;
+}
+
+html[data-carbon-theme="white"] .panel-header,
+html[data-carbon-theme="white"] .wb-action-banner {
+  border-bottom-color: transparent;
+}
+
+/* Project-wide soft-surface treatment. Keep controls and focus states intact. */
+html[data-carbon-theme="g100"] :is(
+  .settings-section,
+  .settings-setup-guide,
+  .settings-savebar,
+  .settings-path-item,
+  .settings-toggle,
+  .settings-file,
+  .settings-setup-step,
+  .onboarding-card,
+  .health-check-summary,
+  .fix-confirm-summary > div,
+  .fix-confirm-details,
+  .fix-preview-file-list,
+  .findings-panel,
+  .run-result-card--hidden
+),
+html[data-carbon-theme="white"] :is(
+  .settings-section,
+  .settings-setup-guide,
+  .settings-savebar,
+  .settings-path-item,
+  .settings-toggle,
+  .settings-file,
+  .settings-setup-step,
+  .onboarding-card,
+  .health-check-summary,
+  .fix-confirm-summary > div,
+  .fix-confirm-details,
+  .fix-preview-file-list,
+  .findings-panel,
+  .run-result-card--hidden
+) {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-carbon-theme="g100"] :is(
+  .settings-section-heading,
+  .settings-index-note,
+  .settings-next-step,
+  .settings-savebar,
+  .findings-run-summary
+),
+html[data-carbon-theme="white"] :is(
+  .settings-section-heading,
+  .settings-index-note,
+  .settings-next-step,
+  .settings-savebar,
+  .findings-run-summary
+) {
+  border-color: transparent;
+}
+
 html, body, #root {
   height: 100%;
   margin: 0;
@@ -51,7 +147,7 @@ code, pre, .mono {
   top: 0;
   flex-shrink: 0;
   background-color: var(--cds-layer-01);
-  border-right: 1px solid var(--cds-border-subtle-01);
+  border-right: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -72,7 +168,7 @@ code, pre, .mono {
   top: 0;
   z-index: 100;
   background-color: var(--cds-layer-01);
-  border-bottom: 1px solid var(--cds-border-subtle-01);
+  border-bottom: 0;
   padding: 0.625rem 1.25rem;
 }
 
@@ -271,8 +367,43 @@ code, pre, .mono {
 .findings-panel .cds--select-input__wrapper { min-height: 2.5rem; }
 .findings-panel .cds--data-table tbody tr { transition: background-color 0.15s ease; }
 .findings-panel .cds--data-table tbody tr:hover > td { background: color-mix(in srgb, var(--cds-interactive-01) 8%, var(--cds-layer-01)) !important; }
-.findings-panel .cds--data-table td { border-bottom: 1px solid var(--cds-border-subtle-01); }
-.findings-panel .cds--data-table thead th { border-bottom: 1px solid var(--cds-border-strong-01); }
+.findings-panel .cds--data-table-container { min-width: 0; overflow-x: hidden; }
+.findings-panel .cds--data-table { width: 100%; min-width: 0; table-layout: fixed; }
+.findings-panel .cds--data-table th,
+.findings-panel .cds--data-table td { min-width: 0; overflow: hidden; }
+.findings-panel .cds--data-table th:nth-child(1),
+.findings-panel .cds--data-table td:nth-child(1) { width: 8%; }
+.findings-panel .cds--data-table th:nth-child(2),
+.findings-panel .cds--data-table td:nth-child(2) { width: 9%; }
+.findings-panel .cds--data-table th:nth-child(3),
+.findings-panel .cds--data-table td:nth-child(3) { width: 20%; }
+.findings-panel .cds--data-table th:nth-child(4),
+.findings-panel .cds--data-table td:nth-child(4) { width: 38%; }
+.findings-panel .cds--data-table th:nth-child(5),
+.findings-panel .cds--data-table td:nth-child(5) { width: 12%; }
+.findings-panel .cds--data-table th:nth-child(6),
+.findings-panel .cds--data-table td:nth-child(6) { width: 13%; }
+.findings-panel .cds--data-table td { padding-block: 0.45rem !important; border-bottom: 1px solid var(--cds-border-subtle-01); }
+.findings-panel .cds--data-table thead th { padding-block: 0.5rem !important; border-bottom: 1px solid var(--cds-border-strong-01); }
+.findings-panel .finding-error-message {
+  max-width: 34rem;
+  overflow: hidden;
+  color: var(--cds-text-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.findings-panel .finding-file-path {
+  overflow: hidden;
+  color: var(--cds-text-secondary);
+  font-family: var(--app-font-mono);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.findings-panel .cds--data-table .cds--btn { min-height: 2rem; padding-inline: 0.75rem; }
 @media (max-width: 760px) {
   .operation-card--scan .panel-body { flex-direction: column !important; align-items: stretch; }
   .scan-options-grid { grid-template-columns: 1fr !important; }

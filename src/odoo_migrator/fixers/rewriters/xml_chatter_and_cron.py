@@ -24,6 +24,12 @@ _KNOWN_XML_REF_REMAPS: dict[str, str] = {
     "hr_contract.structure_type_employee": "hr.structure_type_employee",
     "hr_contract.group_hr_contract_manager": "hr.group_hr_manager",
     "hr_contract.group_hr_contract_employee": "hr.group_hr_user",
+    "hr_work_entry_contract.work_entry_type_leave": "hr_work_entry.work_entry_type_leave",
+    "hr_work_entry_contract.work_entry_type_compensatory": "hr_work_entry.work_entry_type_compensatory",
+    "hr_work_entry_contract.work_entry_type_home_working": "hr_work_entry.work_entry_type_home_working",
+    "hr_work_entry_contract.work_entry_type_unpaid_leave": "hr_work_entry.work_entry_type_unpaid_leave",
+    "hr_work_entry_contract.work_entry_type_sick_leave": "hr_work_entry.work_entry_type_sick_leave",
+    "hr_work_entry_contract.work_entry_type_legal_leave": "hr_work_entry.work_entry_type_legal_leave",
 }
 
 
@@ -1195,5 +1201,62 @@ def generate_xml_res_groups_category_hidden_patch(
         expected_postconditions=("category_id_hidden_removed", "strict_xml_parse_succeeds"),
         required_validators=("strict_xml_parse", "rescan_clears_finding"),
     )
+
+
+def generate_xml_field_groups_id_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Safely rename groups_id to group_ids in XML technical records in Odoo 19."""
+    lines = original_text.splitlines(keepends=True)
+    target_idx = finding.start_line - 1
+    if not (0 <= target_idx < len(lines)):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Line index out of bounds.",
+            finding_id=finding.id,
+        )
+
+    search_start = max(0, target_idx - 5)
+    search_end = min(len(lines), target_idx + 6)
+    sub_text = "".join(lines[search_start:search_end])
+
+    field_pattern = re.compile(
+        r"(<field\b[^>]*?\bname=[\"'])groups_id([\"'])",
+    )
+    m = field_pattern.search(sub_text)
+    if not m:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Could not match <field name='groups_id'...> in XML slice.",
+            finding_id=finding.id,
+        )
+
+    prefix_text = "".join(lines[:search_start])
+    start_byte = len(prefix_text.encode("utf-8")) + len(sub_text[:m.start(1)].encode("utf-8")) + len(m.group(1).encode("utf-8"))
+    end_byte = start_byte + len("groups_id".encode("utf-8"))
+
+    edit = SourceEdit(
+        start_byte=start_byte,
+        end_byte=end_byte,
+        replacement="group_ids",
+        description="Rename groups_id to group_ids in XML technical record for Odoo 19",
+    )
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("groups_id_renamed_to_group_ids", "strict_xml_parse_succeeds"),
+        required_validators=("strict_xml_parse", "rescan_clears_finding"),
+    )
+
 
 

@@ -1,3 +1,4 @@
+import re
 from lxml import etree
 from .models import Observation, ResolutionCertainty, SourceSpan, normalized
 
@@ -37,6 +38,9 @@ class XmlScanner:
                     add("VIEW_MODEL", node, {"model": (node.text or "").strip()})
                 if a.get("ref"):
                     add("XML_FIELD_REF", node, {"name": a.get("name"), "ref": a.get("ref").strip(), "parent_model": parent_model})
+                if a.get("eval"):
+                    for m_ref in re.findall(r"ref\(\s*['\"]([^'\"]+)['\"]\s*\)", a.get("eval")):
+                        add("XML_FIELD_REF", node, {"name": a.get("name"), "ref": m_ref.strip(), "parent_model": parent_model, "in_eval": True})
                 if a.get("name") == "view_mode" and parent_model in ("ir.actions.act_window", None):
                     val = (node.text or "").strip()
                     if val:

@@ -349,6 +349,8 @@ def test_xml_removed_group_fields_are_model_scoped():
     source = (ROOT / "fixtures/positive/xml_removed_group_fields.xml").read_text(encoding="utf-8")
     findings = _engine().evaluate(XmlScanner.scan_text(source, "custom_mod", "groups.xml"), source_version=16, target_version=19)
     matching = [item for item in findings if item.rule_id == "XML19-REMOVED-GROUP-FIELDS-001"]
-    assert {item.start_line for item in matching} == {4, 8}
+    assert {item.start_line for item in matching} == {8}
     category = next(item for item in matching if item.start_line == 8)
     assert category.target_context.get("old_category_xmlid") == "base.module_category_sales_management"
+    groups_id_matching = [item for item in findings if item.rule_id == "XML19-FIELD-GROUPS-ID-001"]
+    assert {item.start_line for item in groups_id_matching} == {4}

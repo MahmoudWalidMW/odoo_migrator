@@ -96,7 +96,7 @@ export function Operation({
             ...detail.options,
             safe: true,
             propose: false,
-            allow_dirty: Boolean(options.allow_dirty),
+            allow_dirty: !Boolean(options.protect_dirty),
             backup_dir: options.backup_dir || undefined,
           }
           previewId = detail.id
@@ -348,10 +348,13 @@ export function Operation({
                 >
                   {path("backup_dir", "Backup directory (optional)")}
                   <Toggle
-                    label="Allow an uncommitted Git working tree for this application"
-                    value={Boolean(options.allow_dirty)}
-                    onChange={(v) => set("allow_dirty", v)}
+                    label="Protect uncommitted Git changes"
+                    value={Boolean(options.protect_dirty)}
+                    onChange={(v) => set("protect_dirty", v)}
                   />
+                  <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", lineHeight: 1.4 }}>
+                    By default, safe fixes can update files with local changes. Turn this on to block the fix whenever Git has uncommitted changes.
+                  </span>
                 </div>
               )}
             </div>}
@@ -561,7 +564,6 @@ export function Operation({
         primaryButtonDisabled={isRunning}
         onRequestSubmit={() => {
           void launch("safe")
-          set("allow_dirty", false)
         }}
         size="md"
       >
@@ -593,9 +595,9 @@ export function Operation({
               </span>
             </span>
             <span style={{ color: "var(--cds-text-secondary)" }}>
-              Allow dirty worktree:{" "}
-              <strong style={{ color: options.allow_dirty ? "var(--cds-support-warning)" : "var(--cds-text-primary)" }}>
-                {options.allow_dirty ? "Yes" : "No"}
+              Protect uncommitted changes:{" "}
+              <strong style={{ color: options.protect_dirty ? "var(--cds-support-success)" : "var(--cds-text-primary)" }}>
+                {options.protect_dirty ? "Yes" : "No"}
               </strong>
             </span>
           </div>
