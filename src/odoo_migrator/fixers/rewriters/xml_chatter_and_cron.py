@@ -1325,4 +1325,37 @@ def generate_xml_field_groups_id_patch(
     )
 
 
+def generate_xml_res_groups_users_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Safely rename res.groups.users to res.groups.user_ids in XML data."""
+    lines = original_text.splitlines(keepends=True)
+    target_idx = finding.start_line - 1
+    if not (0 <= target_idx < len(lines)):
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Line index out of bounds.", finding_id=finding.id)
+
+    line = lines[target_idx]
+    match = re.search(r"(<field\b[^>]*?\bname=[\"'])users([\"'])", line)
+    if not match:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Could not match <field name='users'...> on the finding line.", finding_id=finding.id)
+
+    start_byte = len("".join(lines[:target_idx]).encode("utf-8")) + len(line[:match.start(0)].encode("utf-8"))
+    name_start = start_byte + len(match.group(1).encode("utf-8"))
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(SourceEdit(name_start, name_start + len("users"), "user_ids",
+                          "Rename res.groups.users to res.groups.user_ids in Odoo 19"),),
+        expected_postconditions=("res_groups_users_renamed_to_user_ids", "strict_xml_parse_succeeds"),
+        required_validators=("strict_xml_parse", "rescan_clears_finding"),
+    )
+
+
 

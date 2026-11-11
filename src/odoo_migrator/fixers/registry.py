@@ -9,6 +9,7 @@ from .models import FixResult, FixStatus, PatchPlan
 # Safe-Fix Allowlist: Strictly mechanical, deterministic, postcondition-validated rules
 SAFE_FIX_ALLOWLIST: frozenset[str] = frozenset({
     "XML19-DESCRIPTION-XML-DECLARATION-001",
+    "XML19-RES-GROUPS-USERS-001",
     "XML18-VIEW-TREE-LIST-001",
     "MAN19-VERSION-PREFIX-001",
     "XML18-ACT-VIEW-MODE-TREE-001",

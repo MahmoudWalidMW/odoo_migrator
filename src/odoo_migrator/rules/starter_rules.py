@@ -2496,6 +2496,20 @@ def _eval_xml_removed_groups_fields(
     data = observation.data or {}
     name = data.get("name")
     model = (observation.context or {}).get("record_model")
+    if name == "users" and model == "res.groups":
+        if rule.rule_id != "XML19-RES-GROUPS-USERS-001":
+            return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Handled by XML19-RES-GROUPS-USERS-001.")
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason="res.groups.users was renamed to user_ids in Odoo 19.",
+            target_context={"model": model, "field": name, "replacement": "user_ids", "record_xmlid": (observation.context or {}).get("view_xmlid")},
+            evidence=(EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="A res.groups record uses the legacy users field.",
+                details={"model": model, "field": name, "replacement": "user_ids"},
+            ),),
+        )
     if name == "groups_id" and model in {"res.users", "ir.ui.view", "ir.ui.menu", "ir.actions.act_window", "ir.actions.server", "ir.actions.report", "website.page.properties"}:
         if rule.rule_id != "XML19-FIELD-GROUPS-ID-001":
             return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Handled by XML19-FIELD-GROUPS-ID-001.")
@@ -4152,6 +4166,29 @@ XML19_FIELD_GROUPS_ID = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
 )
 
+XML19_RES_GROUPS_USERS = RuleDefinition(
+    rule_id="XML19-RES-GROUPS-USERS-001",
+    title="res.groups users field renamed in Odoo 19",
+    explanation="The res.groups.users field was renamed to res.groups.user_ids in Odoo 19.",
+    suggestion="Rename <field name='users' .../> to <field name='user_ids' .../>.",
+    observation_kinds=("XML_FIELD",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_removed_groups_fields",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_res_groups_users.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_list_view.xml",),
+)
+
 XML19_KANBAN_BOX = RuleDefinition(
     rule_id="XML19-KANBAN-BOX-001",
     title="Legacy Kanban t-name='kanban-box' QWeb template",
@@ -4353,6 +4390,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     XML19_REMOVED_GROUP_FIELDS,
     XML19_RES_GROUPS_CATEGORY_HIDDEN,
     XML19_FIELD_GROUPS_ID,
+    XML19_RES_GROUPS_USERS,
     XML19_KANBAN_BOX,
     PY17_ORM_NAME_GET,
     PY19_ORM_SQL_CONSTRAINTS,
