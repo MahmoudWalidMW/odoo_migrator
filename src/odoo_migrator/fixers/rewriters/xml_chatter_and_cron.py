@@ -30,6 +30,7 @@ _KNOWN_XML_REF_REMAPS: dict[str, str] = {
     "hr_work_entry_contract.work_entry_type_unpaid_leave": "hr_work_entry.work_entry_type_unpaid_leave",
     "hr_work_entry_contract.work_entry_type_sick_leave": "hr_work_entry.work_entry_type_sick_leave",
     "hr_work_entry_contract.work_entry_type_legal_leave": "hr_work_entry.work_entry_type_legal_leave",
+    "hr_work_entry_contract_enterprise.menu_hr_payroll_root": "hr_work_entry_enterprise.menu_hr_payroll_root",
 }
 
 
@@ -480,6 +481,16 @@ def _candidate_xpath_replacements(expr: str, parent_xmlid: str) -> list[tuple[st
         candidates.append((
             "//form",
             "Remap legacy res.config.settings //div[hasclass('settings')] container to //form",
+        ))
+
+    # hr_contract's salary container was renamed in the Odoo 19 primary view.
+    if parent_xmlid == "hr.hr_contract_template_form_view" and expr in (
+        "//group[@name='salary']",
+        '//group[@name="salary"]',
+    ):
+        candidates.append((
+            "//group[@name='salary_info']",
+            "Remap renamed contract salary group 'salary' to 'salary_info'",
         ))
 
     # 4. Unprefixed action XML ID inside Same-Module action button (e.g. %(account.action_...)d -> %(action_...)d)

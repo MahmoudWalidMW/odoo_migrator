@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_hr_version_broken_salary_xpath" model="ir.ui.view">
+        <field name="name">hr.version.broken.salary.xpath</field>
+        <field name="model">hr.version</field>
+        <field name="inherit_id" ref="hr.hr_contract_template_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//group[@name='salary']" position="inside">
+                <field name="basic_salary"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

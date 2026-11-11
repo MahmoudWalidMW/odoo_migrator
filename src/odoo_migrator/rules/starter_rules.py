@@ -3798,7 +3798,10 @@ XML19_VIEW_INHERIT_MISSING = RuleDefinition(
     ),
     evaluator_id="view_inherit_missing",
     lifecycle=RuleLifecycle.PROMOTED,
-    positive_fixtures=("tests/fixtures/positive/xml_view_inherit_missing.xml",),
+    positive_fixtures=(
+        "tests/fixtures/positive/xml_view_inherit_missing.xml",
+        "tests/fixtures/positive/xml_record_ref_hr_payroll_menu.xml",
+    ),
     negative_fixtures=(
         "tests/fixtures/negative/xml_view_inherit_valid.xml",
         "tests/fixtures/negative/xml_list_view.xml",
@@ -3830,7 +3833,10 @@ XML19_VIEW_XPATH_BROKEN = RuleDefinition(
     ),
     evaluator_id="view_xpath_broken",
     lifecycle=RuleLifecycle.PROMOTED,
-    positive_fixtures=("tests/fixtures/positive/xml_view_xpath_broken.xml",),
+    positive_fixtures=(
+        "tests/fixtures/positive/xml_view_xpath_broken.xml",
+        "tests/fixtures/positive/xml_view_xpath_hr_contract_salary.xml",
+    ),
     negative_fixtures=(
         "tests/fixtures/negative/xml_view_xpath_valid.xml",
         "tests/fixtures/negative/xml_list_view.xml",
