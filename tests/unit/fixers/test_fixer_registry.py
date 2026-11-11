@@ -48,7 +48,7 @@ def test_only_allowlisted_rules_are_safe_auto_in_production_rules():
 def test_all_other_production_rules_are_manual():
     """All non-allowlisted starter rules must remain FixPolicy.MANUAL."""
     manual_rules = [r for r in STARTER_RULES if r.fix_policy is FixPolicy.MANUAL]
-    assert len(manual_rules) == 18
+    assert len(manual_rules) == 19
     assert not ({r.rule_id for r in manual_rules} & SAFE_FIX_ALLOWLIST)
 
 

@@ -2143,6 +2143,17 @@ def _eval_view_xpath_broken(
     if "." not in parent_xmlid and observation.module:
         parent_xmlid = f"{observation.module}.{parent_xmlid}"
 
+    # A qualified action XMLID is intentionally namespace-safe in a custom
+    # inherited view; do not classify it as a broken XPath merely because the
+    # target module's own source uses the shorter same-module spelling.
+    if "." in parent_xmlid:
+        parent_module = parent_xmlid.split(".", 1)[0]
+        if re.search(rf"%\({re.escape(parent_module)}\.[^)]+\)d", selector):
+            return RuleEvaluationResult(
+                state=EvaluationState.NO_MATCH,
+                reason="Qualified parent-module action XMLID is valid and must not be normalized back to an unqualified reference.",
+            )
+
     res = resolve_direct_parent_view_available(
         rule,
         observation,
@@ -2270,6 +2281,35 @@ def _eval_unqualified_view_action_ref(
             requirement=EvidenceRequirement.SOURCE_OBSERVATION,
             reason="The target index proves the action XMLID belongs to the inherited view's parent module.",
             details={"parent_xmlid": parent_xmlid, "action_xmlid": qualified},
+        ),),
+    )
+
+
+def _eval_core_qweb_override(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Detect custom addons redefining a target QWeb XMLID without inheritance."""
+    if observation.kind != "QWEB_TEMPLATE" or target_index is None:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a QWeb template or target index is unavailable.")
+    template_id = str((observation.data or {}).get("id") or "")
+    inherit_id = (observation.data or {}).get("inherit_id")
+    if not template_id or "." not in template_id or inherit_id:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Template is not a non-inherited qualified XMLID override.")
+    owner_module = template_id.split(".", 1)[0]
+    if owner_module == observation.module or not target_index.has_xmlid(template_id):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Template XMLID is not proven to override a target module XMLID.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Custom module '{observation.module}' redefines target QWeb XMLID '{template_id}' without inheritance.",
+        target_context={"xmlid": template_id, "target_module": owner_module},
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="Target index contains the same QWeb XMLID and the custom template has no inherit_id.",
+            details={"xmlid": template_id, "target_module": owner_module},
         ),),
     )
 
@@ -3938,6 +3978,29 @@ XML19_VIEW_ACTION_REF_QUALIFY = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/xml_view_xpath_valid.xml",),
 )
 
+XML19_QWEB_CORE_XMLID_OVERRIDE = RuleDefinition(
+    rule_id="XML19-QWEB-CORE-XMLID-OVERRIDE-001",
+    title="Custom QWeb template overrides a core XMLID",
+    explanation="A custom addon redefines a target QWeb XMLID without inherit_id, which can remove structural anchors expected by Odoo 19 inherited views.",
+    suggestion="Rename the custom template XMLID or migrate it to an inherited template while preserving the target template structure.",
+    observation_kinds=("QWEB_TEMPLATE",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="core_qweb_override",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_qweb_core_override.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_xpath_valid.xml",),
+)
+
 PY19_MODEL_INHERIT_MISSING = RuleDefinition(
     rule_id="PY19-MODEL-INHERIT-MISSING-001",
     title="Model inheritance or relational field references missing model",
@@ -4436,6 +4499,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     XML19_VIEW_INHERIT_MISSING,
     XML19_VIEW_XPATH_BROKEN,
     XML19_VIEW_ACTION_REF_QUALIFY,
+    XML19_QWEB_CORE_XMLID_OVERRIDE,
     PY19_MODEL_INHERIT_MISSING,
     XML18_ACT_VIEW_MODE_TREE,
     PY18_ACT_VIEW_MODE_TREE,
@@ -4530,6 +4594,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "view_inherit_missing": _eval_view_inherit_missing,
     "view_xpath_broken": _eval_view_xpath_broken,
     "unqualified_view_action_ref": _eval_unqualified_view_action_ref,
+    "core_qweb_override": _eval_core_qweb_override,
     "model_inherit_missing": _eval_model_inherit_missing,
     "xml_act_view_mode_tree": _eval_xml_act_view_mode_tree,
     "py_act_view_mode_tree": _eval_py_act_view_mode_tree,

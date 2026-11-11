@@ -1,0 +1,7 @@
+<odoo>
+    <template id="portal.portal_layout">
+        <t t-call="custom.main_layout">
+            <t t-out="0"/>
+        </t>
+    </template>
+</odoo>

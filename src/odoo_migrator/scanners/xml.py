@@ -64,7 +64,7 @@ class XmlScanner:
                 add("SEARCH_GROUP", node, {"expand": a.get("expand"), "string": a.get("string")})
             if a.get("t-name") == "kanban-box":
                 add("KANBAN_TEMPLATE", node, {"tag": node.tag, "t-name": "kanban-box"})
-            if node.tag == "template": add("QWEB_TEMPLATE",node,{"id":a.get("id")})
+            if node.tag == "template": add("QWEB_TEMPLATE",node,{"id":a.get("id"), "inherit_id":a.get("inherit_id")})
             for key in ("t-if","t-foreach","t-field"):
                 if key in a: add("QWEB_"+key[2:].upper().replace("-","_"),node,{key:a[key]})
             if node.tag == "field" and a.get("name") == "inherit_id": add("VIEW_INHERIT_ID",node,{"parent_xmlid":a.get("ref") or (node.text or "").strip()})
