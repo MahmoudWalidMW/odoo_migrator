@@ -2242,6 +2242,38 @@ def _eval_view_xpath_broken(
     )
 
 
+def _eval_unqualified_view_action_ref(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match unqualified action interpolation in inherited-view XPath selectors."""
+    if observation.kind != "XPATH" or target_index is None:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XPATH observation or target index is unavailable.")
+    selector = str((observation.data or {}).get("selector") or "")
+    parent_xmlid = str((observation.context or {}).get("parent_xmlid") or "").strip()
+    if "." not in parent_xmlid or not selector:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Parent view module or XPath selector is unavailable.")
+    parent_module = parent_xmlid.split(".", 1)[0]
+    matches = re.findall(r"%\(([A-Za-z_][A-Za-z0-9_]*)\)d", selector)
+    qualified = next((f"{parent_module}.{action_id}" for action_id in matches if target_index.has_xmlid(f"{parent_module}.{action_id}")), None)
+    if not qualified:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No unqualified action XMLID was proven in the parent module.")
+    action_id = qualified.split(".", 1)[1]
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Qualify action XMLID '{action_id}' with parent module '{parent_module}'.",
+        target_context={"parent_module": parent_module, "action_id": action_id, "replacement": qualified},
+        evidence=(EvidenceResolution(
+            state=EvidenceState.SATISFIED,
+            requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+            reason="The target index proves the action XMLID belongs to the inherited view's parent module.",
+            details={"parent_xmlid": parent_xmlid, "action_xmlid": qualified},
+        ),),
+    )
+
+
 def _eval_model_inherit_missing(
     rule: Any,
     observation: Any,
@@ -3883,6 +3915,29 @@ XML19_VIEW_XPATH_BROKEN = RuleDefinition(
     ),
 )
 
+XML19_VIEW_ACTION_REF_QUALIFY = RuleDefinition(
+    rule_id="XML19-VIEW-ACTION-REF-QUALIFY-001",
+    title="Qualify inherited-view action XMLID",
+    explanation="Unqualified action interpolation in an inherited view is resolved against the custom module instead of the parent view module.",
+    suggestion="Qualify the action interpolation with the parent view module, for example %(account.action_id)d.",
+    observation_kinds=("XPATH",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="unqualified_view_action_ref",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_unqualified_view_action_ref.xml",),
+    negative_fixtures=("tests/fixtures/negative/xml_view_xpath_valid.xml",),
+)
+
 PY19_MODEL_INHERIT_MISSING = RuleDefinition(
     rule_id="PY19-MODEL-INHERIT-MISSING-001",
     title="Model inheritance or relational field references missing model",
@@ -4380,6 +4435,7 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     JS17_REQUIRE,
     XML19_VIEW_INHERIT_MISSING,
     XML19_VIEW_XPATH_BROKEN,
+    XML19_VIEW_ACTION_REF_QUALIFY,
     PY19_MODEL_INHERIT_MISSING,
     XML18_ACT_VIEW_MODE_TREE,
     PY18_ACT_VIEW_MODE_TREE,
@@ -4473,6 +4529,7 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "js_legacy_require": _eval_js_legacy_require,
     "view_inherit_missing": _eval_view_inherit_missing,
     "view_xpath_broken": _eval_view_xpath_broken,
+    "unqualified_view_action_ref": _eval_unqualified_view_action_ref,
     "model_inherit_missing": _eval_model_inherit_missing,
     "xml_act_view_mode_tree": _eval_xml_act_view_mode_tree,
     "py_act_view_mode_tree": _eval_py_act_view_mode_tree,

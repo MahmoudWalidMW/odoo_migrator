@@ -1358,4 +1358,66 @@ def generate_xml_res_groups_users_patch(
     )
 
 
+def generate_xml_unqualified_view_action_ref_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Qualify an action interpolation with the inherited view's module."""
+    try:
+        root = etree.fromstring(original_text.encode("utf-8"), etree.XMLParser(recover=False))
+    except etree.XMLSyntaxError as exc:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.FAILED_VALIDATION,
+                         f"XML cannot be parsed: {exc}", finding_id=finding.id)
+
+    parent_module = None
+    for node in root.iter("xpath"):
+        if node.sourceline != finding.start_line:
+            continue
+        record = next((ancestor for ancestor in node.iterancestors() if ancestor.tag == "record"), None)
+        if record is None:
+            continue
+        inherit = record.find("field[@name='inherit_id']")
+        parent_ref = inherit.get("ref") if inherit is not None else None
+        if parent_ref and "." in parent_ref:
+            parent_module = parent_ref.split(".", 1)[0]
+            break
+    if not parent_module:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_AMBIGUOUS,
+                         "Could not resolve the inherited view module for the XPath.", finding_id=finding.id)
+
+    lines = original_text.splitlines(keepends=True)
+    line_index = finding.start_line - 1
+    if not (0 <= line_index < len(lines)):
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_STALE,
+                         "Finding line is out of range.", finding_id=finding.id)
+    line = lines[line_index]
+    token_re = re.compile(r"%\(([A-Za-z_][A-Za-z0-9_]*)\)d")
+    matches = list(token_re.finditer(line))
+    if not matches:
+        return FixResult(rule.rule_id, finding.file_path, FixStatus.SKIPPED_ALREADY_FIXED,
+                         "No unqualified action interpolation remains on the finding line.", finding_id=finding.id)
+
+    line_start = len("".join(lines[:line_index]).encode("utf-8"))
+    edits = tuple(
+        SourceEdit(
+            line_start + len(line[:match.start(1)].encode("utf-8")),
+            line_start + len(line[:match.end(1)].encode("utf-8")),
+            f"{parent_module}.{match.group(1)}",
+            f"Qualify action XMLID with parent module '{parent_module}'",
+        )
+        for match in matches
+    )
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=edits,
+        expected_postconditions=("view_action_xmlid_qualified", "strict_xml_parse_succeeds"),
+        required_validators=("strict_xml_parse", "rescan_clears_finding"),
+    )
+
+
 
