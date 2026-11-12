@@ -2562,6 +2562,272 @@ def generate_py_purchase_order_line_uom_patch(
     )
 
 
+def generate_py_ir_sequence_get_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Rewrite deprecated self.env['ir.sequence'].get(...) to .next_by_code(...)."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and node.lineno is not None
+            and abs(node.lineno - finding.start_line) <= 5
+            and node.func.lineno is not None
+            and node.func.col_offset is not None
+            and node.func.end_lineno is not None
+            and node.func.end_col_offset is not None
+        ):
+            s = _ast_pos_to_char_offset(lines, node.func.lineno, node.func.col_offset)
+            e = _ast_pos_to_char_offset(lines, node.func.end_lineno, node.func.end_col_offset)
+            raw = original_text[s:e]
+            if raw.endswith(".get") and "ir.sequence" in raw:
+                edit = SourceEdit(
+                    start_byte=e - 3,
+                    end_byte=e,
+                    replacement="next_by_code",
+                    description="Replace deprecated ir.sequence.get(...) with next_by_code(...)",
+                )
+                return PatchPlan(
+                    finding_id=finding.id,
+                    rule_id=rule.rule_id,
+                    file_path=finding.file_path,
+                    source_digest=compute_source_digest(original_text),
+                    edits=(edit,),
+                    expected_postconditions=("ir_sequence_get_migrated",),
+                    required_validators=("python_ast_parse", "rescan_clears_finding"),
+                )
+
+    return FixResult(
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        status=FixStatus.SKIPPED_STALE,
+        reason=f"No ir.sequence.get(...) call found around line {finding.start_line}.",
+        finding_id=finding.id,
+    )
+
+
+def generate_py_create_model_multi_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Migrate @api.model def create(self, vals) to @api.model_create_multi def create(self, vals_list)."""
+    from odoo_migrator.scanners.python import _classify_model_create_method
+
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    target_fn: ast.FunctionDef | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "create":
+            min_line = min([node.lineno] + [getattr(d, "lineno", node.lineno) for d in node.decorator_list])
+            if node.lineno == finding.start_line or min_line == finding.start_line:
+                target_fn = node
+                break
+
+    if target_fn is None or target_fn.end_lineno is None or not target_fn.body:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No create() method found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    create_info = _classify_model_create_method(target_fn)
+    if create_info is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_ALREADY_FIXED,
+            reason="create() method already uses @api.model_create_multi.",
+            finding_id=finding.id,
+        )
+
+    pattern, param_name = create_info
+    if pattern == "complex":
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="create() method has complex interleaved control flow requiring manual migration to @api.model_create_multi.",
+            finding_id=finding.id,
+        )
+
+    first_lineno = min([target_fn.lineno] + [d.lineno for d in target_fn.decorator_list if d.lineno is not None])
+    end_lineno = target_fn.end_lineno
+    fn_start = _ast_pos_to_char_offset(lines, first_lineno, 0)
+    fn_end = sum(len(l) for l in lines[:end_lineno])
+
+    m_indent = re.match(r"^([ \t]*)", lines[target_fn.lineno - 1])
+    method_indent = m_indent.group(1) if m_indent else "    "
+    b_indent = re.match(r"^([ \t]*)", lines[target_fn.body[0].lineno - 1])
+    body_indent = b_indent.group(1) if b_indent else method_indent + "    "
+    step_indent = body_indent[len(method_indent):] if body_indent.startswith(method_indent) and len(body_indent) > len(method_indent) else "    "
+
+    has_docstring = (
+        isinstance(target_fn.body[0], ast.Expr)
+        and isinstance(target_fn.body[0].value, ast.Constant)
+        and isinstance(target_fn.body[0].value.value, str)
+    )
+    work_stmts = list(target_fn.body[1:]) if has_docstring else list(target_fn.body)
+    if not work_stmts:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="create() method has no executable statements.",
+            finding_id=finding.id,
+        )
+
+    prefix_lines = lines[target_fn.lineno : work_stmts[0].lineno - 1]
+    header_block = f"{method_indent}@api.model_create_multi\n{method_indent}def create(self, vals_list):\n" + "".join(prefix_lines)
+
+    def _rewrite_super_call_text(stmt_text: str) -> str:
+        # Replace super(ClassName, self).create(param_name) -> super().create(vals_list)
+        # or super(ClassName, custom_self).create(param_name) -> super(ClassName, custom_self).create(vals_list)
+        rewritten = re.sub(
+            rf"\bsuper\(\s*[A-Za-z_]\w*\s*,\s*self\s*\)\.create\(\s*{re.escape(param_name)}\s*\)",
+            "super().create(vals_list)",
+            stmt_text,
+        )
+        rewritten = re.sub(
+            rf"\.create\(\s*{re.escape(param_name)}\s*\)",
+            ".create(vals_list)",
+            rewritten,
+        )
+        return rewritten
+
+    if pattern == "decorator_only":
+        body_text = "".join(lines[work_stmts[0].lineno - 1 : end_lineno])
+        if (
+            len(work_stmts) >= 2
+            and isinstance(work_stmts[-2], ast.Assign)
+            and len(work_stmts[-2].targets) == 1
+            and isinstance(work_stmts[-2].targets[0], ast.Name)
+            and isinstance(work_stmts[-1], ast.Return)
+            and isinstance(work_stmts[-1].value, ast.Name)
+            and work_stmts[-1].value.id == work_stmts[-2].targets[0].id
+        ):
+            pre_body = "".join(lines[work_stmts[0].lineno - 1 : work_stmts[-2].lineno - 1])
+            body_text = pre_body + f"{body_indent}return super().create(vals_list)\n"
+        else:
+            body_text = _rewrite_super_call_text(body_text)
+        replacement = header_block + body_text
+    elif pattern == "pre_super_dict":
+        if isinstance(work_stmts[-1], ast.Return) and isinstance(work_stmts[-1].value, ast.Call):
+            pre_stmts = work_stmts[:-1]
+        else:
+            pre_stmts = work_stmts[:-2]
+        loop_var = param_name if param_name != "vals_list" else "vals"
+        pre_lines = list(lines[pre_stmts[0].lineno - 1 : pre_stmts[-1].end_lineno])
+        if param_name == "vals_list":
+            pre_lines = [re.sub(r"\bvals_list\b", "vals", l) for l in pre_lines]
+        indented_pre = [f"{step_indent}{l}" if l.strip() else l for l in pre_lines]
+        replacement = (
+            header_block
+            + f"{body_indent}for {loop_var} in vals_list:\n"
+            + "".join(indented_pre)
+            + f"{body_indent}return super().create(vals_list)\n"
+        )
+    elif pattern == "pre_super_dict_if_else":
+        if_stmt = work_stmts[-1]
+        assert isinstance(if_stmt, ast.If)
+        loop_var = param_name if param_name != "vals_list" else "vals"
+        before_else_lines = list(lines[work_stmts[0].lineno - 1 : if_stmt.body[-1].end_lineno])
+        orelse = if_stmt.orelse
+        orelse_pre = (
+            orelse[:-1]
+            if (isinstance(orelse[-1], ast.Return) and isinstance(orelse[-1].value, ast.Call))
+            else orelse[:-2]
+        )
+        else_pre_lines: list[str] = []
+        if orelse_pre:
+            raw_else_lines = list(lines[orelse_pre[0].lineno - 1 : orelse_pre[-1].end_lineno])
+            for l in raw_else_lines:
+                if l.startswith(step_indent):
+                    else_pre_lines.append(l[len(step_indent):])
+                else:
+                    else_pre_lines.append(l)
+        combined_pre = before_else_lines + else_pre_lines
+        if param_name == "vals_list":
+            combined_pre = [re.sub(r"\bvals_list\b", "vals", l) for l in combined_pre]
+        indented_pre = [f"{step_indent}{l}" if l.strip() else l for l in combined_pre]
+        replacement = (
+            header_block
+            + f"{body_indent}for {loop_var} in vals_list:\n"
+            + "".join(indented_pre)
+            + f"{body_indent}return super().create(vals_list)\n"
+        )
+    elif pattern == "post_super_record":
+        assign_stmt = work_stmts[0]
+        assert isinstance(assign_stmt, ast.Assign) and isinstance(assign_stmt.targets[0], ast.Name)
+        res_var = assign_stmt.targets[0].id
+        records_var = "records" if res_var != "records" else "created_records"
+        super_line = _rewrite_super_call_text("".join(lines[assign_stmt.lineno - 1 : assign_stmt.end_lineno]))
+        super_line = re.sub(rf"^([ \t]*){re.escape(res_var)}\b", rf"\1{records_var}", super_line, count=1)
+        post_stmts = work_stmts[1:-1]
+        post_lines = list(lines[post_stmts[0].lineno - 1 : post_stmts[-1].end_lineno])
+        indented_post = [f"{step_indent}{l}" if l.strip() else l for l in post_lines]
+        replacement = (
+            header_block
+            + super_line
+            + f"{body_indent}for {res_var} in {records_var}:\n"
+            + "".join(indented_post)
+            + f"{body_indent}return {records_var}\n"
+        )
+    else:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Unsupported create() pattern '{pattern}'.",
+            finding_id=finding.id,
+        )
+
+    edit = SourceEdit(
+        start_byte=fn_start,
+        end_byte=fn_end,
+        replacement=replacement,
+        description="Migrate @api.model create(self, vals) to @api.model_create_multi create(self, vals_list)",
+    )
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("create_model_multi_migrated",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
 
 
 

@@ -217,14 +217,14 @@ def test_incident_007_missing_xmlid_target_index_behavior():
 def test_incident_008_batch_create_candidate_incident_boundary():
     """
     Actively verify inc_008_batch_create:
-    - Candidate incident metadata and provenance boundaries are strictly asserted
-    - No fake production Finding is emitted
+    - Promoted production rule PY19-CREATE-MODEL-MULTI-001 detects legacy single-dict create(self, vals)
+    - Emits expected finding and supports safe fixer migration
     """
     inc_dir = INCIDENTS_DIR / "inc_008_batch_create"
     meta = IncidentMetadata.from_toml_file(inc_dir / "metadata.toml")
-    assert meta.capability is CorpusCapability.CANDIDATE_INCIDENT_ONLY
-    assert meta.expected_findings == ()
-    assert meta.expected_safe_fix is False
+    assert meta.capability is CorpusCapability.PRODUCTION_RULE_REGRESSION
+    assert meta.expected_findings == ("PY19-CREATE-MODEL-MULTI-001",)
+    assert meta.expected_safe_fix is True
 
     # Verify python scanner observes the create method
     py_file = inc_dir / "before" / "models" / "sale_order.py"
@@ -234,14 +234,14 @@ def test_incident_008_batch_create_candidate_incident_boundary():
     assert len(funcs) >= 1
     assert "vals" in funcs[0].data.get("parameters", [])
 
-    # Scanning before/ produces zero Python production rule findings (candidate boundary preserved)
+    # Scanning before/ produces PY19-CREATE-MODEL-MULTI-001
     cfg = Config(
         project=ProjectConfig(addons_paths=[str(inc_dir / "before")]),
         migration=MigrationConfig(from_version=16, to_version=19),
     )
     report, _ = run_migration_scan(cfg, target_index=_build_test_target_index())
-    py_findings = [f for f in report.findings if f.rule_id.startswith("PY")]
-    assert len(py_findings) == 0
+    py_findings = [f for f in report.findings if f.rule_id == "PY19-CREATE-MODEL-MULTI-001"]
+    assert len(py_findings) == 1
 
 
 @pytest.mark.parametrize("neg_dir", _get_all_negative_dirs(), ids=lambda p: p.name)

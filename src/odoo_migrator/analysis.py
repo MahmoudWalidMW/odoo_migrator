@@ -50,6 +50,7 @@ def build_project_context(
     project_xmlids: set[str] = set()
     project_views: dict[str, dict[str, Any]] = {}
     project_fields: dict[str, set[str]] = {}
+    project_field_comodels: dict[tuple[str, str], str] = {}
     project_dependencies: dict[str, set[str]] = {}
     computed_field_store_modes: dict[tuple[str, str], set[bool]] = {}
 
@@ -73,6 +74,9 @@ def build_project_context(
             field_name = data.get("name")
             if isinstance(model_name, str) and isinstance(field_name, str):
                 project_fields.setdefault(model_name, set()).add(field_name)
+                comodel = data.get("comodel")
+                if isinstance(comodel, str) and comodel:
+                    project_field_comodels[(model_name, field_name)] = comodel
             keywords = data.get("keywords") or {}
             compute_name = keywords.get("compute")
             if isinstance(model_name, str) and isinstance(compute_name, str):
@@ -110,6 +114,7 @@ def build_project_context(
         "project_xmlids": frozenset(project_xmlids),
         "project_views": project_views,
         "project_fields": {model: frozenset(fields) for model, fields in project_fields.items()},
+        "project_field_comodels": dict(project_field_comodels),
         "project_dependencies": {module: frozenset(deps) for module, deps in project_dependencies.items()},
         "computed_field_store_modes": {
             key: frozenset(values) for key, values in computed_field_store_modes.items()

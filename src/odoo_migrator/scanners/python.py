@@ -53,6 +53,158 @@ def _domain(value):
     return index < len(value) and all(isinstance(item, tuple) and len(item) == 3 and isinstance(item[0], str) for item in value[index:])
 
 
+def _is_super_create_call(expr: ast.AST | None, param_name: str) -> bool:
+    if not isinstance(expr, ast.Call):
+        return False
+    if not isinstance(expr.func, ast.Attribute) or expr.func.attr != "create":
+        return False
+    if not isinstance(expr.func.value, ast.Call) or _name(expr.func.value.func) != "super":
+        return False
+    return (
+        len(expr.args) == 1
+        and isinstance(expr.args[0], ast.Name)
+        and expr.args[0].id == param_name
+        and not expr.keywords
+    )
+
+
+def _uses_param_as_dict(nodes: list[ast.AST], param_name: str) -> bool:
+    for root in nodes:
+        for child in ast.walk(root):
+            if isinstance(child, ast.Subscript) and isinstance(child.value, ast.Name) and child.value.id == param_name:
+                return True
+            if (
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and isinstance(child.func.value, ast.Name)
+                and child.func.value.id == param_name
+                and child.func.attr in {"get", "update", "pop", "setdefault", "keys", "values", "items", "copy"}
+            ):
+                return True
+            if (
+                isinstance(child, ast.Compare)
+                and any(isinstance(op, (ast.In, ast.NotIn)) for op in child.ops)
+                and any(isinstance(comp, ast.Name) and comp.id == param_name for comp in child.comparators)
+            ):
+                return True
+    return False
+
+
+def _count_name_refs(nodes: list[ast.AST], var_name: str) -> int:
+    count = 0
+    for root in nodes:
+        for child in ast.walk(root):
+            if isinstance(child, ast.Name) and child.id == var_name:
+                count += 1
+    return count
+
+
+def _has_return_or_yield(nodes: list[ast.AST]) -> bool:
+    for root in nodes:
+        for child in ast.walk(root):
+            if isinstance(child, (ast.Return, ast.Yield, ast.YieldFrom)):
+                return True
+    return False
+
+
+def _classify_model_create_method(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, str] | None:
+    if node.name != "create":
+        return None
+    decos = [_name(x) for x in node.decorator_list]
+    if "api.model_create_multi" in decos or "model_create_multi" in decos:
+        return None
+    if len(node.args.args) != 2 or node.args.args[0].arg != "self" or node.args.posonlyargs or node.args.kwonlyargs:
+        return None
+    param_name = node.args.args[1].arg
+    has_api_model = ("api.model" in decos or "model" in decos)
+    has_super_create = any(_is_super_create_call(child, param_name) for child in ast.walk(node))
+    if not has_api_model and not has_super_create:
+        return None
+
+    stmts = list(node.body)
+    if (
+        stmts
+        and isinstance(stmts[0], ast.Expr)
+        and isinstance(stmts[0].value, ast.Constant)
+        and isinstance(stmts[0].value.value, str)
+    ):
+        stmts = stmts[1:]
+    if not stmts:
+        return None
+
+    tail_pre_stmts: list[ast.stmt] | None = None
+    if isinstance(stmts[-1], ast.Return) and _is_super_create_call(stmts[-1].value, param_name):
+        tail_pre_stmts = stmts[:-1]
+    elif (
+        len(stmts) >= 2
+        and isinstance(stmts[-2], ast.Assign)
+        and len(stmts[-2].targets) == 1
+        and isinstance(stmts[-2].targets[0], ast.Name)
+        and _is_super_create_call(stmts[-2].value, param_name)
+        and isinstance(stmts[-1], ast.Return)
+        and isinstance(stmts[-1].value, ast.Name)
+        and stmts[-1].value.id == stmts[-2].targets[0].id
+    ):
+        tail_pre_stmts = stmts[:-2]
+
+    if tail_pre_stmts is not None and not _has_return_or_yield(tail_pre_stmts):
+        if _count_name_refs(tail_pre_stmts, param_name) == 0:
+            return ("decorator_only", param_name)
+        if _uses_param_as_dict(tail_pre_stmts, param_name):
+            return ("pre_super_dict", param_name)
+
+    if (
+        isinstance(stmts[-1], ast.If)
+        and stmts[-1].body
+        and isinstance(stmts[-1].body[-1], ast.Raise)
+        and stmts[-1].orelse
+        and not _has_return_or_yield(stmts[:-1])
+        and not _has_return_or_yield(stmts[-1].body)
+    ):
+        orelse = stmts[-1].orelse
+        orelse_pre: list[ast.stmt] | None = None
+        if isinstance(orelse[-1], ast.Return) and _is_super_create_call(orelse[-1].value, param_name):
+            orelse_pre = orelse[:-1]
+        elif (
+            len(orelse) >= 2
+            and isinstance(orelse[-2], ast.Assign)
+            and len(orelse[-2].targets) == 1
+            and isinstance(orelse[-2].targets[0], ast.Name)
+            and _is_super_create_call(orelse[-2].value, param_name)
+            and isinstance(orelse[-1], ast.Return)
+            and isinstance(orelse[-1].value, ast.Name)
+            and orelse[-1].value.id == orelse[-2].targets[0].id
+        ):
+            orelse_pre = orelse[:-2]
+        if orelse_pre is not None and not _has_return_or_yield(orelse_pre):
+            return ("pre_super_dict_if_else", param_name)
+
+    if (
+        len(stmts) >= 2
+        and isinstance(stmts[0], ast.Assign)
+        and len(stmts[0].targets) == 1
+        and isinstance(stmts[0].targets[0], ast.Name)
+        and _is_super_create_call(stmts[0].value, param_name)
+        and isinstance(stmts[-1], ast.Return)
+        and isinstance(stmts[-1].value, ast.Name)
+        and stmts[-1].value.id == stmts[0].targets[0].id
+    ):
+        res_var = stmts[0].targets[0].id
+        post_stmts = stmts[1:-1]
+        if _count_name_refs(post_stmts, param_name) == 0 and not _has_return_or_yield(post_stmts):
+            if (
+                len(post_stmts) == 1
+                and isinstance(post_stmts[0], ast.For)
+                and isinstance(post_stmts[0].iter, ast.Name)
+                and post_stmts[0].iter.id == res_var
+                and _count_name_refs(post_stmts[0].body, res_var) == 0
+            ):
+                return ("decorator_only", param_name)
+            return ("post_super_record", param_name)
+
+    return ("complex", param_name)
+
+
 class PythonScanner(ast.NodeVisitor):
     def __init__(self, module: str, file: str, scope: str = "runtime"):
         self.module, self.file, self.scope, self.observations = module, file.replace("\\", "/"), scope, []
@@ -230,18 +382,24 @@ class PythonScanner(ast.NodeVisitor):
                         else:
                             decorator_paths.append({"decorator": decorator_name, "path": val.strip()})
         self.recordset_alias_stack.append(self._collect_recordset_aliases(node))
+        fn_data: dict[str, Any] = {
+            "name": node.name,
+            "parameters": args,
+            "vararg": node.args.vararg.arg if node.args.vararg else None,
+            "kwarg": node.args.kwarg.arg if node.args.kwarg else None,
+            "decorators": [_name(x) for x in node.decorator_list],
+            "depends": depends_fields,
+            "decorator_paths": decorator_paths,
+        }
+        if self.class_context_stack and self.current_context.get("model_name"):
+            create_info = _classify_model_create_method(node)
+            if create_info is not None:
+                fn_data["create_pattern"] = create_info[0]
+                fn_data["create_param"] = create_info[1]
         self.add(
             "FUNCTION",
             node,
-            {
-                "name": node.name,
-                "parameters": args,
-                "vararg": node.args.vararg.arg if node.args.vararg else None,
-                "kwarg": node.args.kwarg.arg if node.args.kwarg else None,
-                "decorators": [_name(x) for x in node.decorator_list],
-                "depends": depends_fields,
-                "decorator_paths": decorator_paths,
-            },
+            fn_data,
             context=self.current_context,
         )
         self.generic_visit(node)
@@ -299,13 +457,19 @@ class PythonScanner(ast.NodeVisitor):
     def visit_Call(self, node):
         name = _name(node.func)
         method = node.func.attr if isinstance(node.func, ast.Attribute) else (name.split(".")[-1] if name else None)
+        resolved_receiver_model = (
+            self._infer_recordset_model(node.func.value)
+            if isinstance(node.func, ast.Attribute)
+            else None
+        )
         data = {
             "callee": name,
             "method": method,
             "arguments": [_literal(x) for x in node.args],
             "keywords": {x.arg: _literal(x.value) for x in node.keywords if x.arg},
+            "resolved_model": resolved_receiver_model,
         }
-        self.add("CALL", node, data)
+        self.add("CALL", node, data, context=self.current_context)
         if method == "execute" and node.args:
             query_node = node.args[0]
             query = _literal(query_node)
@@ -336,6 +500,7 @@ class PythonScanner(ast.NodeVisitor):
                     "key": node.args[0].value,
                     "base": _name(node.func.value),
                     "access": "get",
+                    "resolved_model": resolved_receiver_model,
                 },
                 context=self.current_context,
             )

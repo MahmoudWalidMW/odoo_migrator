@@ -817,6 +817,33 @@ DIRECT_RENAMED_FIELDS: dict[tuple[str, str], str] = {
 }
 
 
+def _resolve_effective_xml_view_model(
+    obs_ctx: dict[str, Any],
+    context: dict[str, Any],
+    target_index: TargetSourceIndex | None = None,
+) -> str | None:
+    """Resolve the effective model of an XML view/subview element, accounting for embedded relational subviews."""
+    enclosing_field = obs_ctx.get("enclosing_field")
+    if enclosing_field:
+        view_model = obs_ctx.get("view_model")
+        if view_model:
+            return str(view_model)
+        outer_model = obs_ctx.get("outer_view_model")
+        if outer_model:
+            project_comodels = context.get("project_field_comodels") or {}
+            comodel = project_comodels.get((str(outer_model), str(enclosing_field)))
+            if comodel:
+                return str(comodel)
+            if target_index is not None:
+                exists, _, defs = target_index.model_has_field(str(outer_model), str(enclosing_field))
+                comodels = {d.comodel for d in defs if d.comodel}
+                if exists and len(comodels) == 1:
+                    return str(next(iter(comodels)))
+        return None
+    view_model = obs_ctx.get("view_model")
+    return str(view_model) if view_model else None
+
+
 def _eval_direct_renamed_field_access(
     rule: Any,
     observation: Any,
@@ -828,7 +855,11 @@ def _eval_direct_renamed_field_access(
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a direct field access observation.")
     obs_context = observation.context or {}
     data = observation.data or {}
-    model_name = (data.get("resolved_model") or obs_context.get("model_name")) if observation.kind != "XML_FIELD" else obs_context.get("view_model")
+    model_name = (
+        (data.get("resolved_model") or obs_context.get("model_name"))
+        if observation.kind != "XML_FIELD"
+        else _resolve_effective_xml_view_model(obs_context, context, target_index)
+    )
     if not model_name or (observation.context or {}).get("model_certainty") == "unknown":
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Owning model cannot be proven.")
     field_name = data.get("attribute") or data.get("key") or data.get("name")
@@ -1076,7 +1107,7 @@ def _eval_xml_missing_field(
     if observation.kind != "XML_FIELD" or target_index is None:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML field or target index is unavailable.")
     obs_context = observation.context or {}
-    model_name = obs_context.get("view_model")
+    model_name = _resolve_effective_xml_view_model(obs_context, context, target_index)
     field_name = (observation.data or {}).get("name")
     record_model = obs_context.get("record_model")
     is_view_arch_field = record_model == "ir.ui.view" and bool(obs_context.get("view_arch"))
@@ -4566,7 +4597,7 @@ def _eval_xml_view_field_rename(
     if not obs_ctx.get("view_arch") or obs_ctx.get("record_model") != "ir.ui.view":
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not inside an ir.ui.view arch.")
 
-    view_model = obs_ctx.get("view_model") or ""
+    view_model = _resolve_effective_xml_view_model(obs_ctx, context, target_index) or ""
     if not view_model:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="View model is unknown.")
 
@@ -4901,6 +4932,115 @@ def _eval_manifest_xml_inherit_depend(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Parent view module is in dependency closure.")
 
 
+def _eval_py_create_model_multi(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match legacy single-dict create(self, vals) overrides on Odoo models in Odoo 19."""
+    if observation.kind != "FUNCTION":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a FUNCTION observation.")
+    data = observation.data or {}
+    if data.get("name") != "create":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Function is not 'create'.")
+    create_pattern = data.get("create_pattern")
+    if not create_pattern:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Already batch-safe or not a model create override.")
+    param_name = data.get("create_param") or "vals"
+    obs_ctx = observation.context or {}
+    model_name = obs_ctx.get("model_name") or obs_ctx.get("class") or "model"
+
+    if create_pattern == "complex":
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=(
+                f"Legacy create(self, {param_name}) on '{model_name}' uses single-dict logic with interleaved or complex "
+                f"pre/post-super operations that cannot be mechanically wrapped in a batch loop. "
+                "Refactor manually to @api.model_create_multi def create(self, vals_list)."
+            ),
+            target_context={
+                "model": model_name,
+                "create_pattern": create_pattern,
+                "create_param": param_name,
+            },
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"Complex legacy create(self, {param_name}) detected on '{model_name}'.",
+                    details={"model": model_name, "create_pattern": create_pattern, "create_param": param_name},
+                ),
+            ),
+            fix_policy_override=FixPolicy.MANUAL,
+            fix_risk_override=FixRisk.SEMANTIC,
+        )
+
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=(
+            f"Legacy create(self, {param_name}) on '{model_name}' expects a single dict; in Odoo 19, BaseModel.create "
+            "passes vals_list (list of dicts) and requires @api.model_create_multi."
+        ),
+        target_context={
+            "model": model_name,
+            "create_pattern": create_pattern,
+            "create_param": param_name,
+        },
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"Legacy create(self, {param_name}) pattern '{create_pattern}' detected on '{model_name}'.",
+                details={"model": model_name, "create_pattern": create_pattern, "create_param": param_name},
+            ),
+        ),
+    )
+
+
+def _eval_py_ir_sequence_get(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match removed self.env['ir.sequence'].get(...) calls in Odoo 19."""
+    if observation.kind != "CALL":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a CALL observation.")
+    data = observation.data or {}
+    args = data.get("arguments") if "arguments" in data else data.get("args")
+    kwargs = data.get("keywords") if "keywords" in data else data.get("kwargs")
+    method = data.get("method") or data.get("func")
+    if (
+        method == "get"
+        and data.get("resolved_model") == "ir.sequence"
+        and len(args or ()) == 1
+        and not kwargs
+    ):
+        code_arg = (args or ("",))[0]
+        return RuleEvaluationResult(
+            state=EvaluationState.MATCH,
+            reason=(
+                f"ir.sequence.get({code_arg}) was removed in Odoo 19; use ir.sequence.next_by_code({code_arg}) instead."
+            ),
+            target_context={
+                "model": "ir.sequence",
+                "old_method": "get",
+                "new_method": "next_by_code",
+                "code_arg": code_arg,
+            },
+            evidence=(
+                EvidenceResolution(
+                    state=EvidenceState.SATISFIED,
+                    requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                    reason=f"Call to removed method env['ir.sequence'].get({code_arg}).",
+                    details={"model": "ir.sequence", "code_arg": code_arg},
+                ),
+            ),
+        )
+    return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an ir.sequence.get(code) call.")
+
+
 XML19_VIEW_FIELD_RENAME = RuleDefinition(
     rule_id="XML19-VIEW-FIELD-RENAME-001",
     title="XML view or subview uses renamed or removed Odoo 19 core field",
@@ -5114,6 +5254,62 @@ MAN19_DEP_XML_INHERIT = RuleDefinition(
     negative_fixtures=("tests/fixtures/negative/xml_view_inherit_valid.xml",),
 )
 
+PY19_CREATE_MODEL_MULTI = RuleDefinition(
+    rule_id="PY19-CREATE-MODEL-MULTI-001",
+    title="Legacy single-dict create(self, vals) override on Odoo model in Odoo 19",
+    explanation=(
+        "In Odoo 19, BaseModel.create enforces batch creation via @api.model_create_multi and passes vals_list "
+        "(a list of dicts) instead of a single dict. Legacy @api.model def create(self, vals) overrides raise "
+        "ValueError or TypeError during module installation, data loading, or record creation."
+    ),
+    suggestion=(
+        "Decorate create with @api.model_create_multi, accept vals_list, iterate over vals_list for pre-super dict "
+        "mutations, and iterate over created records for post-super singleton operations."
+    ),
+    observation_kinds=("FUNCTION",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="py_create_model_multi",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/incidents/inc_008_batch_create/before/models/sale_order.py",),
+    negative_fixtures=("tests/fixtures/incidents/inc_008_batch_create/after/models/sale_order.py",),
+)
+
+PY19_IR_SEQUENCE_GET = RuleDefinition(
+    rule_id="PY19-IR-SEQUENCE-GET-001",
+    title="Removed ir.sequence.get() method call in Odoo 19",
+    explanation=(
+        "The deprecated ir.sequence.get(sequence_code) wrapper was removed in Odoo 19; calling "
+        "self.env['ir.sequence'].get(...) raises AttributeError: 'ir.sequence' object has no attribute 'get'."
+    ),
+    suggestion="Replace self.env['ir.sequence'].get(code) with self.env['ir.sequence'].next_by_code(code).",
+    observation_kinds=("CALL",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="py_ir_sequence_get",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/incidents/inc_008_batch_create/before/models/sale_order.py",),
+    negative_fixtures=("tests/fixtures/incidents/inc_008_batch_create/after/models/sale_order.py",),
+)
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Collections and Registries
@@ -5191,6 +5387,8 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     XML19_ACCOUNT_REPORTS_TEMPLATE,
     XML19_QWEB_DESTRUCTIVE_PAGE_REPLACE,
     MAN19_DEP_XML_INHERIT,
+    PY19_CREATE_MODEL_MULTI,
+    PY19_IR_SEQUENCE_GET,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -5260,6 +5458,8 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "xml_account_reports_template": _eval_xml_account_reports_template,
     "xml_qweb_destructive_page_replace": _eval_xml_qweb_destructive_page_replace,
     "manifest_xml_inherit_depend": _eval_manifest_xml_inherit_depend,
+    "py_create_model_multi": _eval_py_create_model_multi,
+    "py_ir_sequence_get": _eval_py_ir_sequence_get,
 }
 
 

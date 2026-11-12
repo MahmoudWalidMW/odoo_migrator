@@ -58,6 +58,8 @@ SAFE_FIX_ALLOWLIST: frozenset[str] = frozenset({
     "XML19-ACT-WINDOW-TARGET-INLINE-001",
     "XML19-RES-CONFIG-SETTINGS-001",
     "XML19-REPORT-TAG-001",
+    "PY19-CREATE-MODEL-MULTI-001",
+    "PY19-IR-SEQUENCE-GET-001",
 })
 
 FixerFn = Callable[[Finding, RuleDefinition, str, dict[str, Any]], PatchPlan | FixResult]

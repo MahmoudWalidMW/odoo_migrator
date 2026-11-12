@@ -53,6 +53,8 @@ from .rewriters.py_simple_rewriters import (
     generate_py_stock_quant_apply_inventory_patch,
     generate_py_stock_quant_inventory_move_values_patch,
     generate_py_account_report_get_lines_patch,
+    generate_py_create_model_multi_patch,
+    generate_py_ir_sequence_get_patch,
 )
 from .rewriters.view_mode_tree_list import (
     generate_py_act_view_mode_patch,
@@ -147,6 +149,8 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-ACT-WINDOW-TARGET-INLINE-001", generate_xml_act_window_target_inline_patch)
     registry.register("XML19-RES-CONFIG-SETTINGS-001", generate_xml_res_config_settings_patch)
     registry.register("XML19-REPORT-TAG-001", generate_xml_report_tag_patch)
+    registry.register("PY19-CREATE-MODEL-MULTI-001", generate_py_create_model_multi_patch)
+    registry.register("PY19-IR-SEQUENCE-GET-001", generate_py_ir_sequence_get_patch)
     return registry
 
 

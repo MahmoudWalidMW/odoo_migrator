@@ -73,9 +73,9 @@ def incomplete_target_index():
 # ---------------------------------------------------------------------------
 
 def test_starter_rules_count_and_promotion(starter_registry):
-    assert len(STARTER_RULES) == 71
+    assert len(STARTER_RULES) == 73
     active_16_19 = starter_registry.active(16, 19)
-    assert len(active_16_19) == 71
+    assert len(active_16_19) == 73
     for rule in active_16_19:
         assert rule.rule_id
         assert rule.positive_fixtures
@@ -120,7 +120,7 @@ def test_rule_meta_invariants(starter_registry, starter_evaluators):
 def test_version_transition_and_pack_filtering(starter_registry):
     # Transition 16 -> 19 activates all starter rules
     active_16_19 = starter_registry.active(16, 19)
-    assert len(active_16_19) == 71
+    assert len(active_16_19) == 73
 
     # Transition 17 -> 19 activates common, 17_to_18, 18_to_19, target_19 (not 16_to_17)
     active_17_19 = starter_registry.active(17, 19)
@@ -135,7 +135,7 @@ def test_version_transition_and_pack_filtering(starter_registry):
     assert "PY19-HTTP-ROUTE-JSON-001" in active_ids_17_19
     assert "MAN19-DEP-MISSING-001" in active_ids_17_19
     assert "PY19-IMPORT-DECIMAL-PRECISION-001" in active_ids_17_19
-    assert len(active_17_19) == 65
+    assert len(active_17_19) == 67
 
     # Transition 18 -> 19 activates common, 18_to_19, target_19
     active_18_19 = starter_registry.active(18, 19)
@@ -146,7 +146,7 @@ def test_version_transition_and_pack_filtering(starter_registry):
     assert "PY19-IMPORT-OSV-001" in active_ids_18_19
     assert "PY19-IMPORT-DECIMAL-PRECISION-001" in active_ids_18_19
     assert "MAN19-DEP-MISSING-001" in active_ids_18_19
-    assert len(active_18_19) == 60
+    assert len(active_18_19) == 62
 
     # Transition 19 -> 19 only has target_19 hygiene rules active
     active_19_19 = starter_registry.active(19, 19)
@@ -502,3 +502,67 @@ def test_python_field_states_remains_detected_as_manual(rule_engine):
     for finding in matching:
         assert finding.fix_policy is FixPolicy.MANUAL
         assert finding.fix_risk is FixRisk.SEMANTIC
+
+
+def test_py19_create_model_multi_and_ir_sequence_get(rule_engine):
+    from odoo_migrator.fixers.engine import FixEngine
+
+    code = (
+        "from odoo import api, models\n\n"
+        "class HrLoan(models.Model):\n"
+        "    _name = 'hr.loan'\n\n"
+        "    @api.model\n"
+        "    def create(self, values):\n"
+        "        values['name'] = self.env['ir.sequence'].get('hr.loan.seq') or ' '\n"
+        "        res = super(HrLoan, self).create(values)\n"
+        "        return res\n"
+    )
+    obs = PythonScanner.scan_text(code, "custom_mod", "models/hr_loan.py", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+    rids = {f.rule_id for f in findings}
+    assert "PY19-CREATE-MODEL-MULTI-001" in rids
+    assert "PY19-IR-SEQUENCE-GET-001" in rids
+
+    fix_engine = FixEngine()
+    current = code
+    for f in findings:
+        res, plan = fix_engine.propose(f, original_content=current)
+        if plan is not None:
+            current = plan.apply_in_memory(current)
+
+    assert "@api.model_create_multi" in current
+    assert "def create(self, vals_list):" in current
+    assert "for values in vals_list:" in current
+    assert "next_by_code('hr.loan.seq')" in current
+    assert "return super().create(vals_list)" in current
+
+
+def test_xml_embedded_subview_does_not_inherit_parent_view_model_renames(rule_engine):
+    xml_code = (
+        "<odoo>\n"
+        "    <record id='inherit_hr_payslip_form' model='ir.ui.view'>\n"
+        "        <field name='name'>inherit.hr.payslip.form</field>\n"
+        "        <field name='model'>hr.payslip</field>\n"
+        "        <field name='arch' type='xml'>\n"
+        "            <form>\n"
+        "                <field name='allowance_ids'>\n"
+        "                    <list>\n"
+        "                        <field name='contract_id'/>\n"
+        "                    </list>\n"
+        "                </field>\n"
+        "            </form>\n"
+        "        </field>\n"
+        "    </record>\n"
+        "</odoo>\n"
+    )
+    obs = XmlScanner.scan_text(xml_code, "custom_mod", "views/hr_payslip.xml", "runtime")
+    findings = rule_engine.evaluate(
+        obs,
+        None,
+        source_version=16,
+        target_version=19,
+        project_context={"project_field_comodels": {("hr.payslip", "allowance_ids"): "allowance.allowance"}},
+    )
+    rename_findings = [f for f in findings if f.rule_id == "XML19-VIEW-FIELD-RENAME-001"]
+    assert len(rename_findings) == 0
+

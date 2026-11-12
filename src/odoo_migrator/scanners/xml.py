@@ -54,20 +54,28 @@ class XmlScanner:
                 for idx, el in enumerate(ancestors):
                     if el.tag == "field" and el.get("name") == "arch":
                         break
+                    enclosing_field = None
                     if el.tag in {"list", "tree", "form", "kanban"} and idx + 1 < len(ancestors):
                         parent_el = ancestors[idx + 1]
                         if parent_el.tag == "field" and parent_el.get("name") and parent_el.get("name") != "arch":
                             enclosing_field = parent_el.get("name")
-                            outer_model = values.get("view_model")
-                            values["enclosing_field"] = enclosing_field
-                            values["outer_view_model"] = outer_model
-                            subview_model = (
-                                WELL_KNOWN_SUBVIEW_FIELD_COMODELS.get((outer_model, enclosing_field))
-                                or WELL_KNOWN_SUBVIEW_FIELD_COMODELS.get((None, enclosing_field))
-                            )
-                            if subview_model:
-                                values["view_model"] = subview_model
-                            break
+                    elif el.tag == "xpath" and el is not node and el.get("expr"):
+                        m_sub = re.search(
+                            r"//field\[@name=['\"]([^'\"]+)['\"]\]/(?:tree|list|form|kanban)\b",
+                            el.get("expr") or "",
+                        )
+                        if m_sub:
+                            enclosing_field = m_sub.group(1)
+                    if enclosing_field:
+                        outer_model = values.get("view_model")
+                        values["enclosing_field"] = enclosing_field
+                        values["outer_view_model"] = outer_model
+                        subview_model = (
+                            WELL_KNOWN_SUBVIEW_FIELD_COMODELS.get((outer_model, enclosing_field))
+                            or WELL_KNOWN_SUBVIEW_FIELD_COMODELS.get((None, enclosing_field))
+                        )
+                        values["view_model"] = subview_model
+                        break
             return values
         def add(kind, node, data): result.append(Observation(kind,module,file,scope,data,SourceSpan(node.sourceline or 1),context(node),ResolutionCertainty.KNOWN,"xml_lxml"))
         for node in root.iter():
@@ -102,7 +110,6 @@ class XmlScanner:
                             "o_settings_container",
                             "o_setting_left_pane",
                             "o_setting_right_pane",
-                            "o_setting_box",
                         }
                         has_legacy_pane = any(
                             isinstance(el.tag, str)
