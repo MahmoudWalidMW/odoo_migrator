@@ -186,6 +186,8 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
   const projectId = appCtx?.project?.id
   const [query, setQuery] = useState("")
   const [filters, setFilters] = useState<Record<string, string>>({})
+  const [groupBy, setGroupBy] = useState<string>("")
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<Data>()
   const [sourceState, setSourceState] = useState<{ loading: boolean; data?: SourceSnippet }>({ loading: false })
@@ -252,6 +254,54 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
   const limit = 25
   const pages = Math.max(1, Math.ceil(filtered.length / limit))
   const current = Math.min(page, pages - 1)
+  const grouped = useMemo(() => {
+    if (!groupBy) return []
+    const impactRank: Record<string, number> = { blocker: 0, security: 1, behavior: 2, deprecation: 3 }
+    const map = new Map<string, { key: string; label: string; subtitle?: string; items: Data[] }>()
+    for (const f of filtered) {
+      let key = ""
+      let label = ""
+      let subtitle: string | undefined
+      if (groupBy === "module") {
+        key = moduleName(f) || "(unknown module)"
+        label = key
+      } else if (groupBy === "finding") {
+        const msg = (f.message || f.title || "").trim() || "(no message)"
+        key = msg
+        label = msg
+        subtitle = f.rule_id
+      } else if (groupBy === "rule") {
+        key = f.rule_id || "(unknown rule)"
+        label = f.title ? `${key} — ${f.title}` : key
+      } else if (groupBy === "file") {
+        const mod = moduleName(f)
+        key = f.file_path.startsWith(`${mod}/`) || !mod ? f.file_path : `${mod}/${f.file_path}`
+        label = key
+      } else if (groupBy === "impact") {
+        key = f.impact || "unknown"
+        label = key
+      }
+      const existing = map.get(key)
+      if (existing) {
+        existing.items.push(f)
+      } else {
+        map.set(key, { key, label, subtitle, items: [f] })
+      }
+    }
+    const groups = Array.from(map.values()).map((g) => {
+      const topImpact = g.items.reduce(
+        (best, item) => ((impactRank[item.impact] ?? 99) < (impactRank[best] ?? 99) ? item.impact : best),
+        g.items[0]?.impact || "",
+      )
+      return { ...g, topImpact }
+    })
+    if (groupBy === "module" || groupBy === "file") {
+      groups.sort((a, b) => a.label.localeCompare(b.label))
+    } else {
+      groups.sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label))
+    }
+    return groups
+  }, [filtered, groupBy])
   const rule = rules.find((r) => r.rule_id === selected?.rule_id)
   const highlightTokens = useMemo(() => (selected ? extractHighlightTokens(selected) : []), [selected])
   const keyFacts = useMemo(() => (selected ? extractKeyFacts(selected, highlightTokens) : []), [selected, highlightTokens])
@@ -334,17 +384,58 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
                 ]}
               />
             ))}
+            <SelectField
+              label="Group by"
+              value={groupBy}
+              onChange={(v) => {
+                setGroupBy(v)
+                setCollapsedGroups({})
+                setPage(0)
+              }}
+              options={[
+                ["", "None (flat list)"],
+                ["module", "Module"],
+                ["finding", "Error / Finding"],
+                ["rule", "Rule ID"],
+                ["file", "File"],
+                ["impact", "Impact"],
+              ]}
+            />
           </div>
         </div>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem", flexWrap: "wrap", gap: "0.5rem" }}>
           <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
             Showing <strong style={{ color: "var(--cds-text-primary)" }}>{filtered.length}</strong> matching issues
+            {groupBy ? ` in ${grouped.length} groups` : ""}
             {report.summary?.total_waived ? ` · ${report.summary.total_waived} waived via baseline` : ""}
           </span>
-          <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-            Page {current + 1} of {pages}
-          </span>
+          {groupBy ? (
+            <div style={{ display: "flex", gap: "0.25rem" }}>
+              <Button
+                size="sm"
+                kind="ghost"
+                onClick={() => setCollapsedGroups({})}
+              >
+                Expand all
+              </Button>
+              <Button
+                size="sm"
+                kind="ghost"
+                onClick={() => {
+                  const all: Record<string, boolean> = {}
+                  grouped.forEach((g) => { all[g.key] = true })
+                  setCollapsedGroups(all)
+                }}
+              >
+                Collapse all
+              </Button>
+            </div>
+          ) : (
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
+              Page {current + 1} of {pages}
+            </span>
+          )}
         </div>
 
         {!filtered.length ? (
@@ -353,101 +444,145 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
               ? "Try adjusting your search query or resetting filters."
               : "No issues detected in the analyzed scope."}
           </Empty>
-        ) : (
-          <TableContainer style={{ padding: 0 }}>
-            <Table size="sm">
-              <TableHead>
-                <TableRow>
-                  {[
-                    "Impact",
-                    "Confidence",
-                    "Location",
-                    "Rule & finding",
-                    "Fix policy",
-                    "",
-                  ].map((t) => (
-                    <TableHeader key={t} style={{ fontSize: "0.75rem", textTransform: "none" }}>
-                      {t}
-                    </TableHeader>
-                  ))}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {filtered.slice(current * limit, (current + 1) * limit).map((f, i) => (
-                  <TableRow
-                    key={(f.fingerprint || "") + i}
-                    onClick={() => setSelected(f)}
-                    style={{ cursor: "pointer" }}
-                  >
-                    <TableCell style={{ verticalAlign: "middle" }}>
-                      <Status value={f.impact} />
-                    </TableCell>
-                    <TableCell style={{ verticalAlign: "middle", fontFamily: "var(--app-font-mono)", fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
-                      {f.confidence}
-                    </TableCell>
-                    <TableCell style={{ verticalAlign: "middle" }}>
-                      <div style={{ fontWeight: 600, fontSize: "0.8125rem", color: "var(--cds-text-primary)" }}>
-                        {moduleName(f)}
-                      </div>
-                      <div
-                        className="finding-file-path"
-                        title={`${f.file_path}:${f.start_line}`}
-                      >
-                        {f.file_path}:{f.start_line}
-                      </div>
-                    </TableCell>
-                    <TableCell style={{ verticalAlign: "middle" }}>
-                      <div className="finding-error-message" title={f.message || f.title}>
-                        {f.message || f.title}
-                      </div>
-                    </TableCell>
-                    <TableCell style={{ verticalAlign: "middle" }}>
-                      <Tag
-                        type={f.fix_policy === "safe_auto" ? "green" : "cool-gray"}
-                        size="sm"
-                        style={{ margin: 0 }}
-                      >
-                        {f.fix_policy}
-                      </Tag>
-                    </TableCell>
-                    <TableCell style={{ verticalAlign: "middle", textAlign: "right" }}>
-                      <Button
-                        size="sm"
-                        kind="tertiary"
-                        onClick={() => setSelected(f)}
-                      >
-                        Investigate
-                      </Button>
-                    </TableCell>
+        ) : (() => {
+          const renderTable = (items: Data[]) => (
+            <TableContainer style={{ padding: 0 }}>
+              <Table size="sm">
+                <TableHead>
+                  <TableRow>
+                    {[
+                      "Impact",
+                      "Confidence",
+                      "Location",
+                      "Rule & finding",
+                      "Fix policy",
+                      "",
+                    ].map((t) => (
+                      <TableHeader key={t} style={{ fontSize: "0.75rem", textTransform: "none" }}>
+                        {t}
+                      </TableHeader>
+                    ))}
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        )}
+                </TableHead>
+                <TableBody>
+                  {items.map((f, i) => (
+                    <TableRow
+                      key={(f.fingerprint || "") + i}
+                      onClick={() => setSelected(f)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <TableCell style={{ verticalAlign: "middle" }}>
+                        <Status value={f.impact} />
+                      </TableCell>
+                      <TableCell style={{ verticalAlign: "middle", fontFamily: "var(--app-font-mono)", fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
+                        {f.confidence}
+                      </TableCell>
+                      <TableCell style={{ verticalAlign: "middle" }}>
+                        <div style={{ fontWeight: 600, fontSize: "0.8125rem", color: "var(--cds-text-primary)" }}>
+                          {moduleName(f)}
+                        </div>
+                        <div
+                          className="finding-file-path"
+                          title={`${f.file_path}:${f.start_line}`}
+                        >
+                          {f.file_path}:{f.start_line}
+                        </div>
+                      </TableCell>
+                      <TableCell style={{ verticalAlign: "middle" }}>
+                        <div className="finding-error-message" title={f.message || f.title}>
+                          {f.message || f.title}
+                        </div>
+                      </TableCell>
+                      <TableCell style={{ verticalAlign: "middle" }}>
+                        <Tag
+                          type={f.fix_policy === "safe_auto" ? "green" : "cool-gray"}
+                          size="sm"
+                          style={{ margin: 0 }}
+                        >
+                          {f.fix_policy}
+                        </Tag>
+                      </TableCell>
+                      <TableCell style={{ verticalAlign: "middle", textAlign: "right" }}>
+                        <Button
+                          size="sm"
+                          kind="tertiary"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setSelected(f)
+                          }}
+                        >
+                          Investigate
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )
 
-        {/* Pagination bar */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem" }}>
-          <Button
-            size="sm"
-            kind="ghost"
-            disabled={current === 0}
-            onClick={() => setPage(current - 1)}
-          >
-            ← Previous
-          </Button>
-          <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
-            Page {current + 1} of {pages}
-          </span>
-          <Button
-            size="sm"
-            kind="ghost"
-            disabled={current + 1 >= pages}
-            onClick={() => setPage(current + 1)}
-          >
-            Next →
-          </Button>
-        </div>
+          if (groupBy) {
+            return (
+              <div className="finding-groups-list">
+                {grouped.map((g) => {
+                  const isCollapsed = Boolean(collapsedGroups[g.key])
+                  return (
+                    <div key={g.key} className="finding-group-card">
+                      <button
+                        type="button"
+                        className="finding-group-header"
+                        aria-expanded={!isCollapsed}
+                        onClick={() =>
+                          setCollapsedGroups((prev) => ({ ...prev, [g.key]: !prev[g.key] }))
+                        }
+                      >
+                        <div className="finding-group-title-wrap">
+                          <span className="finding-group-chevron">{isCollapsed ? "▸" : "▾"}</span>
+                          <span className="finding-group-title">{g.label}</span>
+                          {g.subtitle && <code className="finding-group-subtitle">{g.subtitle}</code>}
+                        </div>
+                        <div className="finding-group-badges">
+                          {g.topImpact && <Status value={g.topImpact} />}
+                          <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+                            {g.items.length}
+                          </Tag>
+                        </div>
+                      </button>
+                      {!isCollapsed && renderTable(g.items)}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          }
+
+          return renderTable(filtered.slice(current * limit, (current + 1) * limit))
+        })()}
+
+        {/* Pagination bar (flat mode) */}
+        {!groupBy && (
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem" }}>
+            <Button
+              size="sm"
+              kind="ghost"
+              disabled={current === 0}
+              onClick={() => setPage(current - 1)}
+            >
+              ← Previous
+            </Button>
+            <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
+              Page {current + 1} of {pages}
+            </span>
+            <Button
+              size="sm"
+              kind="ghost"
+              disabled={current + 1 >= pages}
+              onClick={() => setPage(current + 1)}
+            >
+              Next →
+            </Button>
+          </div>
+        )}
       </Panel>
 
       {/* 2. Context-preserving investigation drawer */}
