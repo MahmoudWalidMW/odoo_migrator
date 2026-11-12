@@ -507,13 +507,13 @@ def _candidate_xpath_replacements(expr: str, parent_xmlid: str) -> list[tuple[st
 
     # 5. Known Odoo 19 standard view field renames (verified against target parent view)
     _VIEW_FIELD_RENAMES = (
-        ("ref", "memo", "account."),
-        ("group_id", "plan_id", "analytic."),
-        ("qty_done", "quantity", "stock."),
+        ("ref", "memo", ("account.", "account_")),
+        ("group_id", "plan_id", ("analytic.", "analytic_")),
+        ("qty_done", "quantity", ("stock.", "stock_")),
         ("quantity_done", "quantity", ""),
-        ("product_uom", "product_uom_id", "purchase."),
-        ("taxes_id", "tax_ids", "purchase."),
-        ("contract_id", "version_id", "hr_payroll."),
+        ("product_uom", "product_uom_id", ("purchase.", "purchase_")),
+        ("taxes_id", "tax_ids", ("purchase.", "purchase_")),
+        ("contract_id", "version_id", ("hr_payroll.", "hr_payroll_")),
     )
     for old_fname, new_fname, view_prefix in _VIEW_FIELD_RENAMES:
         if parent_xmlid.startswith(view_prefix) and (
@@ -2174,6 +2174,16 @@ def _transform_res_config_arch_node(arch_el: etree._Element, inherit_id: str) ->
             cont_div.set("title", title_str)
 
     # 5. Convert <div class="... o_setting_box ..."> into <setting>
+    # If an o_setting_box acts as a layout container containing nested o_setting_box elements,
+    # strip o_setting_box from its class so the inner setting boxes become the actual <setting> elements.
+    for box in list(arch_el.xpath(".//div[contains(@class, 'o_setting_box')]")):
+        if box.xpath(".//div[contains(@class, 'o_setting_box')]"):
+            cls = " ".join(c for c in box.get("class", "").split() if c != "o_setting_box")
+            if cls:
+                box.set("class", cls)
+            else:
+                box.attrib.pop("class", None)
+
     for box_div in list(arch_el.xpath(".//div[contains(@class, 'o_setting_box')]")):
         parent = box_div.getparent()
         if parent is not None:

@@ -158,6 +158,7 @@ class ScannerOrchestrator:
                 module_name = context.module
                 diag = list(context.manifest.diagnostics)
             else:
+                rel_posix = path.name
                 classification = classify_file(path.name, set(), set())
                 scope = classification.scope.value
                 module_name = path.parent.name

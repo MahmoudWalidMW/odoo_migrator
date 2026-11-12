@@ -244,12 +244,18 @@ def generate_manifest_comodel_dependency_patch(
         edit_end = close
     else:
         indent = re.match(r"\s*", lines[deps_node.end_lineno - 1]).group(0)
-        # The closing bracket may follow a final item without a comma (often
-        # because the manifest has a comment on the next line).  Add the
-        # separator explicitly; adjacent string literals would otherwise be
-        # concatenated by Python and the dependency would remain undeclared.
-        body = raw[:-1].rstrip()
-        separator = "" if body.endswith(",") else ","
+        # Check if the last element already has a trailing comma before any comment
+        separator = ","
+        if deps_node.elts:
+            last_elt = deps_node.elts[-1]
+            if last_elt.end_lineno is not None and last_elt.end_col_offset is not None:
+                last_end = _ast_pos_to_char_offset(lines, last_elt.end_lineno, last_elt.end_col_offset)
+                span_after = original_text[last_end:close]
+                first_code = span_after.split("#")[0]
+                if "," in first_code:
+                    separator = ""
+        elif raw.strip() in ("[]", "()", "set()"):
+            separator = ""
         replacement = f"{separator}\n{indent}{literal},"
         edit_start = close
         edit_end = close
