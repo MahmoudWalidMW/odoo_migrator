@@ -34,6 +34,7 @@ from .rewriters.manifest_version import (
 from .rewriters.description import generate_description_xml_declaration_patch
 from .rewriters.py_simple_rewriters import (
     generate_py_field_select_patch,
+    generate_py_field_param_bool_string_patch,
     generate_py_model_rename_patch,
     generate_py_name_get_patch,
     generate_py_osv_import_patch,
@@ -59,6 +60,7 @@ from .rewriters.py_simple_rewriters import (
 from .rewriters.view_mode_tree_list import (
     generate_py_act_view_mode_patch,
     generate_xml_act_view_mode_patch,
+    generate_xml_view_type_patch,
 )
 from .rewriters.xml_attrs_states import (
     generate_xml_attrs_patch,
@@ -102,9 +104,11 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML18-VIEW-TREE-LIST-001", generate_xml_tree_list_patch)
     registry.register("MAN19-VERSION-PREFIX-001", generate_manifest_version_patch)
     registry.register("XML18-ACT-VIEW-MODE-TREE-001", generate_xml_act_view_mode_patch)
+    registry.register("XML18-VIEW-TYPE-TREE-001", generate_xml_view_type_patch)
     registry.register("PY18-ACT-VIEW-MODE-TREE-001", generate_py_act_view_mode_patch)
     registry.register("PY19-HTTP-ROUTE-JSON-001", generate_py_route_json_patch)
     registry.register("PY16-FIELD-PARAM-SELECT-001", generate_py_field_select_patch)
+    registry.register("PY19-FIELD-PARAM-BOOL-STRING-001", generate_py_field_param_bool_string_patch)
     registry.register("XML17-VIEW-STATES-001", generate_xml_states_patch)
     registry.register("XML17-VIEW-ATTRS-001", generate_xml_attrs_patch)
     registry.register("XML18-VIEW-CHATTER-001", generate_xml_chatter_patch)

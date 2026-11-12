@@ -2,6 +2,22 @@ import re
 from lxml import etree
 from .models import Observation, ResolutionCertainty, SourceSpan, normalized
 
+
+def _hasclass(context, *cls):
+    """Check if the context node has all given CSS classes (Odoo XPath extension)."""
+    node = getattr(context, "context_node", None)
+    if node is None or not hasattr(node, "attrib"):
+        return False
+    node_classes = set((node.attrib.get("class") or "").split())
+    return node_classes.issuperset(cls)
+
+
+try:
+    _xpath_utils = etree.FunctionNamespace(None)
+    _xpath_utils["hasclass"] = _hasclass
+except Exception:
+    pass
+
 WELL_KNOWN_SUBVIEW_FIELD_COMODELS: dict[tuple[str | None, str], str] = {
     ("stock.picking", "move_ids"): "stock.move",
     ("stock.picking", "move_ids_without_package"): "stock.move",
@@ -148,6 +164,10 @@ class XmlScanner:
                 parent_model = parent_rec.get("model") if parent_rec is not None else None
                 if a.get("name") == "model" and parent_model == "ir.ui.view":
                     add("VIEW_MODEL", node, {"model": (node.text or "").strip()})
+                if a.get("name") == "type" and (parent_model == "ir.ui.view" or (parent_rec is not None and parent_rec.find("field[@name='arch']") is not None)):
+                    val = (node.text or "").strip()
+                    if val:
+                        add("VIEW_TYPE_FIELD", node, {"value": val, "record_id": parent_rec.get("id") if parent_rec is not None else None})
                 if a.get("ref"):
                     add("XML_FIELD_REF", node, {"name": a.get("name"), "ref": a.get("ref").strip(), "parent_model": parent_model})
                 if a.get("eval"):

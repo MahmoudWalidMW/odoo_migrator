@@ -9,6 +9,22 @@ from odoo_migrator.rules.registry import RuleDefinition
 from ..models import FixResult, FixStatus, PatchPlan, SourceEdit, compute_source_digest
 from .xml_attrs_states import _find_attr_span_in_tag, _find_opening_tag_span
 
+
+def _hasclass(context, *cls):
+    """Check if the context node has all given CSS classes (Odoo XPath extension)."""
+    node = getattr(context, "context_node", None)
+    if node is None or not hasattr(node, "attrib"):
+        return False
+    node_classes = set((node.attrib.get("class") or "").split())
+    return node_classes.issuperset(cls)
+
+
+try:
+    _xpath_utils = etree.FunctionNamespace(None)
+    _xpath_utils["hasclass"] = _hasclass
+except Exception:
+    pass
+
 _STANDARD_CHATTER_FIELDS = {"message_follower_ids", "activity_ids", "message_ids"}
 
 # Known Odoo 16 -> 19 view XML ID renames

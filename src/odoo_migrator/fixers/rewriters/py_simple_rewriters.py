@@ -440,6 +440,106 @@ def generate_py_field_select_patch(
     )
 
 
+def generate_py_field_param_bool_string_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Replace string literals ('True'/'False'/'1'/'0') in boolean field parameters with True/False."""
+    try:
+        tree = ast.parse(original_text)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Python AST parse failed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_kw: ast.keyword | None = None
+    boolean_params = {"required", "readonly", "store", "index", "copy", "tracking", "company_dependent", "manual"}
+
+    for node in ast.walk(tree):
+        call_node: ast.Call | None = None
+        if isinstance(node, ast.Assign) and node.lineno == finding.start_line and isinstance(node.value, ast.Call):
+            call_node = node.value
+        elif isinstance(node, ast.AnnAssign) and node.lineno == finding.start_line and isinstance(node.value, ast.Call):
+            call_node = node.value
+        elif isinstance(node, ast.Call) and node.lineno == finding.start_line:
+            call_node = node
+
+        if call_node is not None:
+            for kw in call_node.keywords:
+                if (
+                    kw.arg in boolean_params
+                    and isinstance(kw.value, ast.Constant)
+                    and isinstance(kw.value.value, str)
+                    and kw.value.value.strip() in ("True", "False", "1", "0")
+                ):
+                    target_kw = kw
+                    break
+        if target_kw is not None:
+            break
+
+    if target_kw is None:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.keyword) and getattr(node, "lineno", None) == finding.start_line:
+                if (
+                    node.arg in boolean_params
+                    and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                    and node.value.value.strip() in ("True", "False", "1", "0")
+                ):
+                    target_kw = node
+                    break
+
+    if target_kw is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No string boolean keyword found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    val_node = target_kw.value
+    raw_val = val_node.value.strip()
+    replacement = "True" if raw_val in ("True", "1") else "False"
+
+    lines = original_text.splitlines(keepends=True)
+    start_char = _ast_pos_to_char_offset(lines, val_node.lineno, val_node.col_offset)
+    end_char = _ast_pos_to_char_offset(lines, val_node.end_lineno, val_node.end_col_offset)
+
+    actual_source = original_text[start_char:end_char]
+    if raw_val not in actual_source:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Source snippet '{actual_source}' does not contain expected literal '{raw_val}'.",
+            finding_id=finding.id,
+        )
+
+    edit = SourceEdit(
+        start_byte=start_char,
+        end_byte=end_char,
+        replacement=replacement,
+        description=f"Replace '{actual_source}' with boolean {replacement} for parameter '{target_kw.arg}'",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("field_param_is_boolean",),
+        required_validators=("python_ast_parse", "rescan_clears_finding"),
+    )
+
+
 def generate_py_sql_constraints_patch(
     finding: Finding,
     rule: RuleDefinition,

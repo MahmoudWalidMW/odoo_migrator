@@ -132,6 +132,103 @@ def generate_xml_act_view_mode_patch(
     )
 
 
+def generate_xml_view_type_patch(
+    finding: Finding,
+    rule: RuleDefinition,
+    original_text: str,
+    context: dict[str, Any],
+) -> PatchPlan | FixResult:
+    """Replace 'tree' with 'list' in <field name='type'> on ir.ui.view records."""
+    try:
+        parser = etree.XMLParser(recover=False, remove_blank_text=False)
+        root = etree.fromstring(original_text.encode("utf-8"), parser=parser)
+    except Exception as exc:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_UNSAFE,
+            reason=f"Source XML is malformed: {exc}",
+            finding_id=finding.id,
+        )
+
+    target_elem = None
+    for rec in root.xpath(".//record[@model='ir.ui.view']"):
+        for field in rec.xpath("./field[@name='type']"):
+            if finding.start_line and field.sourceline == finding.start_line:
+                target_elem = field
+                break
+        if target_elem is not None:
+            break
+
+    if target_elem is None:
+        for field in root.xpath(".//field[@name='type']"):
+            if finding.start_line and field.sourceline == finding.start_line:
+                target_elem = field
+                break
+
+    if target_elem is None:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason=f"No <field name='type'> found at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    raw_val = (target_elem.text or "").strip()
+    if raw_val != "tree":
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_ALREADY_FIXED,
+            reason=f"type field value is '{raw_val}', not 'tree'.",
+            finding_id=finding.id,
+        )
+
+    lines = original_text.splitlines(keepends=True)
+    if finding.start_line > len(lines):
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_STALE,
+            reason="Finding line exceeds file length.",
+            finding_id=finding.id,
+        )
+
+    line_start = sum(len(line) for line in lines[:finding.start_line - 1])
+    line_text = lines[finding.start_line - 1]
+    pattern = re.compile(r"(<field\b[^>]*\bname\s*=\s*['\"]type['\"][^>]*>)([ \t]*)tree([ \t]*)(</field>)")
+    match = pattern.search(line_text)
+    if not match:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason=f"Cannot locate single-line <field name='type'>tree</field> at line {finding.start_line}.",
+            finding_id=finding.id,
+        )
+
+    val_start = line_start + match.start(2) + len(match.group(2))
+    val_end = val_start + len("tree")
+
+    edit = SourceEdit(
+        start_byte=val_start,
+        end_byte=val_end,
+        replacement="list",
+        description="Replace 'tree' with 'list' in ir.ui.view <field name='type'>",
+    )
+
+    return PatchPlan(
+        finding_id=finding.id,
+        rule_id=rule.rule_id,
+        file_path=finding.file_path,
+        source_digest=compute_source_digest(original_text),
+        edits=(edit,),
+        expected_postconditions=("view_type_uses_list", "strict_xml_parse_succeeds"),
+        required_validators=("xml_strict_parse", "rescan_clears_finding"),
+    )
+
+
 def generate_py_act_view_mode_patch(
     finding: Finding,
     rule: RuleDefinition,

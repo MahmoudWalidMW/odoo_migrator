@@ -28,6 +28,22 @@ from odoo_migrator.target_index.builder import TargetSourceIndex
 from odoo_migrator.target_index.models import InheritanceCertainty
 
 
+def _hasclass(context: Any, *cls: str) -> bool:
+    """Check if the context node has all given CSS classes (Odoo XPath extension)."""
+    node = getattr(context, "context_node", None)
+    if node is None or not hasattr(node, "attrib"):
+        return False
+    node_classes = set((node.attrib.get("class") or "").split())
+    return node_classes.issuperset(cls)
+
+
+try:
+    _xpath_utils = etree.FunctionNamespace(None)
+    _xpath_utils["hasclass"] = _hasclass
+except Exception:
+    pass
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Custom evaluators — each applies data-level filtering, not just kind match
 # ═══════════════════════════════════════════════════════════════════════════
@@ -2544,6 +2560,38 @@ def _eval_xml_act_view_mode_tree(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Does not contain 'tree' mode.")
 
 
+def _eval_xml_view_type_tree(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match VIEW_TYPE_FIELD observations where value is 'tree'."""
+    if observation.kind != "VIEW_TYPE_FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a VIEW_TYPE_FIELD observation.")
+
+    val = str((observation.data or {}).get("value") or "").strip()
+    if val != "tree":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason=f"Value is '{val}', not 'tree'.")
+
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason="Legacy 'tree' value in ir.ui.view <field name='type'> should be 'list' in Odoo 18+.",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason="<field name='type'> specifies legacy 'tree' on ir.ui.view.",
+                details={"value": val},
+            ),
+        ),
+        target_context={
+            "fix_policy": FixPolicy.SAFE_AUTO,
+            "fix_risk": FixRisk.MECHANICAL,
+        },
+    )
+
+
 def _eval_py_act_view_mode_tree(
     rule: Any,
     observation: Any,
@@ -2570,6 +2618,40 @@ def _eval_py_act_view_mode_tree(
             ),
         )
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Does not contain 'tree' mode.")
+
+
+def _eval_py_field_param_bool_string(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match FIELD_PARAM_BOOL_STRING observations."""
+    if observation.kind != "FIELD_PARAM_BOOL_STRING":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a FIELD_PARAM_BOOL_STRING observation.")
+
+    data = observation.data or {}
+    param = data.get("param")
+    val = data.get("value")
+    if not param or val not in ("True", "False", "1", "0"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Invalid boolean string param data.")
+
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Field parameter '{param}' uses string literal '{val}' instead of boolean {val in ('True', '1')}.",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"Parameter '{param}={val}' should be a boolean.",
+                details={"param": param, "value": val, "field": data.get("field_name")},
+            ),
+        ),
+        target_context={
+            "fix_policy": FixPolicy.SAFE_AUTO,
+            "fix_risk": FixRisk.MECHANICAL,
+        },
+    )
 
 
 def _eval_xml_view_chatter(
@@ -4174,6 +4256,35 @@ XML18_ACT_VIEW_MODE_TREE = RuleDefinition(
     ),
 )
 
+XML18_VIEW_TYPE_TREE = RuleDefinition(
+    rule_id="XML18-VIEW-TYPE-TREE-001",
+    title="Legacy 'tree' value in ir.ui.view type field",
+    explanation=(
+        "Since Odoo 18, ir.ui.view field 'type' selection replaced 'tree' with 'list'. "
+        "In Odoo 18+, setting <field name=\"type\">tree</field> raises ValueError."
+    ),
+    suggestion="Replace 'tree' with 'list' in <field name=\"type\"> on ir.ui.view.",
+    observation_kinds=("VIEW_TYPE_FIELD",),
+    packs=("17_to_18",),
+    from_min=16,
+    from_max=17,
+    to_min=18,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_view_type_tree",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/xml_view_type_tree.xml",),
+    negative_fixtures=(
+        "tests/fixtures/negative/xml_view_type_list.xml",
+        "tests/fixtures/negative/xml_list_view.xml",
+    ),
+)
+
 PY18_ACT_VIEW_MODE_TREE = RuleDefinition(
     rule_id="PY18-ACT-VIEW-MODE-TREE-001",
     title="Legacy 'tree' mode in Python action dictionary view_mode",
@@ -4200,6 +4311,33 @@ PY18_ACT_VIEW_MODE_TREE = RuleDefinition(
         "tests/fixtures/negative/py_act_window_list_mode.py",
         "tests/fixtures/negative/py_api_model.py",
     ),
+)
+
+PY19_FIELD_PARAM_BOOL_STRING = RuleDefinition(
+    rule_id="PY19-FIELD-PARAM-BOOL-STRING-001",
+    title="String literal used for boolean field attribute in Python",
+    explanation=(
+        "In Odoo, boolean field attributes such as required, readonly, store, index should be boolean literals "
+        "(True/False), not strings ('True'/'False'). In Odoo 19, passing a string raises UserWarning: "
+        "Property model.field.attr should be a boolean."
+    ),
+    suggestion="Replace string literals 'True'/'False' with boolean literals True/False.",
+    observation_kinds=("FIELD_PARAM_BOOL_STRING",),
+    packs=("common",),
+    from_min=16,
+    from_max=18,
+    to_min=18,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.COMPATIBILITY,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.SAFE_AUTO,
+    fix_risk=FixRisk.MECHANICAL,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="py_field_param_bool_string",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/positive/py_field_param_bool_string.py",),
+    negative_fixtures=("tests/fixtures/negative/py_field_param_bool_valid.py",),
 )
 
 XML18_VIEW_CHATTER = RuleDefinition(
@@ -5336,7 +5474,9 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     XML19_QWEB_CORE_XMLID_OVERRIDE,
     PY19_MODEL_INHERIT_MISSING,
     XML18_ACT_VIEW_MODE_TREE,
+    XML18_VIEW_TYPE_TREE,
     PY18_ACT_VIEW_MODE_TREE,
+    PY19_FIELD_PARAM_BOOL_STRING,
     XML18_VIEW_CHATTER,
     XML19_SEARCH_GROUP,
     XML19_CRON_NUMBERCALL,
@@ -5441,7 +5581,9 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "core_qweb_override": _eval_core_qweb_override,
     "model_inherit_missing": _eval_model_inherit_missing,
     "xml_act_view_mode_tree": _eval_xml_act_view_mode_tree,
+    "xml_view_type_tree": _eval_xml_view_type_tree,
     "py_act_view_mode_tree": _eval_py_act_view_mode_tree,
+    "py_field_param_bool_string": _eval_py_field_param_bool_string,
     "xml_view_chatter": _eval_xml_view_chatter,
     "xml_search_group": _eval_xml_search_group,
     "xml_cron_numbercall": _eval_xml_cron_numbercall,

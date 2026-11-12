@@ -423,6 +423,11 @@ class PythonScanner(ast.NodeVisitor):
                         comodel = positional[0]
                     if comodel is None or not isinstance(comodel, str):
                         certainty = ResolutionCertainty.UNKNOWN
+                for k in node.value.keywords:
+                    if k.arg in {"required", "readonly", "store", "index", "copy", "tracking", "company_dependent", "manual"} and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str):
+                        val_str = k.value.value.strip()
+                        if val_str in ("True", "False", "1", "0"):
+                            self.add("FIELD_PARAM_BOOL_STRING", k, {"field_name": target.id, "param": k.arg, "value": val_str}, context=self.current_context)
                 self.add("FIELD", node, {"name": target.id, "type": field_type, "arguments": positional, "keywords": kwargs, "comodel": comodel, "related": kwargs.get("related")}, context=self.current_context, certainty=certainty)
         self.generic_visit(node)
 
@@ -439,6 +444,11 @@ class PythonScanner(ast.NodeVisitor):
                 comodel = comodel or (positional[0] if positional else None)
                 if not isinstance(comodel, str):
                     certainty = ResolutionCertainty.UNKNOWN
+            for k in node.value.keywords:
+                if k.arg in {"required", "readonly", "store", "index", "copy", "tracking", "company_dependent", "manual"} and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str):
+                    val_str = k.value.value.strip()
+                    if val_str in ("True", "False", "1", "0"):
+                        self.add("FIELD_PARAM_BOOL_STRING", k, {"field_name": target.id, "param": k.arg, "value": val_str}, context=self.current_context)
             self.add(
                 "FIELD",
                 node,
