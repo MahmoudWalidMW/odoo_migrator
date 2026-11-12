@@ -238,6 +238,26 @@ def test_positive_xml_legacy_attrs_field(rule_engine):
     assert len(matching) == 1
     assert matching[0].impact == Impact.COMPATIBILITY
     assert matching[0].confidence == Confidence.HIGH
+    assert matching[0].fix_policy == FixPolicy.SAFE_AUTO
+    assert matching[0].fix_risk == FixRisk.MECHANICAL
+
+
+def test_xml_legacy_attrs_malformed_domain_policy_manual(rule_engine):
+    xml_content = """<odoo>
+        <record id="v1" model="ir.ui.view">
+            <field name="arch" type="xml">
+                <form>
+                    <field name="foo" attrs="{'invisible': [('is_boolean', '=', False), '|', '|', ('state', '!=', 'open'), ('type', 'in', ('a', 'b'))]}"/>
+                </form>
+            </field>
+        </record>
+    </odoo>"""
+    obs = XmlScanner.scan_text(xml_content, "custom_mod", "views/test.xml", "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+    matching = [f for f in findings if f.rule_id == "XML17-VIEW-ATTRS-001"]
+    assert len(matching) == 1
+    assert matching[0].fix_policy == FixPolicy.MANUAL
+    assert matching[0].fix_risk == FixRisk.SEMANTIC
 
 
 def test_positive_xml_legacy_attrs_button(rule_engine):
@@ -250,6 +270,8 @@ def test_positive_xml_legacy_attrs_button(rule_engine):
     assert len(matching) == 1
     assert matching[0].impact == Impact.COMPATIBILITY
     assert matching[0].confidence == Confidence.HIGH
+    assert matching[0].fix_policy == FixPolicy.SAFE_AUTO
+    assert matching[0].fix_risk == FixRisk.MECHANICAL
 
 
 def test_positive_xml_legacy_states_field(rule_engine):

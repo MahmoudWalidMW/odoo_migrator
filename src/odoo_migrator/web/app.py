@@ -350,6 +350,90 @@ def create_app(data_dir=None, port=8765):
         parent = str(folder.parent) if any(folder.parent.is_relative_to(r) for r in allowed_roots(p)) else None
         return {"path": str(folder), "parent": parent, "entries": entries}
 
+    @app.get("/api/v1/projects/{pid}/source")
+    def read_source_snippet(
+        pid: str,
+        file: str,
+        module: str = "",
+        line: int = 1,
+        end_line: int | None = None,
+        context: int = 6,
+    ):
+        p = project(pid)
+        cfg_path = config_file(p)
+        cfg = load_config(cfg_path) if cfg_path.exists() else Config()
+        rel = file.replace("\\", "/").lstrip("/")
+        mod = module.strip("/")
+        candidates: list[Path] = []
+        raw_path = Path(file).expanduser()
+        if raw_path.is_absolute():
+            candidates.append(raw_path)
+        else:
+            candidates.append(Path(p["root"]) / rel)
+            if mod:
+                candidates.append(Path(p["root"]) / mod / rel)
+            for addon_root in cfg.project.addons_paths:
+                base = absolute(p, addon_root)
+                candidates.append(base / rel)
+                if mod:
+                    candidates.append(base / mod / rel)
+                # Also handle when addon_root already points to the module directory
+                if base.name == mod:
+                    candidates.append(base / rel)
+
+        resolved_file: Path | None = None
+        for cand in candidates:
+            try:
+                checked = checked_path(p, str(cand))
+            except ValueError:
+                continue
+            if checked.is_file():
+                resolved_file = checked
+                break
+
+        if resolved_file is None and mod:
+            from odoo_migrator.discovery.addons import discover_addons
+            search_roots = [absolute(p, x) for x in cfg.project.addons_paths] + [Path(p["root"])]
+            discovered = discover_addons(search_roots)
+            mod_info = discovered.modules.get(mod)
+            if mod_info is not None:
+                cand = mod_info.path / rel
+                try:
+                    checked = checked_path(p, str(cand))
+                    if checked.is_file():
+                        resolved_file = checked
+                except ValueError:
+                    pass
+
+        if resolved_file is None:
+            return {"found": False, "path": file, "lines": []}
+
+        ctx = max(0, min(context, 30))
+        target_start = max(1, line)
+        target_end = max(target_start, end_line or target_start)
+        # Cap huge multi-line ranges so the snippet stays fast and readable
+        if target_end - target_start > 40:
+            target_end = target_start + 40
+
+        all_lines = resolved_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        total = len(all_lines)
+        if total == 0:
+            return {"found": True, "path": file, "resolved_path": str(resolved_file), "total_lines": 0, "start_line": 1, "end_line": 0, "target_start_line": target_start, "target_end_line": target_end, "lines": []}
+
+        win_start = max(1, min(target_start, total) - ctx)
+        win_end = min(total, max(target_end, 1) + ctx)
+        return {
+            "found": True,
+            "path": file,
+            "resolved_path": str(resolved_file),
+            "total_lines": total,
+            "start_line": win_start,
+            "end_line": win_end,
+            "target_start_line": target_start,
+            "target_end_line": target_end,
+            "lines": [{"line": idx, "text": all_lines[idx - 1]} for idx in range(win_start, win_end + 1)],
+        }
+
     @app.get("/api/v1/rules")
     def rules():
         return [asdict(rule) for rule in STARTER_RULES]

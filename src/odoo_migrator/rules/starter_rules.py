@@ -8,6 +8,7 @@ Rule ID convention: {LANG}{VERSION}-{CATEGORY}-{SUBCATEGORY}-{SEQ}
 """
 
 from typing import Any
+import ast
 import re
 from lxml import etree
 
@@ -1898,8 +1899,25 @@ def _eval_legacy_attrs(
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_FIELD or XML_ELEMENT observation.")
 
     attrs = (observation.data or {}).get("attrs")
+    states = (observation.data or {}).get("states")
     if attrs:
         tag = (observation.data or {}).get("tag", "element")
+        can_auto_fix = False
+        if not states:
+            try:
+                attrs_dict = ast.literal_eval(str(attrs).strip())
+                if isinstance(attrs_dict, dict) and attrs_dict:
+                    from odoo_migrator.fixers.rewriters.xml_attrs_states import (
+                        _ALLOWED_ATTR_KEYS,
+                        _convert_domain_to_expr,
+                    )
+                    if all(k in _ALLOWED_ATTR_KEYS for k in attrs_dict):
+                        exprs = [_convert_domain_to_expr(v) for v in attrs_dict.values()]
+                        if all(e is not None for e in exprs):
+                            can_auto_fix = True
+            except Exception:
+                can_auto_fix = False
+
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason=f"Legacy 'attrs' attribute on view {tag} element.",
@@ -1908,9 +1926,18 @@ def _eval_legacy_attrs(
                     state=EvidenceState.SATISFIED,
                     requirement=EvidenceRequirement.SOURCE_OBSERVATION,
                     reason=f"{observation.kind} with attrs='{attrs}'.",
-                    details={"attrs": attrs, "tag": tag},
+                    details={"attrs": attrs, "tag": tag, "can_auto_fix": can_auto_fix},
                 ),
             ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO if can_auto_fix else FixPolicy.MANUAL,
+                "fix_risk": FixRisk.MECHANICAL if can_auto_fix else FixRisk.SEMANTIC,
+                "remediation": (
+                    "Migrate 'attrs' usage to inline domain attributes."
+                    if can_auto_fix
+                    else "Manual review required: 'attrs' expression is dynamic, malformed, or too complex for safe mechanical conversion."
+                ),
+            },
         )
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No 'attrs' attribute.")
 
@@ -1926,8 +1953,16 @@ def _eval_legacy_states(
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_FIELD or XML_ELEMENT observation.")
 
     states = (observation.data or {}).get("states")
+    attrs = (observation.data or {}).get("attrs")
+    invisible = (observation.data or {}).get("invisible")
     if states:
         tag = (observation.data or {}).get("tag", "element")
+        can_auto_fix = False
+        if not attrs and not invisible:
+            from odoo_migrator.fixers.rewriters.xml_attrs_states import _VALID_IDENTIFIER
+            states_list = [s.strip() for s in str(states).split(",") if s.strip()]
+            can_auto_fix = bool(states_list and all(_VALID_IDENTIFIER.match(s) for s in states_list))
+
         return RuleEvaluationResult(
             state=EvaluationState.MATCH,
             reason=f"Legacy 'states' attribute on view {tag} element.",
@@ -1936,9 +1971,18 @@ def _eval_legacy_states(
                     state=EvidenceState.SATISFIED,
                     requirement=EvidenceRequirement.SOURCE_OBSERVATION,
                     reason=f"{observation.kind} with states='{states}'.",
-                    details={"states": states, "tag": tag},
+                    details={"states": states, "tag": tag, "can_auto_fix": can_auto_fix},
                 ),
             ),
+            target_context={
+                "fix_policy": FixPolicy.SAFE_AUTO if can_auto_fix else FixPolicy.MANUAL,
+                "fix_risk": FixRisk.MECHANICAL if can_auto_fix else FixRisk.SEMANTIC,
+                "remediation": (
+                    "Migrate 'states' attribute to inline 'invisible' domain expression."
+                    if can_auto_fix
+                    else "Manual review required: 'states' attribute contains invalid tokens or requires manual merge."
+                ),
+            },
         )
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="No 'states' attribute.")
 

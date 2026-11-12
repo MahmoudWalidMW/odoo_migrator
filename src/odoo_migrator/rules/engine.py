@@ -172,6 +172,36 @@ class RuleEngine:
             target_context.setdefault("source_file", observation.file)
             target_context.setdefault("source_line", observation.span.line)
             target_context.setdefault("source_column", observation.span.column)
+            if observation.span.end_line is not None:
+                target_context.setdefault("source_end_line", observation.span.end_line)
+            if observation.span.end_column is not None:
+                target_context.setdefault("source_end_column", observation.span.end_column)
+        for src_dict in (observation.context, observation.data):
+            if not isinstance(src_dict, dict):
+                continue
+            for key in (
+                "model",
+                "field",
+                "method",
+                "class",
+                "view_xmlid",
+                "xml_id",
+                "record_id",
+                "symbol",
+                "param",
+                "params",
+                "parameter",
+                "attr",
+                "attribute",
+                "tag",
+                "xpath",
+                "marker",
+                "key",
+                "name",
+            ):
+                val = src_dict.get(key)
+                if val not in (None, "", [], {}):
+                    target_context.setdefault(key, val)
         providers = target_context.get("target_providers")
         if isinstance(providers, (list, tuple)) and len(providers) == 1:
             target_context.setdefault("target_provider", providers[0])
@@ -208,12 +238,17 @@ class RuleEngine:
             or rule.suggestion
         )
 
+        end_line = (
+            observation.span.end_line
+            if observation.span and observation.span.end_line and observation.span.end_line >= line
+            else line
+        )
         return Finding(
             id=fingerprint,
             rule_id=rule.rule_id,
             file_path=observation.file,
             start_line=line,
-            end_line=line,
+            end_line=end_line,
             fingerprint=fingerprint,
             impact=calibrated_impact,
             confidence=calibrated_confidence,

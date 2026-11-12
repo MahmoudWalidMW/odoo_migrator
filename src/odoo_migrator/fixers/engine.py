@@ -215,6 +215,8 @@ class FixEngine:
             "XML19-VIEW-INHERIT-MISSING-001",
             "XML19-VIEW-XPATH-BROKEN-001",
             "PY19-MODEL-INHERIT-MISSING-001",
+            "XML17-VIEW-ATTRS-001",
+            "XML17-VIEW-STATES-001",
         ):
             return FixResult(
                 rule_id=rule.rule_id,

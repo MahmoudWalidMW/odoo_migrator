@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { type ReactNode, useContext, useEffect, useMemo, useState } from "react"
 import {
   Accordion,
   AccordionItem,
@@ -13,8 +13,161 @@ import {
   TableRow,
   Tag,
 } from "@carbon/react"
-import { type Data, pretty } from "./api"
-import { ActionBanner, Empty, PageHeader, Panel, SectionHeader, SelectField, Status, TextField } from "./ui"
+import { api, type Data, pretty } from "./api"
+import { Context } from "./context"
+import { Empty, Panel, SelectField, Status, TextField } from "./ui"
+
+type SourceLine = { line: number; text: string }
+type SourceSnippet = {
+  found: boolean
+  path: string
+  resolved_path?: string
+  total_lines?: number
+  start_line?: number
+  end_line?: number
+  target_start_line?: number
+  target_end_line?: number
+  lines: SourceLine[]
+}
+
+const TOKEN_KEYS = [
+  "parameter",
+  "param",
+  "attribute",
+  "attr",
+  "symbol",
+  "marker",
+  "tag",
+  "field",
+  "method",
+  "key",
+  "name",
+] as const
+
+const ARRAY_TOKEN_KEYS = ["params", "attributes", "keywords", "removed_params"] as const
+
+function extractHighlightTokens(f: Data): string[] {
+  const tokens = new Set<string>()
+  const addToken = (val: unknown) => {
+    if (typeof val !== "string") return
+    const trimmed = val.trim()
+    if (trimmed.length >= 2 && trimmed.length <= 80) tokens.add(trimmed)
+  }
+
+  const tc = f?.target_context
+  if (tc && typeof tc === "object") {
+    for (const k of TOKEN_KEYS) addToken(tc[k])
+    for (const k of ARRAY_TOKEN_KEYS) {
+      if (Array.isArray(tc[k])) tc[k].forEach(addToken)
+    }
+  }
+
+  if (Array.isArray(f?.evidence)) {
+    for (const ev of f.evidence) {
+      const meta = ev?.metadata
+      if (meta && typeof meta === "object") {
+        for (const k of TOKEN_KEYS) addToken(meta[k])
+        for (const k of ARRAY_TOKEN_KEYS) {
+          if (Array.isArray(meta[k])) meta[k].forEach(addToken)
+        }
+      }
+    }
+  }
+
+  // Fallback: extract quoted identifiers from message/title (e.g. 'states', `attrs`)
+  for (const text of [f?.message, f?.title]) {
+    if (typeof text !== "string") continue
+    const matches = text.matchAll(/['`]([A-Za-z_][A-Za-z0-9_.-]{1,60})['`]/g)
+    for (const m of matches) {
+      if (m[1] && !m[1].includes("*")) addToken(m[1])
+    }
+  }
+
+  return Array.from(tokens).sort((a, b) => b.length - a.length)
+}
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+function renderHighlightedLine(
+  text: string,
+  tokens: string[],
+  isTargetLine: boolean,
+  colStart?: number,
+  colEnd?: number,
+): ReactNode {
+  if (!isTargetLine || !text) return text || " "
+
+  if (
+    typeof colStart === "number" &&
+    typeof colEnd === "number" &&
+    colStart >= 0 &&
+    colEnd > colStart &&
+    colEnd <= text.length
+  ) {
+    return (
+      <>
+        {text.slice(0, colStart)}
+        <mark className="finding-code-token">{text.slice(colStart, colEnd)}</mark>
+        {text.slice(colEnd)}
+      </>
+    )
+  }
+
+  if (!tokens.length) return text
+  const pattern = new RegExp(`(${tokens.map(escapeRegex).join("|")})`, "g")
+  const parts = text.split(pattern)
+  if (parts.length === 1) return text
+
+  const tokenSet = new Set(tokens)
+  return parts.map((part, idx) =>
+    tokenSet.has(part) ? (
+      <mark key={idx} className="finding-code-token">
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  )
+}
+
+function extractKeyFacts(f: Data, tokens: string[]): Array<{ label: string; value: string; accent?: boolean }> {
+  const tc = f?.target_context || {}
+  const evMeta = (Array.isArray(f?.evidence) ? f.evidence[0]?.metadata : undefined) || {}
+  const pick = (...keys: string[]) => {
+    for (const k of keys) {
+      if (tc[k] !== undefined && tc[k] !== null && tc[k] !== "") return tc[k]
+      if (evMeta[k] !== undefined && evMeta[k] !== null && evMeta[k] !== "") return evMeta[k]
+    }
+    return undefined
+  }
+  const facts: Array<{ label: string; value: string; accent?: boolean }> = []
+  const push = (label: string, val: unknown, accent = false) => {
+    if (val === undefined || val === null || val === "") return
+    const str = Array.isArray(val) ? val.filter(Boolean).join(", ") : String(val)
+    if (str.trim()) facts.push({ label, value: str.trim(), accent })
+  }
+
+  const model = pick("model")
+  const field = pick("field") || (evMeta.kind === "FIELD" ? pick("name") : undefined)
+  const method = pick("method") || (evMeta.kind === "METHOD" ? pick("name") : undefined)
+  push("Model", model)
+  push("Field", field, true)
+  push("Method", method)
+  push("View / XML ID", pick("view_xmlid", "xml_id", "record_id"))
+  const paramsVal = pick("params")
+  const offending =
+    pick("parameter", "param", "attribute", "attr", "symbol", "marker", "tag") ||
+    (Array.isArray(paramsVal) ? paramsVal.join(", ") : paramsVal) ||
+    tokens.find((t) => t !== field && t !== model && t !== method)
+  if (offending && offending !== field && offending !== model) {
+    push("Offending", offending, true)
+  }
+  push("Replacement", pick("replacement", "target_symbol", "new_name"), true)
+  push("XPath", pick("xpath"))
+  return facts
+}
 
 export function findingGroup(f: Data) {
   if (f.scope === "test") return "test_only"
@@ -29,15 +182,58 @@ export function findingGroup(f: Data) {
 }
 
 export function Findings({ report, rules, heading = "Findings" }: { report: Data; rules: Data[]; heading?: string }) {
+  const appCtx = useContext(Context)
+  const projectId = appCtx?.project?.id
   const [query, setQuery] = useState("")
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<Data>()
+  const [sourceState, setSourceState] = useState<{ loading: boolean; data?: SourceSnippet }>({ loading: false })
+  const [copied, setCopied] = useState(false)
 
   const findings: Data[] = report.findings || []
   const moduleName = (f: Data) => f.metadata?.module || f.file_path.split("/")[0]
   const value = (f: Data, key: string) =>
     key === "group" ? findingGroup(f) : key === "module" ? moduleName(f) : f[key]
+
+  useEffect(() => {
+    setCopied(false)
+    if (!selected || !projectId || !selected.file_path) {
+      setSourceState({ loading: false })
+      return
+    }
+    let cancelled = false
+    setSourceState({ loading: true })
+    const mod = selected.metadata?.module || selected.target_context?.source_provider || ""
+    const line = selected.start_line || selected.target_context?.source_line || 1
+    const endLine = selected.end_line || selected.target_context?.source_end_line || line
+    const qs = new URLSearchParams({
+      file: String(selected.file_path),
+      module: String(mod),
+      line: String(line),
+      end_line: String(endLine),
+      context: "5",
+    })
+    api<SourceSnippet>(`/projects/${projectId}/source?${qs.toString()}`)
+      .then((data) => {
+        if (!cancelled) setSourceState({ loading: false, data })
+      })
+      .catch(() => {
+        if (!cancelled) setSourceState({ loading: false })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selected, projectId])
+
+  useEffect(() => {
+    if (!selected) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelected(undefined)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [selected])
 
   const filtered = useMemo(() => {
     return findings.filter((f) => {
@@ -57,6 +253,8 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
   const pages = Math.max(1, Math.ceil(filtered.length / limit))
   const current = Math.min(page, pages - 1)
   const rule = rules.find((r) => r.rule_id === selected?.rule_id)
+  const highlightTokens = useMemo(() => (selected ? extractHighlightTokens(selected) : []), [selected])
+  const keyFacts = useMemo(() => (selected ? extractKeyFacts(selected, highlightTokens) : []), [selected, highlightTokens])
 
   const hasActiveFilters = Boolean(query || Object.values(filters).some(Boolean))
   const blockerCount = findings.filter((f) => f.impact === "blocker" && f.confidence === "confirmed").length
@@ -176,7 +374,11 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
               </TableHead>
               <TableBody>
                 {filtered.slice(current * limit, (current + 1) * limit).map((f, i) => (
-                  <TableRow key={(f.fingerprint || "") + i}>
+                  <TableRow
+                    key={(f.fingerprint || "") + i}
+                    onClick={() => setSelected(f)}
+                    style={{ cursor: "pointer" }}
+                  >
                     <TableCell style={{ verticalAlign: "middle" }}>
                       <Status value={f.impact} />
                     </TableCell>
@@ -248,152 +450,174 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
         </div>
       </Panel>
 
-      {/* 2. Context-preserving investigation drawer with progressive disclosure */}
-      {selected && <aside className="finding-drawer" aria-label="Finding details">
-        <div className="finding-drawer-header">
-          <div>
-            <div className="finding-drawer-kicker">Investigation</div>
-            <h2>{selected.title || "Finding details"}</h2>
-          </div>
-          <Button size="sm" kind="ghost" onClick={() => setSelected(undefined)} aria-label="Close finding details">Close</Button>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          {/* Status strip */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.75rem",
-              padding: "0.625rem 0.875rem",
-              backgroundColor: "var(--cds-layer-accent-01)",
-              border: "1px solid var(--cds-border-subtle-01)",
-              flexWrap: "wrap",
-            }}
-          >
-            <Status value={selected?.impact || ""} />
-            <code style={{ fontSize: "0.75rem" }}>{selected?.rule_id}</code>
-            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-              Confidence: {selected?.confidence || "—"}
-            </Tag>
-            <Tag type={selected?.fix_policy === "safe_auto" ? "green" : "cool-gray"} size="sm" style={{ margin: 0 }}>
-              Fix policy: {selected?.fix_policy || "—"}
-            </Tag>
-            <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
-              Scope: {selected?.scope || "runtime"}
-            </Tag>
-          </div>
+      {/* 2. Context-preserving investigation drawer */}
+      {selected && (() => {
+        const mod = moduleName(selected)
+        const locationLabel = selected.file_path.startsWith(`${mod}/`) || !mod
+          ? `${selected.file_path}:${selected.start_line}`
+          : `${mod}/${selected.file_path}:${selected.start_line}`
+        const colNum = selected.target_context?.source_column
+        const colStart = typeof colNum === "number" && colNum > 0 ? colNum : undefined
+        const colEnd = typeof selected.target_context?.source_end_column === "number"
+          ? selected.target_context.source_end_column
+          : undefined
+        const targetStart = sourceState.data?.target_start_line ?? selected.start_line
+        const targetEnd = sourceState.data?.target_end_line ?? selected.end_line ?? targetStart
+        const remediation =
+          selected.target_context?.remediation ||
+          selected.suggestion ||
+          rule?.suggestion ||
+          ""
+        const ruleWhy =
+          (rule?.explanation && rule.explanation !== selected.message ? rule.explanation : "") ||
+          (selected.explanation && selected.explanation !== selected.message ? selected.explanation : "")
 
-          {/* Location block */}
-          <div>
-            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.25rem" }}>
-              Source location
-            </div>
-            <div
-              style={{
-                padding: "0.5rem 0.75rem",
-                backgroundColor: "var(--cds-layer-accent-01)",
-                border: "1px solid var(--cds-border-subtle-01)",
-                fontFamily: "var(--app-font-mono)",
-                fontSize: "0.8125rem",
-                wordBreak: "break-all",
-              }}
-            >
-              {selected?.file_path}:{selected?.start_line}
-            </div>
-          </div>
-
-          {/* Target Symbol Summary */}
-          {(selected?.target_context?.model || selected?.target_context?.field) && (
-            <div>
-              <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.25rem" }}>
-                Affected Target Symbol
+        return (
+          <aside className="finding-drawer" aria-label="Finding details">
+            <div className="finding-drawer-header">
+              <div>
+                <div className="finding-drawer-kicker">{selected.rule_id}</div>
+                <h2>{selected.title || "Finding details"}</h2>
               </div>
-              <div
-                style={{
-                  padding: "0.5rem 0.75rem",
-                  backgroundColor: "var(--cds-layer-accent-01)",
-                  border: "1px solid var(--cds-border-subtle-01)",
-                  display: "flex",
-                  gap: "1.25rem",
-                  flexWrap: "wrap",
-                  fontSize: "0.8125rem",
-                }}
-              >
-                {selected.target_context.model && (
-                  <div>
-                    <span style={{ color: "var(--cds-text-secondary)" }}>Model: </span>
-                    <strong style={{ fontFamily: "var(--app-font-mono)" }}>{selected.target_context.model}</strong>
-                  </div>
-                )}
-                {selected.target_context.field && (
-                  <div>
-                    <span style={{ color: "var(--cds-text-secondary)" }}>Field: </span>
-                    <strong style={{ fontFamily: "var(--app-font-mono)", color: "var(--cds-interactive-01)" }}>{selected.target_context.field}</strong>
-                  </div>
+              <Button size="sm" kind="ghost" onClick={() => setSelected(undefined)} aria-label="Close finding details">
+                Close
+              </Button>
+            </div>
+
+            <div className="finding-drawer-body">
+              {/* Compact badges */}
+              <div className="finding-meta-strip">
+                <Status value={selected.impact || ""} />
+                <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+                  {selected.confidence || "—"}
+                </Tag>
+                <Tag type={selected.fix_policy === "safe_auto" ? "green" : "cool-gray"} size="sm" style={{ margin: 0 }}>
+                  {selected.fix_policy === "safe_auto" ? "Auto-fixable" : "Manual fix"}
+                </Tag>
+                {selected.scope && selected.scope !== "runtime" && (
+                  <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
+                    {selected.scope}
+                  </Tag>
                 )}
               </div>
-            </div>
-          )}
 
-          {/* Message */}
-          <div>
-            <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--cds-text-secondary)", marginBottom: "0.25rem" }}>
-              Migration Impact Explanation
-            </div>
-            <p style={{ margin: 0, fontSize: "0.875rem", lineHeight: 1.5, color: "var(--cds-text-primary)" }}>
-              {selected?.message}
-            </p>
-          </div>
+              {/* Location + Copy */}
+              <div className="finding-location-bar">
+                <code className="finding-location-path" title={sourceState.data?.resolved_path || locationLabel}>
+                  {locationLabel}
+                  {typeof colNum === "number" && colNum > 0 ? `:${colNum}` : ""}
+                </code>
+                <Button
+                  size="sm"
+                  kind="ghost"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(locationLabel).catch(() => {})
+                    setCopied(true)
+                    setTimeout(() => setCopied(false), 1500)
+                  }}
+                >
+                  {copied ? "Copied" : "Copy"}
+                </Button>
+              </div>
 
-          {/* Recommended Action */}
-          <div>
-            <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-              Recommended Remediation Action
-            </h5>
-            <div
-              style={{
-                padding: "0.75rem 1rem",
-                backgroundColor: "var(--cds-layer-accent-01)",
-                borderLeft: "3px solid var(--cds-interactive-01)",
-                fontSize: "0.8125rem",
-                color: "var(--cds-text-primary)",
-                lineHeight: 1.4,
-              }}
-            >
-              {selected?.target_context?.remediation || selected?.suggestion || rule?.suggestion || "Review code manually and adapt symbols to target Odoo definitions."}
-            </div>
-          </div>
+              {/* Source code preview with highlighted line & offending token */}
+              <div className="finding-code-card">
+                <div className="finding-code-card-head">
+                  <span>Source context</span>
+                  <span>
+                    Line {selected.start_line}
+                    {selected.end_line && selected.end_line > selected.start_line ? `–${selected.end_line}` : ""}
+                  </span>
+                </div>
+                {sourceState.loading ? (
+                  <div className="finding-code-empty">Loading source lines…</div>
+                ) : sourceState.data?.found && sourceState.data.lines.length > 0 ? (
+                  <div className="finding-code-scroll" role="region" aria-label="Source code snippet">
+                    {sourceState.data.lines.map((entry) => {
+                      const isTarget = entry.line >= targetStart && entry.line <= targetEnd
+                      const useCol =
+                        isTarget &&
+                        entry.line === targetStart &&
+                        targetStart === targetEnd
+                      return (
+                        <div
+                          key={entry.line}
+                          className={`finding-code-row${isTarget ? " is-target" : ""}`}
+                        >
+                          <span className="finding-code-ln">{entry.line}</span>
+                          <code className="finding-code-text">
+                            {renderHighlightedLine(
+                              entry.text,
+                              highlightTokens,
+                              isTarget,
+                              useCol ? colStart : undefined,
+                              useCol ? colEnd : undefined,
+                            )}
+                          </code>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="finding-code-empty">
+                    Source preview unavailable for this file path.
+                  </div>
+                )}
+              </div>
 
-          {/* Why this rule exists (only if different from specific finding message) */}
-          {((rule?.explanation && rule.explanation !== selected?.message) ||
-            (selected?.explanation && selected.explanation !== selected?.message)) && (
-            <div>
-              <h5 style={{ margin: "0 0 0.35rem 0", fontSize: "0.8125rem", fontWeight: 600, color: "var(--cds-text-primary)" }}>
-                Why this rule exists in target Odoo
-              </h5>
-              <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--cds-text-secondary)", lineHeight: 1.5 }}>
-                {rule?.explanation || selected?.explanation}
-              </p>
-            </div>
-          )}
-
-          {/* Progressive Disclosure Accordion for AST Evidence & Context */}
-          {(selected?.evidence || selected?.target_context) && (
-            <Accordion className="wb-investigate-accordion">
-              {selected?.evidence && (
-                <AccordionItem title="AST Evidence & Symbol Match">
-                  <CodeSnippet type="multi">{pretty(selected.evidence)}</CodeSnippet>
-                </AccordionItem>
+              {/* Useful extracted symbols (Model, Field, Offending token, Replacement, XPath, etc.) */}
+              {keyFacts.length > 0 && (
+                <div className="finding-facts-grid">
+                  {keyFacts.map((fact) => (
+                    <div key={fact.label} className="finding-fact-item">
+                      <span className="finding-fact-label">{fact.label}</span>
+                      <code className={`finding-fact-value${fact.accent ? " is-accent" : ""}`}>
+                        {fact.value}
+                      </code>
+                    </div>
+                  ))}
+                </div>
               )}
-              {selected?.target_context && (
-                <AccordionItem title="Target Odoo Upstream Reference Context">
-                  <CodeSnippet type="multi">{pretty(selected.target_context)}</CodeSnippet>
-                </AccordionItem>
+
+              {/* Concise issue & fix */}
+              <div className="finding-section">
+                <div className="finding-section-label">Problem</div>
+                <p className="finding-message">{selected.message}</p>
+              </div>
+
+              {remediation && remediation !== selected.message && (
+                <div className="finding-section">
+                  <div className="finding-section-label">How to fix</div>
+                  <div className="finding-fix-box">{remediation}</div>
+                </div>
               )}
-            </Accordion>
-          )}
-        </div>
-      </aside>}
+
+              {/* Progressive disclosure for background & raw debug data */}
+              {(ruleWhy || selected.evidence || selected.target_context) && (
+                <Accordion className="wb-investigate-accordion">
+                  {ruleWhy && (
+                    <AccordionItem title="Rule background">
+                      <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--cds-text-secondary)", lineHeight: 1.5 }}>
+                        {ruleWhy}
+                      </p>
+                    </AccordionItem>
+                  )}
+                  {(selected.evidence || selected.target_context) && (
+                    <AccordionItem title="Raw diagnostic data">
+                      <CodeSnippet type="multi">
+                        {pretty({
+                          ...(selected.evidence ? { evidence: selected.evidence } : {}),
+                          ...(selected.target_context ? { target_context: selected.target_context } : {}),
+                        })}
+                      </CodeSnippet>
+                    </AccordionItem>
+                  )}
+                </Accordion>
+              )}
+            </div>
+          </aside>
+        )
+      })()}
     </div>
   )
 }
