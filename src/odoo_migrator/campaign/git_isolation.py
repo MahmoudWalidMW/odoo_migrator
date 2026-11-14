@@ -13,6 +13,7 @@ import subprocess
 from typing import Any
 
 from .governor import CampaignState, CampaignStatus, ModuleCampaignStatus
+from .odoo_harness import ModuleTestValidationStatus
 from .workspace import WorkspaceManager
 
 
@@ -198,6 +199,52 @@ def evaluate_ready_for_merge(
     if non_installed:
         blockers.append(f"Unverified installable modules remain: {', '.join(non_installed)}")
 
+    # Verify Odoo module test validation from actual recorded test execution results
+    installable_mods = [
+        mod
+        for mod, st in sorted(state.module_statuses.items())
+        if st != ModuleCampaignStatus.SKIPPED_NOT_INSTALLABLE.value
+    ]
+    roster_mods = state.roster.get("modules", {})
+    last_iter = state.iterations[-1] if state.iterations else None
+    last_test_attempt = (
+        last_iter.test_attempts[-1]
+        if (last_iter and last_iter.test_attempts)
+        else None
+    )
+
+    if installable_mods and last_test_attempt is None:
+        blockers.append(
+            "Stage 5 Odoo module test validation has not been executed or recorded on a second disposable database."
+        )
+    else:
+        per_mod_res = (last_test_attempt or {}).get("per_module_results", {})
+        for mod in installable_mods:
+            tst = state.module_test_statuses.get(mod, ModuleTestValidationStatus.TESTS_NOT_RUN.value)
+            has_tests = bool(roster_mods.get(mod, {}).get("has_tests", False))
+            mod_exec = per_mod_res.get(mod, {})
+            tests_run = int(mod_exec.get("tests_run", 0))
+            failures = int(mod_exec.get("failures", 0))
+            errors = int(mod_exec.get("errors", 0))
+
+            if tst in {
+                ModuleTestValidationStatus.MODULE_TESTS_FAILED.value,
+                ModuleTestValidationStatus.TESTS_NOT_RUN.value,
+                ModuleTestValidationStatus.INSTALLATION_PASSED.value,
+            }:
+                blockers.append(f"Module '{mod}' test validation status is '{tst}'.")
+            elif has_tests and (tst != ModuleTestValidationStatus.MODULE_TESTS_PASSED.value or tests_run <= 0):
+                blockers.append(
+                    f"Module '{mod}' has discovered test files but recorded tests_run={tests_run} (status='{tst}')."
+                )
+            elif not has_tests and tests_run == 0 and tst != ModuleTestValidationStatus.NO_TESTS_FOUND.value:
+                blockers.append(
+                    f"Module '{mod}' has no discovered tests and 0 executed tests but was reported as '{tst}' "
+                    f"instead of '{ModuleTestValidationStatus.NO_TESTS_FOUND.value}'."
+                )
+            if failures > 0 or errors > 0:
+                blockers.append(f"Module '{mod}' has recorded test failures={failures}, errors={errors}.")
+
     ws = WorkspaceManager(state.config)
     if ws.verify_customer_integrity() != state.customer_snapshot_sha256:
         blockers.append("Customer source tree SHA-256 integrity check failed.")
@@ -214,8 +261,12 @@ def evaluate_ready_for_merge(
         if not branch_audit.get("working_tree_clean", False):
             blockers.append("Campaign worktree has uncommitted or untracked changes.")
 
-    if not tests_passed:
-        blockers.append("Required regression test suite has not been confirmed passed (--tests-passed).")
+    reg_recorded = bool(state.regression_suite_result.get("passed", False))
+    if not (tests_passed or reg_recorded):
+        blockers.append(
+            "Required Migrator regression test suite has not been confirmed passed "
+            "(run 'odoo-migrator campaign record-regression-suite' or pass '--tests-passed')."
+        )
 
     return {
         "ready_for_merge": len(blockers) == 0,

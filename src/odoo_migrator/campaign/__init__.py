@@ -38,11 +38,21 @@ from .governor import (
 )
 from .interventions import ManualInterventionLedger, ManualInterventionRecord
 from .log_parser import (
+    ModuleTestExecutionRecord,
+    OdooTestLogSummary,
     RuntimeFailureEvent,
     log_has_module_errors,
     parse_odoo_install_log,
+    parse_odoo_test_log,
 )
-from .odoo_harness import OdooInstallAttemptResult, OdooRuntimeHarness
+from .odoo_harness import (
+    ModuleTestValidationStatus,
+    OdooInstallAttemptResult,
+    OdooRuntimeHarness,
+    OdooTestAttemptResult,
+    build_odoo_install_command,
+    build_odoo_test_command,
+)
 from .reporting import build_campaign_final_report, write_campaign_reports
 from .roster import ModuleRoster, RosterModule, build_module_roster
 from .verifier import (
@@ -72,8 +82,12 @@ __all__ = [
     "ManualInterventionRecord",
     "ModuleCampaignStatus",
     "ModuleRoster",
+    "ModuleTestExecutionRecord",
+    "ModuleTestValidationStatus",
     "OdooInstallAttemptResult",
     "OdooRuntimeHarness",
+    "OdooTestAttemptResult",
+    "OdooTestLogSummary",
     "OdooVersionEnvironment",
     "RosterModule",
     "RuntimeFailureEvent",
@@ -83,6 +97,8 @@ __all__ = [
     "audit_campaign_branch",
     "build_campaign_final_report",
     "build_module_roster",
+    "build_odoo_install_command",
+    "build_odoo_test_command",
     "classify_runtime_failure",
     "compute_directory_manifest",
     "derive_campaign_branch_name",
@@ -92,6 +108,7 @@ __all__ = [
     "load_campaign_env",
     "log_has_module_errors",
     "parse_odoo_install_log",
+    "parse_odoo_test_log",
     "prepare_campaign_worktree",
     "run_fresh_working_copy_scan_and_safe_fix",
     "save_campaign_env",

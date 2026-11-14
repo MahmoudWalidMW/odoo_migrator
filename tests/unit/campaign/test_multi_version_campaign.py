@@ -356,11 +356,16 @@ def test_campaign_run_cli_16_to_17_18_19_end_to_end(
         assert Path(payload["campaign_summary_md"]).is_file()
         assert json.loads(Path(payload["next_action_json"]).read_text(encoding="utf-8")) == payload["next_recommended_action"]
 
-        # Verify target Odoo executable & Python venv matched `--to <target_ver>`
-        assert len(executed_cmds) == 1
-        cmd_used = executed_cmds[0]
-        assert cmd_used[0].endswith(f"v{target_ver}/venv{target_ver}/bin/python")
-        assert cmd_used[1].endswith(f"v{target_ver}/odoo{target_ver}/odoo-bin")
+        # Verify target Odoo executable & Python venv matched `--to <target_ver>` on BOTH install and test DB runs
+        assert len(executed_cmds) == 2
+        install_cmd, test_cmd = executed_cmds[0], executed_cmds[1]
+        for cmd_used in (install_cmd, test_cmd):
+            assert cmd_used[0].endswith(f"v{target_ver}/venv{target_ver}/bin/python")
+            assert cmd_used[1].endswith(f"v{target_ver}/odoo{target_ver}/odoo-bin")
+        assert "--without-demo=all" in install_cmd
+        assert "--test-enable" in test_cmd
+        assert "--without-demo=all" not in test_cmd
+        assert payload["module_test_statuses"] == {"sample_sale": "NO_TESTS_FOUND"}
 
         # Verify working copy transforms match target version rules!
         campaign_dir = Path(payload["campaign_report_json"]).parent

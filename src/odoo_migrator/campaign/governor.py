@@ -26,7 +26,12 @@ from .config import (
 from .db_manager import DisposableDbManager
 from .interventions import ManualInterventionLedger, ManualInterventionRecord
 from .log_parser import log_has_module_errors, parse_odoo_install_log
-from .odoo_harness import OdooInstallAttemptResult, OdooRuntimeHarness
+from .odoo_harness import (
+    ModuleTestValidationStatus,
+    OdooInstallAttemptResult,
+    OdooRuntimeHarness,
+    OdooTestAttemptResult,
+)
 from .roster import ModuleRoster, build_module_roster
 from .verifier import (
     ImprovementVerificationResult,
@@ -105,8 +110,17 @@ class IterationRecord:
     safe_fixes_applied: int
     manual_interventions_replayed: int
     install_attempts: list[dict[str, Any]] = field(default_factory=list)
+    test_attempts: list[dict[str, Any]] = field(default_factory=list)
     verified_installed_modules: list[str] = field(default_factory=list)
     failed_modules: list[str] = field(default_factory=list)
+    module_test_statuses: dict[str, str] = field(default_factory=dict)
+    total_tests_run: int = 0
+    at_install_tests_run: int = 0
+    post_install_tests_run: int = 0
+    total_test_failures: int = 0
+    total_test_errors: int = 0
+    failed_test_modules: list[str] = field(default_factory=list)
+    tests_not_run_modules: list[str] = field(default_factory=list)
     classified_failures: list[dict[str, Any]] = field(default_factory=list)
     failure_signatures: list[str] = field(default_factory=list)
     timestamp: str = ""
@@ -120,8 +134,17 @@ class IterationRecord:
             "safe_fixes_applied": self.safe_fixes_applied,
             "manual_interventions_replayed": self.manual_interventions_replayed,
             "install_attempts": list(self.install_attempts),
+            "test_attempts": list(self.test_attempts),
             "verified_installed_modules": list(self.verified_installed_modules),
             "failed_modules": list(self.failed_modules),
+            "module_test_statuses": dict(self.module_test_statuses),
+            "total_tests_run": self.total_tests_run,
+            "at_install_tests_run": self.at_install_tests_run,
+            "post_install_tests_run": self.post_install_tests_run,
+            "total_test_failures": self.total_test_failures,
+            "total_test_errors": self.total_test_errors,
+            "failed_test_modules": list(self.failed_test_modules),
+            "tests_not_run_modules": list(self.tests_not_run_modules),
             "classified_failures": list(self.classified_failures),
             "failure_signatures": list(self.failure_signatures),
             "timestamp": self.timestamp,
@@ -137,8 +160,17 @@ class IterationRecord:
             safe_fixes_applied=int(data["safe_fixes_applied"]),
             manual_interventions_replayed=int(data["manual_interventions_replayed"]),
             install_attempts=list(data.get("install_attempts", [])),
+            test_attempts=list(data.get("test_attempts", [])),
             verified_installed_modules=list(data.get("verified_installed_modules", [])),
             failed_modules=list(data.get("failed_modules", [])),
+            module_test_statuses=dict(data.get("module_test_statuses", {})),
+            total_tests_run=int(data.get("total_tests_run", 0)),
+            at_install_tests_run=int(data.get("at_install_tests_run", 0)),
+            post_install_tests_run=int(data.get("post_install_tests_run", 0)),
+            total_test_failures=int(data.get("total_test_failures", 0)),
+            total_test_errors=int(data.get("total_test_errors", 0)),
+            failed_test_modules=list(data.get("failed_test_modules", [])),
+            tests_not_run_modules=list(data.get("tests_not_run_modules", [])),
             classified_failures=list(data.get("classified_failures", [])),
             failure_signatures=list(data.get("failure_signatures", [])),
             timestamp=str(data.get("timestamp", "")),
@@ -156,8 +188,10 @@ class CampaignState:
     working_tree_sha256: str
     roster: dict[str, Any]
     module_statuses: dict[str, str]
+    module_test_statuses: dict[str, str] = field(default_factory=dict)
     iterations: list[IterationRecord] = field(default_factory=list)
     traceability_links: list[TraceabilityLink] = field(default_factory=list)
+    regression_suite_result: dict[str, Any] = field(default_factory=dict)
     stopping_reason: str = ""
     next_recommended_action: dict[str, Any] = field(default_factory=dict)
 
@@ -170,8 +204,10 @@ class CampaignState:
             "working_tree_sha256": self.working_tree_sha256,
             "roster": dict(self.roster),
             "module_statuses": dict(sorted(self.module_statuses.items())),
+            "module_test_statuses": dict(sorted(self.module_test_statuses.items())),
             "iterations": [it.to_dict() for it in self.iterations],
             "traceability_links": [t.to_dict() for t in self.traceability_links],
+            "regression_suite_result": dict(self.regression_suite_result),
             "stopping_reason": self.stopping_reason,
             "next_recommended_action": dict(self.next_recommended_action),
         }
@@ -186,8 +222,15 @@ class CampaignState:
             working_tree_sha256=str(data["working_tree_sha256"]),
             roster=dict(data["roster"]),
             module_statuses=dict(data["module_statuses"]),
+            module_test_statuses=dict(
+                data.get(
+                    "module_test_statuses",
+                    {k: str(ModuleTestValidationStatus.TESTS_NOT_RUN.value) for k in data.get("module_statuses", {})},
+                )
+            ),
             iterations=[IterationRecord.from_dict(x) for x in data.get("iterations", [])],
             traceability_links=[TraceabilityLink.from_dict(x) for x in data.get("traceability_links", [])],
+            regression_suite_result=dict(data.get("regression_suite_result", {})),
             stopping_reason=str(data.get("stopping_reason", "")),
             next_recommended_action=dict(data.get("next_recommended_action", {})),
         )
@@ -252,6 +295,7 @@ class CampaignGovernor:
             target_version=env_cfg.to_version,
         )
         mod_statuses = cls._initial_module_statuses(roster)
+        mod_test_statuses = {name: str(ModuleTestValidationStatus.TESTS_NOT_RUN.value) for name in roster.modules}
 
         gov = cls(c_dir, psql_runner=psql_runner, odoo_process_runner=odoo_process_runner)
         status = CampaignStatus.INITIALIZED
@@ -275,6 +319,7 @@ class CampaignGovernor:
             working_tree_sha256=work_sha,
             roster=roster.to_dict(),
             module_statuses=mod_statuses,
+            module_test_statuses=mod_test_statuses,
             stopping_reason=stop_reason,
             next_recommended_action=next_act,
         )
@@ -400,11 +445,24 @@ class CampaignGovernor:
         all_target_modules = [m for w in waves for m in w]
 
         attempts: list[OdooInstallAttemptResult] = []
+        test_attempts: list[OdooTestAttemptResult] = []
         verified_set: set[str] = set()
         failed_set: set[str] = set()
         all_classified: list[ClassifiedFailure] = []
+        mod_test_statuses: dict[str, str] = {
+            name: str(ModuleTestValidationStatus.TESTS_NOT_RUN.value)
+            for name in state.roster.get("modules", {})
+        }
+        total_tests_run = 0
+        at_install_tests_run = 0
+        post_install_tests_run = 0
+        total_test_failures = 0
+        total_test_errors = 0
+        failed_test_modules: list[str] = []
+        tests_not_run_modules: list[str] = []
 
         if all_target_modules:
+            # Stage 3 & 4: Fresh installation on FIRST disposable database (without demo data)
             batch_attempt = harness.run_install_attempt(
                 iteration=next_iter,
                 modules=all_target_modules,
@@ -416,7 +474,9 @@ class CampaignGovernor:
             attempts.append(batch_attempt)
             verified_set.update(batch_attempt.verified_installed)
 
-            # If batch failed for some modules and there are multiple modules, isolate per wave/module
+            for mod in batch_attempt.verified_installed:
+                mod_test_statuses[mod] = str(ModuleTestValidationStatus.INSTALLATION_PASSED.value)
+
             for mod in batch_attempt.failed_modules:
                 failed_set.add(mod)
 
@@ -439,11 +499,49 @@ class CampaignGovernor:
                     )
                 all_classified.append(cf)
 
+            # Stage 5: Odoo Module Test Validation on SECOND fresh disposable database (with demo data & tests enabled)
+            if not failed_set:
+                roster_mods = state.roster.get("modules", {})
+                mods_with_tests = {
+                    m for m in all_target_modules if roster_mods.get(m, {}).get("has_tests", False)
+                }
+                test_attempt, test_summary = harness.run_test_attempt(
+                    iteration=next_iter,
+                    modules=all_target_modules,
+                    log_dir=iter_dir,
+                    modules_with_discovered_tests=mods_with_tests,
+                    suffix="test",
+                    keep_db=keep_db,
+                )
+                test_attempts.append(test_attempt)
+                for mod, tst in test_attempt.module_test_statuses.items():
+                    mod_test_statuses[mod] = tst
+                total_tests_run = test_attempt.total_tests_run
+                at_install_tests_run = test_attempt.at_install_tests_run
+                post_install_tests_run = test_attempt.post_install_tests_run
+                total_test_failures = test_attempt.total_failures
+                total_test_errors = test_attempt.total_errors
+                failed_test_modules = list(test_attempt.failed_test_modules)
+                tests_not_run_modules = list(test_attempt.tests_not_run_modules)
+
+                for ev in test_summary.failure_events:
+                    cf = classify_runtime_failure(ev, post_report)
+                    if cf.category is FailureClassificationCategory.STATIC_DETECTION_GAP:
+                        scaffold_candidate_incident(
+                            cf,
+                            campaign_dir=self.campaign_dir,
+                            working_addons_dir=ws.working_dir,
+                            source_version=state.config.env.from_version,
+                            target_version=state.config.env.to_version,
+                        )
+                    all_classified.append(cf)
+
         for mod in all_target_modules:
             if mod in verified_set:
                 state.module_statuses[mod] = str(ModuleCampaignStatus.VERIFIED_INSTALLED.value)
             else:
                 state.module_statuses[mod] = str(ModuleCampaignStatus.FAILED_INSTALL.value)
+        state.module_test_statuses = dict(mod_test_statuses)
 
         iter_sigs = sorted({cf.event.failure_signature for cf in all_classified})
         safe_applied = sum(
@@ -457,8 +555,17 @@ class CampaignGovernor:
             safe_fixes_applied=safe_applied,
             manual_interventions_replayed=len(ledger.load_records()),
             install_attempts=[a.to_dict() for a in attempts],
+            test_attempts=[t.to_dict() for t in test_attempts],
             verified_installed_modules=sorted(verified_set),
             failed_modules=sorted(failed_set),
+            module_test_statuses=dict(mod_test_statuses),
+            total_tests_run=total_tests_run,
+            at_install_tests_run=at_install_tests_run,
+            post_install_tests_run=post_install_tests_run,
+            total_test_failures=total_test_failures,
+            total_test_errors=total_test_errors,
+            failed_test_modules=sorted(failed_test_modules),
+            tests_not_run_modules=sorted(tests_not_run_modules),
             classified_failures=[c.to_dict() for c in all_classified],
             failure_signatures=iter_sigs,
             timestamp=datetime.now(timezone.utc).isoformat(),
@@ -487,10 +594,17 @@ class CampaignGovernor:
         prev_sigs: set[str],
     ) -> None:
         blocked_deps = state.roster.get("blocked_missing_deps", {})
-        if not iter_rec.failed_modules and not blocked_deps and all_target_modules:
+        if (
+            not iter_rec.failed_modules
+            and not iter_rec.failed_test_modules
+            and not iter_rec.tests_not_run_modules
+            and not blocked_deps
+            and all_target_modules
+        ):
             state.status = CampaignStatus.COMPLETED_SUCCESS
             state.stopping_reason = (
                 f"All {len(all_target_modules)} installable custom module(s) verified installed "
+                f"and module test validation completed ({iter_rec.total_tests_run} test(s) executed) "
                 f"in Odoo {state.config.env.to_version}."
             )
             state.next_recommended_action = {"action": "complete", "reason": state.stopping_reason}
@@ -500,6 +614,23 @@ class CampaignGovernor:
             state.status = CampaignStatus.STOPPED_DEPENDENCY_BLOCKER
             state.stopping_reason = f"Modules blocked by missing dependencies: {blocked_deps}"
             state.next_recommended_action = {"action": "stop", "reason": state.stopping_reason}
+            return
+
+        if (
+            not iter_rec.failed_modules
+            and iter_rec.tests_not_run_modules
+            and not all_classified
+        ):
+            state.status = CampaignStatus.STOPPED_EXTERNAL_OR_RUNTIME_BLOCKER
+            state.stopping_reason = (
+                f"Module test validation failed to execute discovered tests for: "
+                f"{', '.join(iter_rec.tests_not_run_modules)}."
+            )
+            state.next_recommended_action = {
+                "action": "stop",
+                "reason": state.stopping_reason,
+                "tests_not_run_modules": iter_rec.tests_not_run_modules,
+            }
             return
 
         repeated_sigs = sorted(set(iter_rec.failure_signatures) & prev_sigs)
@@ -635,6 +766,28 @@ class CampaignGovernor:
             "action": "run_install",
             "last_manual_intervention": rec.intervention_id,
         }
+        self.save_state(state)
+        return rec
+
+    def record_regression_suite_result(
+        self,
+        passed: bool,
+        command: str = "",
+        summary: str = "",
+        exit_code: int = 0,
+    ) -> dict[str, Any]:
+        """Persist actual Migrator regression test execution result into `campaign_state.json`."""
+        state = self.load_state()
+        latest_fp = state.iterations[-1].rule_set_fingerprint if state.iterations else ""
+        rec = {
+            "passed": bool(passed),
+            "exit_code": int(exit_code),
+            "command": command,
+            "summary": summary,
+            "rule_set_fingerprint": latest_fp,
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        state.regression_suite_result = rec
         self.save_state(state)
         return rec
 

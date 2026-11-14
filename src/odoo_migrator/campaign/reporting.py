@@ -10,11 +10,12 @@ from odoo_migrator.rules.packs import get_migration_pair_coverage
 from .git_isolation import derive_campaign_branch_name
 from .governor import CampaignState, ModuleCampaignStatus
 from .interventions import ManualInterventionLedger
+from .odoo_harness import ModuleTestValidationStatus
 from .workspace import WorkspaceManager
 
 
 def build_campaign_final_report(state: CampaignState) -> dict[str, Any]:
-    """Assemble final per-module status, traceability, and preserved manual findings."""
+    """Assemble final per-module installation + test validation status, traceability, and manual findings."""
     ws = WorkspaceManager(state.config)
     customer_verified = ws.verify_customer_integrity() == state.customer_snapshot_sha256
     ledger = ManualInterventionLedger(ws)
@@ -28,6 +29,7 @@ def build_campaign_final_report(state: CampaignState) -> dict[str, Any]:
         1 for st in state.module_statuses.values() if st == ModuleCampaignStatus.VERIFIED_INSTALLED.value
     )
     total_count = len(state.module_statuses)
+    last_iter = state.iterations[-1] if state.iterations else None
 
     return {
         "campaign_id": state.config.campaign_id,
@@ -54,6 +56,17 @@ def build_campaign_final_report(state: CampaignState) -> dict[str, Any]:
         "final_working_tree_sha256": state.working_tree_sha256,
         "iterations_completed": state.current_iteration,
         "module_statuses": dict(sorted(state.module_statuses.items())),
+        "module_test_statuses": dict(sorted(state.module_test_statuses.items())),
+        "module_test_summary": {
+            "total_tests_run": last_iter.total_tests_run if last_iter else 0,
+            "at_install_tests_run": last_iter.at_install_tests_run if last_iter else 0,
+            "post_install_tests_run": last_iter.post_install_tests_run if last_iter else 0,
+            "total_test_failures": last_iter.total_test_failures if last_iter else 0,
+            "total_test_errors": last_iter.total_test_errors if last_iter else 0,
+            "failed_test_modules": list(last_iter.failed_test_modules) if last_iter else [],
+            "tests_not_run_modules": list(last_iter.tests_not_run_modules) if last_iter else [],
+        },
+        "regression_suite_result": dict(state.regression_suite_result),
         "traceability_links": [t.to_dict() for t in state.traceability_links],
         "controlled_manual_interventions": interventions,
         "preserved_manual_findings": [item["finding_snapshot"] for item in interventions],
@@ -69,6 +82,15 @@ def write_campaign_reports(state: CampaignState) -> tuple[Path, Path]:
     json_path = c_dir / "campaign_report.json"
     atomic_write_text(json_path, json.dumps(data, indent=2, sort_keys=True) + "\n")
 
+    tsum = data["module_test_summary"]
+    roster_mods = state.roster.get("modules", {})
+    last_iter = state.iterations[-1] if state.iterations else None
+    per_mod_test = (
+        last_iter.test_attempts[-1].get("per_module_results", {})
+        if (last_iter and last_iter.test_attempts)
+        else {}
+    )
+
     md_lines = [
         f"# Migration Campaign Report — `{state.config.campaign_id}`",
         "",
@@ -76,19 +98,30 @@ def write_campaign_reports(state: CampaignState) -> tuple[Path, Path]:
         f"- **Campaign Branch**: `{data['branch_name']}`",
         f"- **Migration Transition**: `Odoo {state.config.env.from_version} -> Odoo {state.config.env.to_version}` (`coverage={data['migration']['rule_coverage']}`)",
         f"- **Installed Modules**: `{data['installed_modules_count']} / {data['total_modules_count']}`",
+        f"- **Odoo Module Tests Executed**: `{tsum['total_tests_run']}` (`at_install={tsum['at_install_tests_run']}`, `post_install={tsum['post_install_tests_run']}`, `failures={tsum['total_test_failures']}`, `errors={tsum['total_test_errors']}`)",
         f"- **Reason**: {state.stopping_reason or 'In progress'}",
         f"- **Original Customer Path**: `{state.config.customer_addons_path}`",
         f"- **Original Customer Tree Untouched**: `{data['customer_source_untouched']}` (`{state.customer_snapshot_sha256[:12]}`)",
         f"- **Isolated Working Copy**: `{state.config.working_addons_dir}` (`{state.working_tree_sha256[:12]}`)",
         f"- **Iterations Completed**: `{state.current_iteration}`",
         "",
-        "## Per-Module Status",
+        "## Per-Module Installation & Test Validation Status",
         "",
-        "| Module | Status |",
-        "| :--- | :--- |",
+        "| Module | Installation Status | Test Validation Status | Discovered Test Files | Tests Run (`at`/`post`) | Failures / Errors |",
+        "| :--- | :--- | :--- | :---: | :---: | :---: |",
     ]
     for mod, st in sorted(state.module_statuses.items()):
-        md_lines.append(f"| `{mod}` | `{st}` |")
+        tst = state.module_test_statuses.get(mod, ModuleTestValidationStatus.TESTS_NOT_RUN.value)
+        disc_files = len(roster_mods.get(mod, {}).get("test_files", []))
+        m_exec = per_mod_test.get(mod, {})
+        trun = int(m_exec.get("tests_run", 0))
+        at_run = int(m_exec.get("at_install_run", 0))
+        post_run = int(m_exec.get("post_install_run", 0))
+        f_cnt = int(m_exec.get("failures", 0))
+        e_cnt = int(m_exec.get("errors", 0))
+        md_lines.append(
+            f"| `{mod}` | `{st}` | `{tst}` | `{disc_files}` | `{trun} ({at_run}/{post_run})` | `{f_cnt} / {e_cnt}` |"
+        )
 
     md_lines.extend(["", "## Incident-to-Rule Traceability", ""])
     if state.traceability_links:

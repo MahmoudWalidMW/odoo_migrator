@@ -38,7 +38,9 @@ STATICALLY_DETECTABLE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"View inheritance may not use attribute", re.IGNORECASE),
     re.compile(r"Nonya|attrs|states.*no longer supported", re.IGNORECASE),
     re.compile(r"unexpected keyword argument 'select'", re.IGNORECASE),
+    re.compile(r"got an unexpected keyword argument", re.IGNORECASE),
     re.compile(r"has no attribute '(?:one|multi)'", re.IGNORECASE),
+    re.compile(r"AttributeError:.*has no attribute", re.IGNORECASE),
     re.compile(r"No module named 'odoo\.osv'", re.IGNORECASE),
     re.compile(r"External ID not found in the system:\s*([a-zA-Z0-9_.]+)", re.IGNORECASE),
     re.compile(r"Field\s+[`'\"]([a-zA-Z0-9_]+)[`'\"]\s+does not exist in model", re.IGNORECASE),
@@ -160,6 +162,34 @@ def classify_runtime_failure(
             event=event,
             category=FailureClassificationCategory.STATIC_DETECTION_GAP,
             rationale="XML view/record ParseError in custom addon missed by static XML rules.",
+        )
+
+    if event.phase in {"at_install", "post_install"}:
+        mod_manual = [
+            f
+            for f in report.findings
+            if f.fix_policy is FixPolicy.MANUAL
+            and event.module
+            and f.file_path.startswith(f"{event.module}/")
+        ]
+        if mod_manual:
+            return ClassifiedFailure(
+                event=event,
+                category=FailureClassificationCategory.COVERED_MANUAL_FINDING,
+                rationale=(
+                    f"Odoo {event.phase} test failure in module '{event.module}' with active "
+                    "FixPolicy.MANUAL migration findings."
+                ),
+                matched_finding_fingerprints=[f.fingerprint for f in mod_manual],
+                matched_rule_ids=sorted({f.rule_id for f in mod_manual}),
+            )
+        return ClassifiedFailure(
+            event=event,
+            category=FailureClassificationCategory.STATIC_DETECTION_GAP,
+            rationale=(
+                f"Odoo {event.phase} module test failure ({event.test_case or event.exception_type}); "
+                "diagnose for missed generic compatibility rule or working-copy manual intervention."
+            ),
         )
 
     return ClassifiedFailure(

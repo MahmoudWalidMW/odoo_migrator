@@ -26,6 +26,8 @@ class RosterModule:
     upstream_deps: list[str] = field(default_factory=list)
     missing_deps: list[str] = field(default_factory=list)
     external_python_deps: list[str] = field(default_factory=list)
+    has_tests: bool = False
+    test_files: list[str] = field(default_factory=list)
     manifest_valid: bool = True
     manifest_errors: list[str] = field(default_factory=list)
 
@@ -41,6 +43,8 @@ class RosterModule:
             "upstream_deps": list(self.upstream_deps),
             "missing_deps": list(self.missing_deps),
             "external_python_deps": list(self.external_python_deps),
+            "has_tests": self.has_tests,
+            "test_files": list(self.test_files),
             "manifest_valid": self.manifest_valid,
             "manifest_errors": list(self.manifest_errors),
         }
@@ -102,6 +106,16 @@ def _discover_upstream_module_names(
     return upstream
 
 
+def _discover_module_test_files(module_dir: Path) -> list[str]:
+    """Return sorted relative POSIX paths of `tests/test_*.py` files inside `module_dir`."""
+    found: set[str] = set()
+    for pattern in ("tests/test_*.py", "migrations/**/tests/test_*.py", "upgrades/**/tests/test_*.py"):
+        for path in module_dir.glob(pattern):
+            if path.is_file():
+                found.add(path.relative_to(module_dir).as_posix())
+    return sorted(found)
+
+
 def build_module_roster(
     addons_path: str | Path,
     community_path: str | Path | None = None,
@@ -136,6 +150,7 @@ def build_module_roster(
             else:
                 missing_deps.append(dep)
 
+        test_files = _discover_module_test_files(Path(disc_mod.path))
         rmod = RosterModule(
             name=name,
             path=str(disc_mod.path),
@@ -147,6 +162,8 @@ def build_module_roster(
             upstream_deps=sorted(set(upstream_deps)),
             missing_deps=sorted(set(missing_deps)),
             external_python_deps=sorted(set(ext_py)),
+            has_tests=len(test_files) > 0,
+            test_files=test_files,
             manifest_valid=parsed.is_valid,
             manifest_errors=[d.message for d in parsed.diagnostics],
         )

@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 import difflib
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from odoo_migrator.domain.enums import FixPolicy
@@ -83,6 +84,11 @@ class ManualInterventionRecord:
 class ManualInterventionLedger:
     """Manages controlled manual unblocking changes inside `working_addons/`."""
 
+    FORBIDDEN_TEST_SKIP_RE = re.compile(
+        r"(\bunittest\.skip(?:If|Unless)?\b|\bself\.skipTest\s*\(|\bpytest\.skip\s*\(|['\"]-standard['\"]|['\"]-at_install['\"](?!.*post_install))"
+    )
+    TEST_DEF_RE = re.compile(r"^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\(", re.MULTILINE)
+
     def __init__(self, workspace: WorkspaceManager) -> None:
         self.workspace = workspace
         self.ledger_file = self.workspace.campaign_dir / "manual_interventions.json"
@@ -145,6 +151,13 @@ class ManualInterventionLedger:
             raise ValueError(f"target_snippet not found in working copy file '{rel_file}'.")
         after_text = before_text.replace(target_snippet, replacement_snippet, 1)
 
+        if "/tests/" in f"/{rel_file}" or Path(rel_file).name.startswith("test_"):
+            self._enforce_customer_test_integrity(
+                rel_file=rel_file,
+                target_snippet=target_snippet,
+                replacement_snippet=replacement_snippet,
+            )
+
         diff = "".join(
             difflib.unified_diff(
                 before_text.splitlines(keepends=True),
@@ -203,6 +216,32 @@ class ManualInterventionLedger:
             self.workspace.commit_working_copy(f"Replay {len(replayed)} recorded manual intervention(s)")
         self.workspace.verify_customer_integrity()
         return replayed
+
+    def _enforce_customer_test_integrity(
+        self,
+        rel_file: str,
+        target_snippet: str,
+        replacement_snippet: str,
+    ) -> None:
+        """Forbid skipping, deleting, or weakening customer test methods or assertions."""
+        if self.FORBIDDEN_TEST_SKIP_RE.search(replacement_snippet) and not self.FORBIDDEN_TEST_SKIP_RE.search(target_snippet):
+            raise PermissionError(
+                f"Forbidden manual intervention in '{rel_file}': never skip or disable customer tests."
+            )
+        before_defs = set(self.TEST_DEF_RE.findall(target_snippet))
+        after_defs = set(self.TEST_DEF_RE.findall(replacement_snippet))
+        removed_defs = sorted(before_defs - after_defs)
+        if removed_defs:
+            raise PermissionError(
+                f"Forbidden manual intervention in '{rel_file}': never delete or rename customer test method(s) {removed_defs}."
+            )
+        before_asserts = len(re.findall(r"\b(?:self\.assert[A-Za-z_]+|assert\s+)", target_snippet))
+        after_asserts = len(re.findall(r"\b(?:self\.assert[A-Za-z_]+|assert\s+)", replacement_snippet))
+        if before_asserts > 0 and after_asserts < before_asserts:
+            raise PermissionError(
+                f"Forbidden manual intervention in '{rel_file}': never remove or weaken assertions in customer tests "
+                f"(before={before_asserts}, after={after_asserts})."
+            )
 
     def _normalize_rel_path(self, file_path: str) -> str:
         p = Path(file_path)

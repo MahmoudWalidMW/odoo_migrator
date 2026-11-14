@@ -190,6 +190,20 @@ def register_campaign_subparser(subparsers: argparse._SubParsersAction) -> None:
     ab_p.add_argument("--tests-passed", dest="tests_passed", action="store_true", help="Confirm required test suite passed")
     ab_p.add_argument("--campaigns-root", dest="campaigns_root", default=str(DEFAULT_CAMPAIGNS_ROOT))
 
+    # 11. record-regression-suite (record Migrator regression suite execution result in campaign state)
+    reg_p = camp_sub.add_parser(
+        "record-regression-suite",
+        help="Record the result of running the Migrator regression test suite in campaign_state.json.",
+    )
+    reg_p.add_argument("target_pos", nargs="?", default=None, help="Customer addons path or campaign directory")
+    reg_p.add_argument("--addons-path", dest="addons_path", default=None, help="Customer addons path or campaign directory")
+    _add_version_args(reg_p)
+    reg_p.add_argument("--passed", dest="passed", action="store_true", help="Mark regression suite as passed")
+    reg_p.add_argument("--exit-code", dest="exit_code", type=int, default=0, help="Pytest exit code")
+    reg_p.add_argument("--command", dest="suite_command", default="", help="Pytest command executed")
+    reg_p.add_argument("--summary", dest="summary", default="", help="Pytest summary line")
+    reg_p.add_argument("--campaigns-root", dest="campaigns_root", default=str(DEFAULT_CAMPAIGNS_ROOT))
+
 
 def _resolve_target_arg(args: argparse.Namespace) -> str:
     val = (
@@ -388,6 +402,14 @@ def handle_campaign(args: argparse.Namespace) -> int:
                 "iteration": last_iter.iteration if last_iter else state.current_iteration,
                 "verified_installed_modules": last_iter.verified_installed_modules if last_iter else [],
                 "failed_modules": last_iter.failed_modules if last_iter else [],
+                "module_test_statuses": state.module_test_statuses,
+                "failed_test_modules": last_iter.failed_test_modules if last_iter else [],
+                "tests_not_run_modules": last_iter.tests_not_run_modules if last_iter else [],
+                "total_tests_run": last_iter.total_tests_run if last_iter else 0,
+                "at_install_tests_run": last_iter.at_install_tests_run if last_iter else 0,
+                "post_install_tests_run": last_iter.post_install_tests_run if last_iter else 0,
+                "total_test_failures": last_iter.total_test_failures if last_iter else 0,
+                "total_test_errors": last_iter.total_test_errors if last_iter else 0,
                 "next_recommended_action": state.next_recommended_action,
                 "campaign_state_json": str(gov.state_file),
                 "next_action_json": str(gov.next_action_file),
@@ -421,6 +443,14 @@ def handle_campaign(args: argparse.Namespace) -> int:
                 "iteration": iter_rec.iteration,
                 "verified_installed_modules": iter_rec.verified_installed_modules,
                 "failed_modules": iter_rec.failed_modules,
+                "module_test_statuses": state.module_test_statuses,
+                "failed_test_modules": iter_rec.failed_test_modules,
+                "tests_not_run_modules": iter_rec.tests_not_run_modules,
+                "total_tests_run": iter_rec.total_tests_run,
+                "at_install_tests_run": iter_rec.at_install_tests_run,
+                "post_install_tests_run": iter_rec.post_install_tests_run,
+                "total_test_failures": iter_rec.total_test_failures,
+                "total_test_errors": iter_rec.total_test_errors,
                 "next_recommended_action": state.next_recommended_action,
                 "campaign_state_json": str(gov.state_file),
                 "next_action_json": str(gov.next_action_file),
@@ -454,6 +484,18 @@ def handle_campaign(args: argparse.Namespace) -> int:
             write_campaign_reports(state)
             print(json.dumps(rec.to_dict(), indent=2))
             return 0
+
+        if cmd == "record-regression-suite":
+            res = gov.record_regression_suite_result(
+                passed=bool(getattr(args, "passed", False)) and int(getattr(args, "exit_code", 0)) == 0,
+                exit_code=int(getattr(args, "exit_code", 0)),
+                command=str(getattr(args, "suite_command", "")),
+                summary=str(getattr(args, "summary", "")),
+            )
+            state = gov.load_state()
+            write_campaign_reports(state)
+            print(json.dumps(res, indent=2))
+            return 0 if res["passed"] else 1
 
         if cmd == "audit-branch":
             state = gov.load_state()
@@ -502,6 +544,8 @@ def handle_campaign(args: argparse.Namespace) -> int:
                 "stopping_reason": state.stopping_reason,
                 "current_iteration": state.current_iteration,
                 "module_statuses": state.module_statuses,
+                "module_test_statuses": state.module_test_statuses,
+                "regression_suite_result": state.regression_suite_result,
                 "next_recommended_action": state.next_recommended_action,
                 "campaign_state_json": str(gov.state_file),
                 "next_action_json": str(gov.next_action_file),
