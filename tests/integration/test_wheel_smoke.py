@@ -1,10 +1,27 @@
 """Integration tests for Phase 7 two-tier wheel smoke testing."""
 
 from pathlib import Path
+import site
 import subprocess
 import sys
+import sysconfig
 import venv
 import pytest
+
+
+def _active_site_packages() -> Path:
+    """Locate the active Python environment's site-packages directory portably."""
+    purelib = Path(sysconfig.get_path("purelib"))
+    if purelib.is_dir():
+        return purelib
+    for candidate in site.getsitepackages():
+        path = Path(candidate)
+        if path.is_dir():
+            return path
+    for entry in sys.path:
+        if "site-packages" in entry and Path(entry).is_dir():
+            return Path(entry)
+    raise RuntimeError(f"Could not locate active site-packages in sys.path: {sys.path}")
 
 
 @pytest.fixture(scope="module")
@@ -31,10 +48,10 @@ def built_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _create_isolated_venv(venv_dir: Path) -> None:
-    """Create an isolated venv and provision pip from the active test venv without network or ensurepip."""
+    """Create an isolated venv and provision pip from the active Python environment without network or ensurepip."""
     venv.create(venv_dir, system_site_packages=False, with_pip=False)
     site_packages = list(venv_dir.glob("lib/python*/site-packages"))[0]
-    curr_sp = Path([p for p in sys.path if "site-packages" in p and ".venv" in p][0])
+    curr_sp = _active_site_packages()
     for item in curr_sp.glob("pip*"):
         dest = site_packages / item.name
         if not dest.exists():
@@ -82,8 +99,8 @@ def test_wheel_smoke_tier2_functional_cli(built_wheel: Path, tmp_path: Path) -> 
     _create_isolated_venv(venv_dir)
 
     site_packages = list(venv_dir.glob("lib/python*/site-packages"))[0]
-    # Link pre-provisioned runtime dependencies (rich, lxml, libcst) from active test venv
-    curr_sp = [p for p in sys.path if "site-packages" in p and ".venv" in p][0]
+    # Link pre-provisioned runtime dependencies (rich, lxml, libcst) from active Python environment
+    curr_sp = str(_active_site_packages())
     (site_packages / "pre_provisioned.pth").write_text(curr_sp + "\n", encoding="utf-8")
 
     py_bin = venv_dir / "bin" / "python"
@@ -153,3 +170,12 @@ def test_wheel_smoke_tier2_functional_cli(built_wheel: Path, tmp_path: Path) -> 
         )
         if cmd == ["--version"]:
             assert "0.1.0" in res_cmd.stdout
+
+
+def test_active_site_packages_portable_without_dot_venv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Ensure _active_site_packages resolves non-.venv environments such as hostedtoolcache."""
+    hosted_sp = tmp_path / "opt" / "hostedtoolcache" / "Python" / "3.12.7" / "x64" / "lib" / "python3.12" / "site-packages"
+    hosted_sp.mkdir(parents=True)
+    monkeypatch.setattr(sysconfig, "get_path", lambda name: str(hosted_sp) if name == "purelib" else "")
+    monkeypatch.setattr(sys, "path", [str(tmp_path), str(hosted_sp)])
+    assert _active_site_packages() == hosted_sp
