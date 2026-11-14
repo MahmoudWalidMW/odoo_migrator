@@ -412,9 +412,10 @@ def build_target_index(
     source_priority: list[SourceOrigin] | None = None,
     force_rebuild: bool = False,
     is_complete_target: bool = False,
+    target_version: int = 19,
 ) -> TargetSourceIndex:
     """
-    Build or load from cache the TargetSourceIndex for local Odoo 19 source trees.
+    Build or load from cache the TargetSourceIndex for local Odoo source trees.
     Scans every module provider across Community and Enterprise roots.
     """
     c_path = Path(community_root).resolve()
@@ -431,7 +432,11 @@ def build_target_index(
     # Try cache
     if cache_path and not force_rebuild:
         cached = load_index_cache(cache_path)
-        if cached and is_cache_valid(cached, c_fp, e_fp if e_path else None):
+        if (
+            cached
+            and cached.metadata.target_version == int(target_version)
+            and is_cache_valid(cached, c_fp, e_fp if e_path else None)
+        ):
             if cached.metadata.is_complete_target and (e_path is None or not e_path.exists()):
                 cached.metadata.is_complete_target = False
             return TargetSourceIndex(cached)
@@ -524,7 +529,7 @@ def build_target_index(
 
     meta = TargetIndexMetadata(
         schema_version=1,
-        target_version=19,
+        target_version=int(target_version),
         community_root=str(c_path),
         community_fingerprint=c_fp,
         enterprise_root=str(e_path) if e_path else None,

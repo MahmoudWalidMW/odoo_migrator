@@ -40,6 +40,34 @@ def test_rewriters_never_import_starter_rules():
         assert not bad, f"{py_file} imports starter_rules directly: {bad}"
 
 
+def test_offline_core_never_imports_campaign_harness():
+    core_dirs = (
+        "domain",
+        "discovery",
+        "target_index",
+        "scanners",
+        "rules",
+        "fixers",
+        "validation",
+        "baseline",
+        "reporting",
+        "migration_knowledge",
+    )
+    core_files = [
+        SRC_ROOT / "analysis.py",
+        SRC_ROOT / "config.py",
+        SRC_ROOT / "doctor.py",
+        SRC_ROOT / "operations.py",
+    ]
+    for d in core_dirs:
+        core_files.extend((SRC_ROOT / d).rglob("*.py"))
+
+    for py_file in core_files:
+        mods = _imported_modules(py_file)
+        bad = [m for m in mods if m == "odoo_migrator.campaign" or m.startswith("odoo_migrator.campaign.")]
+        assert not bad, f"Offline core module {py_file} imports runtime campaign harness: {bad}"
+
+
 def test_core_never_imports_network_libraries():
     forbidden = ("requests", "httpx", "urllib.request", "openai")
     for py_file in SRC_ROOT.rglob("*.py"):

@@ -103,13 +103,13 @@ def test_missing_explicit_config_file_raises():
 
 
 def test_unsupported_migration_version_pair_rejected(tmp_path):
-    """Unsupported migration pairs like 16->18 or 15->19 must be rejected explicitly."""
+    """Unsupported migration pairs like 15->19 or 16->20 must be rejected explicitly."""
     from odoo_migrator.analysis import run_migration_scan
     from odoo_migrator.cli import create_parser
     from odoo_migrator.config import Config, MigrationConfig, ProjectConfig
     from odoo_migrator.operations import default_index_cache_path
 
-    for src, dst in ((16, 18), (15, 19)):
+    for src, dst in ((15, 19), (16, 20)):
         cfg = Config(
             project=ProjectConfig(addons_paths=[str(tmp_path)]),
             migration=MigrationConfig(from_version=src, to_version=dst),

@@ -243,7 +243,8 @@ def execute(command: str, options: dict[str, Any], progress: Callable[[dict], No
             raise ValueError("Cache path is inside a protected reference tree")
         index = build_target_index(community_root=community, enterprise_root=enterprise,
                                    cache_path=cache, force_rebuild=options.get("force", False),
-                                   is_complete_target=True)
+                                   is_complete_target=True,
+                                   target_version=cfg.migration.to_version)
         fingerprint, coverage = get_target_index_fingerprint(index.data)
         return {"exit_code": 0, "summary": {
             "Community modules indexed": sum(m.origin.value == "community" for m in index.modules.values()),

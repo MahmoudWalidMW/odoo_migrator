@@ -1,0 +1,91 @@
+"""Autonomous Migration Campaign Runner (Fresh Odoo Installation Harness).
+
+Strictly external to the offline static Migrator Core.
+"""
+
+from .classifier import (
+    ClassifiedFailure,
+    FailureClassificationCategory,
+    classify_runtime_failure,
+    scaffold_candidate_incident,
+)
+from .config import (
+    CampaignConfig,
+    CampaignEnvironmentConfig,
+    OdooVersionEnvironment,
+    load_campaign_env,
+    save_campaign_env,
+)
+from .db_manager import (
+    DisposableDbManager,
+    assert_disposable_db_name,
+    format_disposable_db_name,
+)
+from .governor import (
+    CampaignGovernor,
+    CampaignState,
+    CampaignStatus,
+    IterationRecord,
+    ModuleCampaignStatus,
+    TraceabilityLink,
+    derive_campaign_id,
+)
+from .interventions import ManualInterventionLedger, ManualInterventionRecord
+from .log_parser import (
+    RuntimeFailureEvent,
+    log_has_module_errors,
+    parse_odoo_install_log,
+)
+from .odoo_harness import OdooInstallAttemptResult, OdooRuntimeHarness
+from .reporting import build_campaign_final_report, write_campaign_reports
+from .roster import ModuleRoster, RosterModule, build_module_roster
+from .verifier import (
+    ImprovementVerificationResult,
+    run_fresh_working_copy_scan_and_safe_fix,
+    verify_migrator_improvement,
+)
+from .workspace import (
+    FatalSourceIntegrityError,
+    WorkspaceManager,
+    compute_directory_manifest,
+)
+
+__all__ = [
+    "CampaignConfig",
+    "CampaignEnvironmentConfig",
+    "CampaignGovernor",
+    "CampaignState",
+    "CampaignStatus",
+    "ClassifiedFailure",
+    "DisposableDbManager",
+    "FailureClassificationCategory",
+    "FatalSourceIntegrityError",
+    "ImprovementVerificationResult",
+    "IterationRecord",
+    "ManualInterventionLedger",
+    "ManualInterventionRecord",
+    "ModuleCampaignStatus",
+    "ModuleRoster",
+    "OdooInstallAttemptResult",
+    "OdooRuntimeHarness",
+    "OdooVersionEnvironment",
+    "RosterModule",
+    "RuntimeFailureEvent",
+    "TraceabilityLink",
+    "WorkspaceManager",
+    "assert_disposable_db_name",
+    "build_campaign_final_report",
+    "build_module_roster",
+    "classify_runtime_failure",
+    "compute_directory_manifest",
+    "derive_campaign_id",
+    "format_disposable_db_name",
+    "load_campaign_env",
+    "log_has_module_errors",
+    "parse_odoo_install_log",
+    "run_fresh_working_copy_scan_and_safe_fix",
+    "save_campaign_env",
+    "scaffold_candidate_incident",
+    "verify_migrator_improvement",
+    "write_campaign_reports",
+]

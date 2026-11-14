@@ -6,8 +6,24 @@ from odoo_migrator.rules.packs import KNOWN_PACKS, compose_packs, validate_pack_
 
 
 def test_known_packs_set():
-    expected = {"common", "16_to_17", "17_to_18", "18_to_19", "target_19"}
+    expected = {
+        "common",
+        "16_to_17",
+        "17_to_18",
+        "18_to_19",
+        "target_17",
+        "target_18",
+        "target_19",
+    }
     assert KNOWN_PACKS == expected
+
+
+def test_compose_packs_16_to_17():
+    assert compose_packs(16, 17) == ("common", "16_to_17", "target_17")
+
+
+def test_compose_packs_16_to_18():
+    assert compose_packs(16, 18) == ("common", "16_to_17", "17_to_18", "target_18")
 
 
 def test_compose_packs_16_to_19():
@@ -35,7 +51,7 @@ def test_compose_packs_unsupported_transitions():
         compose_packs(15, 19)
 
     with pytest.raises(ValueError, match="Unsupported transition"):
-        compose_packs(16, 18)
+        compose_packs(15, 18)
 
     with pytest.raises(ValueError, match="Unsupported transition"):
         compose_packs(20, 19)

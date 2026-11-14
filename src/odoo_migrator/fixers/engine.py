@@ -171,13 +171,15 @@ class FixEngine:
         rule_registry: RuleRegistry | None = None,
         target_index: Any = None,
         project_context: dict[str, Any] | None = None,
+        source_version: int = 16,
+        target_version: int = 19,
     ) -> None:
         self.fixers = fixer_registry or get_default_fixer_registry()
         self.rules = rule_registry or get_starter_rule_registry()
         self.target_index = target_index
         self.project_context = project_context or {}
-        self.source_version = 16
-        self.target_version = 19
+        self.source_version = int(source_version)
+        self.target_version = int(target_version)
 
     def propose(
         self,
@@ -195,6 +197,18 @@ class FixEngine:
                 file_path=finding.file_path,
                 status=FixStatus.SKIPPED_NOT_ALLOWLISTED,
                 reason=f"Unknown rule ID '{finding.rule_id}'.",
+                finding_id=finding.id,
+            ), None
+
+        if not rule.applies(self.source_version, self.target_version):
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_UNSAFE,
+                reason=(
+                    f"Rule '{rule.rule_id}' ({rule.from_min}..{rule.from_max} -> {rule.to_min}..{rule.to_max}) "
+                    f"is not applicable to migration {self.source_version} -> {self.target_version}."
+                ),
                 finding_id=finding.id,
             ), None
 
@@ -254,6 +268,8 @@ class FixEngine:
         fixer_ctx = {
             **self.project_context,
             "target_index": self.target_index,
+            "source_version": self.source_version,
+            "target_version": self.target_version,
         }
         plan_or_result = fixer_fn(finding, rule, original_content, fixer_ctx)
         if isinstance(plan_or_result, FixResult):

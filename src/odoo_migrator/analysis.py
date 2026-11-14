@@ -148,6 +148,7 @@ def resolve_configured_target_index(config: Config, cache_path: str | Path | Non
                 cache_path=cache_path,
                 force_rebuild=False,
                 is_complete_target=valid_e_path is not None,
+                target_version=config.migration.to_version,
             )
             _INDEX_MEM_CACHE[mem_key] = idx
             return idx
@@ -173,7 +174,7 @@ def run_migration_scan(
     - Deterministic findings and canonical fingerprints.
     """
     # 1. Discovery
-    from odoo_migrator.rules.packs import SUPPORTED_MIGRATION_PAIRS
+    from odoo_migrator.rules.packs import SUPPORTED_MIGRATION_PAIRS, get_migration_pair_coverage
 
     pair = (config.migration.from_version, config.migration.to_version)
     if pair not in SUPPORTED_MIGRATION_PAIRS:
@@ -181,6 +182,7 @@ def run_migration_scan(
         raise ValueError(
             f"Unsupported migration version pair {pair[0]}->{pair[1]}. Supported transitions: {supported}."
         )
+    pair_coverage = get_migration_pair_coverage(config.migration.from_version, config.migration.to_version)
     discovery = discover_addons(config.project.addons_paths)
 
     # 2. Strict duplicate module rejection
@@ -220,6 +222,17 @@ def run_migration_scan(
     orchestrator = ScannerOrchestrator()
     all_observations = []
     all_diagnostics = [diag.to_dict() for diag in discovery.diagnostics]
+
+    if pair_coverage == "partial":
+        all_diagnostics.append({
+            "level": "warning",
+            "code": "PARTIAL_MIGRATION_PAIR_COVERAGE",
+            "message": (
+                f"Migration transition {pair[0]}->{pair[1]} has partial static rule coverage "
+                f"({len(active_rules)} active rules). Target-specific version prefix, module merge, "
+                "and Odoo 19-only rules are reserved for 19 targets."
+            ),
+        })
 
     if target_coverage == "community_only":
         all_diagnostics.append({
