@@ -181,7 +181,17 @@ export function findingGroup(f: Data) {
   return "low_confidence"
 }
 
-export function Findings({ report, rules, heading = "Findings" }: { report: Data; rules: Data[]; heading?: string }) {
+export function Findings({
+  report,
+  rules,
+  heading = "Findings",
+  embedded = false,
+}: {
+  report: Data
+  rules: Data[]
+  heading?: string
+  embedded?: boolean
+}) {
   const appCtx = useContext(Context)
   const projectId = appCtx?.project?.id
   const [query, setQuery] = useState("")
@@ -309,54 +319,24 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
   const hasActiveFilters = Boolean(query || Object.values(filters).some(Boolean))
   const blockerCount = findings.filter((f) => f.impact === "blocker" && f.confidence === "confirmed").length
 
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-      {/* 1. Header & Summary Scope */}
-      <Panel
-        className="findings-panel"
-        title={heading}
-        badge={
-          <Tag type={blockerCount > 0 ? "red" : "cool-gray"} size="sm" style={{ margin: 0 }}>
-            {blockerCount} Confirmed Blockers
-          </Tag>
-        }
-        actions={
-          hasActiveFilters ? (
-            <Button
-              size="sm"
-              kind="ghost"
-              onClick={() => {
-                setQuery("")
-                setFilters({})
-                setPage(0)
-              }}
-            >
-              Reset active filters
-            </Button>
-          ) : undefined
-        }
-      >
-        <div className="findings-audit-summary">
-          <strong>{findings.length}</strong>
-          <span>findings detected</span>
-        </div>
+  const content = (
+    <>
         {/* Search & Multi-Attribute Filter Bar */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
           <TextField
-            label="Search findings"
+            label="Search findings (rule ID, file, or keyword)"
             value={query}
             onChange={(v) => {
               setQuery(v)
               setPage(0)
             }}
-            help="Filter by rule ID, title, file path, or error message keyword"
           />
 
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-              gap: "0.75rem",
+              gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+              gap: "0.5rem",
             }}
           >
             {[
@@ -393,7 +373,7 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
                 setPage(0)
               }}
               options={[
-                ["", "None (flat list)"],
+                ["", "None"],
                 ["module", "Module"],
                 ["finding", "Error / Finding"],
                 ["rule", "Rule ID"],
@@ -583,7 +563,41 @@ export function Findings({ report, rules, heading = "Findings" }: { report: Data
             </Button>
           </div>
         )}
-      </Panel>
+    </>
+  )
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+      {embedded ? (
+        <div className="findings-embedded">{content}</div>
+      ) : (
+        <Panel
+          className="findings-panel"
+          title={heading}
+          badge={
+            <Tag type={blockerCount > 0 ? "red" : "cool-gray"} size="sm" style={{ margin: 0 }}>
+              {blockerCount} Confirmed Blockers
+            </Tag>
+          }
+          actions={
+            hasActiveFilters ? (
+              <Button
+                size="sm"
+                kind="ghost"
+                onClick={() => {
+                  setQuery("")
+                  setFilters({})
+                  setPage(0)
+                }}
+              >
+                Reset active filters
+              </Button>
+            ) : undefined
+          }
+        >
+          {content}
+        </Panel>
+      )}
 
       {/* 2. Context-preserving investigation drawer */}
       {selected && (() => {

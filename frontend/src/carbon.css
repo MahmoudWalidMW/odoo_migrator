@@ -238,8 +238,7 @@ code, pre, .mono {
 .operation-card--doctor .operation-action-row {
   padding-top: 0;
 }
-.operation-card--scan .panel-body { display: flex !important; flex-direction: row !important; gap: 1rem !important; align-items: flex-end; padding: 0.75rem; }
-.operation-card--scan .panel-body > div:first-child { min-width: 0; flex: 1 1 auto !important; }
+.operation-card--scan .panel-body { padding: 0.75rem; }
 .operation-card--scan .scan-options-grid { display: block !important; width: 100%; }
 .operation-card--scan .operation-action-row { padding-top: 0; }
 .operation-card--scan .operation-action-row { align-items: flex-end !important; }
@@ -1161,6 +1160,84 @@ code, pre, .mono {
   align-items: center;
   gap: 0.5rem;
   flex-shrink: 0;
+}
+
+.workflow-page .app-page-header {
+  padding-bottom: 0.5rem;
+  margin-bottom: 0;
+}
+
+.operation-inline-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.operation-inline-row .scan-options-grid {
+  flex: 1 1 15rem;
+  max-width: 24rem;
+}
+
+.operation-results-picker {
+  min-width: 12.5rem;
+}
+
+.operation-results-picker .cds--label {
+  display: none;
+}
+
+.run-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.875rem;
+  font-size: 0.8125rem;
+  background: var(--cds-layer-01);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-left: 3px solid var(--cds-interactive-01);
+}
+
+.run-status-strip.is-success {
+  border-left-color: var(--cds-support-success, #24a148);
+}
+
+.run-status-strip.is-error {
+  border-left-color: var(--cds-support-error, #da1e28);
+}
+
+.run-status-strip span {
+  color: var(--cds-text-secondary);
+}
+
+.operation-unified-results {
+  margin-top: 0.25rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--cds-border-subtle-01);
+}
+
+.run-embedded-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.run-embedded-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.run-embedded-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 1.75rem;
+  padding-block: 0.25rem;
+  padding-inline: 0.625rem;
 }
 
 .project-modal .cds--modal-container { width: min(32rem, calc(100vw - 2rem)); max-width: 32rem; }

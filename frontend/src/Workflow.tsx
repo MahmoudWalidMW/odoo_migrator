@@ -4,7 +4,7 @@ import { Link } from "react-router-dom"
 import { ArrowLeft, ArrowRight, Clean, Renew } from "@carbon/icons-react"
 import { api } from "./api"
 import { useApp } from "./context"
-import { ActionBanner, PageHeader, Panel } from "./ui"
+import { PageHeader, Panel } from "./ui"
 import { Settings } from "./Settings"
 import { Operation } from "./Operations"
 import { Reports } from "./Reports"
@@ -77,7 +77,7 @@ export function Workflow() {
   const nextDisabled = step === 7 || operationRunning || !stageComplete
 
   return (
-    <div className="workflow-page" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+    <div className="workflow-page" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
       {/* Page Header */}
       <PageHeader
         title="Guided Migration Pipeline"
@@ -141,17 +141,6 @@ export function Workflow() {
           </Button>
         </div>
       </div>
-
-      {/* Stage Context Callout */}
-      <ActionBanner
-        kind={step === 4 ? "warning" : step === 6 ? "info" : "info"}
-        title={`Stage ${Math.min(step + 1, titles.length)}: ${step < 7 ? titles[step] : "Audit Complete"}`}
-        description={
-          step < 7
-            ? `${descriptions[step]} Follow the task below. Raw commands, event logs, and full JSON are available under Execution Details.`
-            : "All automated migration checks, fixes, and validation passes have been reviewed. Save reports and inspect remaining blockers."
-        }
-      />
 
       {/* 3. Stage Content Areas */}
       {step === 0 && <Settings embedded />}

@@ -168,28 +168,36 @@ export function Operation({
   )
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
       {/* Configuration & Trigger Card */}
       <Panel
         title={title || defaultTitles[command] || `${command} configuration`}
-        compact={command === "doctor" || command === "scan"}
+        compact
         className={`operation-card operation-card--${command}`}
         badge={
           <Tag type="cool-gray" size="sm" style={{ margin: 0 }}>
             {command}
           </Tag>
         }
+        actions={
+          relevant.length > 0 ? (
+            <div className="operation-results-picker">
+              <SelectField
+                label="Results"
+                value={id || ""}
+                onChange={setSelected}
+                options={relevant.map((r) => [
+                  r.id,
+                  new Date(r.created_at).toLocaleTimeString() + " · " + r.state,
+                ])}
+              />
+            </div>
+          ) : undefined
+        }
       >
         {command === "scan" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-            <div
-              className="scan-options-grid"
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(15rem, 22rem)",
-                gap: "0.75rem",
-              }}
-            >
+          <div className="operation-inline-row">
+            <div className="scan-options-grid">
               <SelectField
                 label="Fail-on threshold"
                 value={options.fail_on || "confirmed"}
@@ -201,6 +209,23 @@ export function Operation({
                 ]}
               />
             </div>
+            <Button
+              size="md"
+              kind="primary"
+              disabled={isRunning}
+              onClick={() => void launch()}
+            >
+              {isRunning ? <><span className="operation-spinner" aria-hidden="true" />Running</> : "Run scan"}
+            </Button>
+            {advanced && (
+              <Button
+                size="sm"
+                kind="ghost"
+                onClick={() => setOverridesOpen((v) => !v)}
+              >
+                {overridesOpen ? "Hide overrides" : "Temporary configuration overrides"}
+              </Button>
+            )}
           </div>
         )}
 
@@ -430,129 +455,118 @@ export function Operation({
           />
         )}
 
-        {advanced && (
-          <div>
-            <Button
-              size="sm"
-              kind="ghost"
-              onClick={() => setOverridesOpen((v) => !v)}
+        {/* Action Row (non-scan commands; scan button is inline above) */}
+        {command !== "scan" && (
+          <div className="operation-action-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.625rem" }}>
+            <div style={{ display: "flex", gap: "0.625rem", flexWrap: "wrap", alignItems: "center" }}>
+              <Button
+                size="md"
+                kind={command === "fix" && canApplyFixes ? "tertiary" : "primary"}
+                disabled={isRunning}
+                onClick={() => void launch()}
+              >
+                {isRunning ? <><span className="operation-spinner" aria-hidden="true" />Running</> : command === "fix" ? "Generate preview" : "Run " + command}
+              </Button>
+              {command === "fix" && (
+                <Button
+                  size="md"
+                  kind={canApplyFixes ? "primary" : "tertiary"}
+                  disabled={
+                    isRunning ||
+                    !detail?.options?.propose ||
+                    detail.state !== "completed" ||
+                    detail.applied ||
+                    !detail.result?.diffs?.length
+                  }
+                  onClick={() => setConfirm(true)}
+                >
+                  Apply safe fixes
+                </Button>
+              )}
+              {advanced && (
+                <Button
+                  size="sm"
+                  kind="ghost"
+                  onClick={() => setOverridesOpen((v) => !v)}
+                >
+                  {overridesOpen ? "Hide overrides" : "Temporary configuration overrides"}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {advanced && overridesOpen && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.75rem",
+              padding: "0.75rem",
+              backgroundColor: "var(--cds-layer-accent-01)",
+              border: "1px solid var(--cds-border-subtle-01)",
+            }}
+          >
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
+              These override values affect this operation only and will not be saved to TOML.
+            </span>
+            {path("config", "Configuration file (optional)")}
+            {command !== "index" &&
+              text("addons_paths", "Addons paths", "One path per line.", true)}
+            {command === "scan" && (
+              <div className="operation-advanced-grid">
+                {path("baseline", "Baseline comparison (optional)", "Compare this scan with a saved baseline.")}
+                {path("output_file", "JSON report copy (optional)")}
+              </div>
+            )}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                gap: "0.75rem",
+              }}
             >
-              Temporary configuration overrides
-            </Button>
-            {overridesOpen && (
+              {path("community_path", "Community source (optional)")}
+              {path("enterprise_path", "Enterprise source (optional)")}
+            </div>
+            {!["doctor", "index"].includes(command) && (
               <div
                 style={{
-                  display: "flex",
-                  flexDirection: "column",
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
                   gap: "0.75rem",
-                  padding: "0.75rem",
-                  backgroundColor: "var(--cds-layer-accent-01)",
-                  border: "1px solid var(--cds-border-subtle-01)",
-                  marginTop: "0.5rem",
                 }}
               >
-                <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
-                  These override values affect this operation only and will not be saved to TOML.
-                </span>
-                {path("config", "Configuration file (optional)")}
-                {command !== "index" &&
-                  text("addons_paths", "Addons paths", "One path per line.", true)}
-                {command === "scan" && (
-                  <div className="operation-advanced-grid">
-                    {path("baseline", "Baseline comparison (optional)", "Compare this scan with a saved baseline.")}
-                    {path("output_file", "JSON report copy (optional)")}
-                  </div>
-                )}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-                    gap: "0.75rem",
-                  }}
-                >
-                  {path("community_path", "Community source (optional)")}
-                  {path("enterprise_path", "Enterprise source (optional)")}
-                </div>
-                {!["doctor", "index"].includes(command) && (
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "1fr 1fr",
-                      gap: "0.75rem",
-                    }}
-                  >
-                    <TextField
-                      label="From version override"
-                      type="number"
-                      value={String(options.from_version || "")}
-                      onChange={(v) => set("from_version", v ? Number(v) : undefined)}
-                    />
-                    <TextField
-                      label="To version override"
-                      type="number"
-                      value={String(options.to_version || "")}
-                      onChange={(v) => set("to_version", v ? Number(v) : undefined)}
-                    />
-                  </div>
-                )}
+                <TextField
+                  label="From version override"
+                  type="number"
+                  value={String(options.from_version || "")}
+                  onChange={(v) => set("from_version", v ? Number(v) : undefined)}
+                />
+                <TextField
+                  label="To version override"
+                  type="number"
+                  value={String(options.to_version || "")}
+                  onChange={(v) => set("to_version", v ? Number(v) : undefined)}
+                />
               </div>
             )}
           </div>
         )}
 
-        {/* Action Row */}
-        <div className="operation-action-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem", flexWrap: "wrap", gap: "0.75rem" }}>
-          <div style={{ display: "flex", gap: "0.625rem", flexWrap: "wrap", alignItems: "center" }}>
-            <Button
-              size="md"
-              kind={command === "fix" && canApplyFixes ? "tertiary" : "primary"}
-              disabled={isRunning}
-              onClick={() => void launch()}
-            >
-              {isRunning ? <><span className="operation-spinner" aria-hidden="true" />Running</> : command === "fix" ? "Generate preview" : "Run " + command}
-            </Button>
-            {command === "fix" && (
-              <Button
-                size="md"
-                kind={canApplyFixes ? "primary" : "tertiary"}
-                disabled={
-                  isRunning ||
-                  !detail?.options?.propose ||
-                  detail.state !== "completed" ||
-                  detail.applied ||
-                  !detail.result?.diffs?.length
-                }
-                onClick={() => setConfirm(true)}
-              >
-                Apply safe fixes
-              </Button>
-            )}
+        {/* Unified Output / Result Viewer */}
+        {detail ? (
+          <div className="operation-unified-results">
+            <RunView run={detail} rules={rules} embedded />
           </div>
-
-          {relevant.length > 0 && (
-            <div style={{ minWidth: "12rem" }}>
-              <SelectField
-                label="Operation results"
-                value={id || ""}
-                onChange={setSelected}
-                options={relevant.map((r) => [
-                  r.id,
-                  new Date(r.created_at).toLocaleTimeString() + " · " + r.state,
-                ])}
-              />
-            </div>
-          )}
-        </div>
+        ) : ["scan", "fix"].includes(command) ? null : (
+          <div className="operation-unified-results">
+            <Empty compact title={`No ${command} operations yet`}>
+              Trigger an execution above to view results and diagnostics.
+            </Empty>
+          </div>
+        )}
       </Panel>
-
-      {/* Output / Result Viewer */}
-      {detail ? (
-        <RunView run={detail} rules={rules} />
-      ) : ["scan", "fix"].includes(command) ? null : (
-        <Empty compact={command === "scan"} title={`No ${command} operations yet`}>
-          Trigger an execution above to view results and diagnostics.
-        </Empty>
-      )}
 
       {/* Fix Confirmation Modal */}
       <Modal

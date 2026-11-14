@@ -11,7 +11,7 @@ function shellQuote(value: string) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
 }
 
-export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
+export function RunView({ run, rules, embedded = false }: { run: Run; rules: Data[]; embedded?: boolean }) {
   const result = run.result
   const [copied, setCopied] = useState(false)
 
@@ -57,7 +57,7 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
       {run.command === "fix" && run.state === "running" && run.progress && (
         <div className="fix-running-progress">
           <div className="fix-running-progress__heading">
@@ -74,61 +74,35 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
           />
         </div>
       )}
-      {/* 1. UNDERSTAND LAYER: High-Level Execution Outcome */}
-      {isThresholdBlocked ? (
-        <ActionBanner
-          kind="error"
-          title="Scan Completed with Confirmed Migration Blockers"
-          description={
-            <span>
-              The migration engine completed analysis successfully (exit code 2), but identified breaking changes that block Odoo runtime execution. Inspect findings below.
-            </span>
-          }
-        />
-      ) : isExecutionFailed ? (
+      {/* 1. UNDERSTAND LAYER: Compact Execution Outcome */}
+      {isExecutionFailed ? (
         <ActionBanner
           kind="error"
           title="Operation Execution Failed"
-          description={result?.error || `Command exited with non-zero status code ${run.exit_code}. Review technical logs in the Investigate section below.`}
+          description={result?.error || `Command exited with non-zero status code ${run.exit_code}. Review technical logs below.`}
         />
-      ) : isExecutionClean ? (
-        <ActionBanner
-          kind="success"
-          title={`${run.command.toUpperCase()} execution completed cleanly`}
-          description={
-            run.command === "validate"
-              ? "Static validation verified project syntax and manifest structure. (Note: Runtime migration compatibility requires resolving scan blockers)."
+      ) : !embedded && isThresholdBlocked ? (
+        <div className="run-status-strip is-error">
+          <strong>Scan completed with confirmed blockers</strong>
+          <span>Exit code 2 — breaking changes detected. Inspect findings below.</span>
+        </div>
+      ) : !embedded && isExecutionClean ? (
+        <div className="run-status-strip is-success">
+          <strong>{run.command.toUpperCase()} completed</strong>
+          <span>
+            {run.command === "validate"
+              ? "Static syntax & manifest checks passed (resolve scan blockers for runtime compatibility)."
               : run.command === "fix" && run.applied
-              ? "Safely applied reviewed mechanical codemods to project source files."
-              : `The ${run.command} process finished without errors.`
-          }
-        />
+              ? "Reviewed mechanical codemods applied."
+              : `Finished in ${seconds}s without errors.`}
+          </span>
+        </div>
       ) : null}
 
       {/* Main Execution Card */}
-      <Panel
-        title={`${run.command} results`}
-        subtitle={`${outcome.label} · ${seconds}s`}
-        className={result?.report ? "run-result-card--hidden" : undefined}
-        badge={<Status value={outcome.label} />}
-        actions={
-          <div style={{ display: "flex", gap: "0.5rem" }}>
-            <Button size="sm" kind="tertiary" onClick={copyCommand} renderIcon={Copy}>
-              {copied ? "Copied!" : "Copy CLI command"}
-            </Button>
-            {result && (
-              <a
-                href={`/api/v1/runs/${run.id}/download`}
-                download
-                className="cds--btn cds--btn--sm cds--btn--tertiary"
-                style={{ textDecoration: "none" }}
-              >
-                Download JSON
-              </a>
-            )}
-          </div>
-        }
-      >
+      {(() => {
+        const inner = (
+          <>
         {/* Run Metadata Strip */}
         <div
           style={{ display: "none" }}
@@ -317,12 +291,78 @@ export function RunView({ run, rules }: { run: Run; rules: Data[] }) {
             </AccordionItem>
           </Accordion>
         </div>
-      </Panel>
+          </>
+        )
+        if (result?.report) return null
+        if (embedded) {
+          return (
+            <div className="run-embedded-body">
+              <div className="run-embedded-meta">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <Status value={outcome.label} />
+                  <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
+                    {outcome.label} · {seconds}s
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.375rem" }}>
+                  <Button
+                    size="sm"
+                    kind="ghost"
+                    className="run-embedded-action-btn"
+                    onClick={copyCommand}
+                  >
+                    <Copy size={14} />
+                    <span>{copied ? "Copied!" : "Copy CLI"}</span>
+                  </Button>
+                  {result && (
+                    <a
+                      href={`/api/v1/runs/${run.id}/download`}
+                      download
+                      className="cds--btn cds--btn--sm cds--btn--ghost run-embedded-action-btn"
+                      style={{ textDecoration: "none" }}
+                    >
+                      <Download size={14} />
+                      <span>JSON</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+              {inner}
+            </div>
+          )
+        }
+        return (
+          <Panel
+            title={`${run.command} results`}
+            subtitle={`${outcome.label} · ${seconds}s`}
+            badge={<Status value={outcome.label} />}
+            actions={
+              <div style={{ display: "flex", gap: "0.5rem" }}>
+                <Button size="sm" kind="tertiary" onClick={copyCommand} renderIcon={Copy}>
+                  {copied ? "Copied!" : "Copy CLI command"}
+                </Button>
+                {result && (
+                  <a
+                    href={`/api/v1/runs/${run.id}/download`}
+                    download
+                    className="cds--btn cds--btn--sm cds--btn--tertiary"
+                    style={{ textDecoration: "none" }}
+                  >
+                    Download JSON
+                  </a>
+                )}
+              </div>
+            }
+          >
+            {inner}
+          </Panel>
+        )
+      })()}
 
       {/* Embedded Report Findings */}
       {result?.report && (
         <>
-          <Findings report={result.report} rules={rules} heading="scan results" />
+          <Findings report={result.report} rules={rules} heading="scan results" embedded={embedded} />
           {result.report.diagnostics?.length > 0 && (
             <Panel title="Report Diagnostics">
               <DataTable
