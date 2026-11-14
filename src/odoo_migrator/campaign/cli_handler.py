@@ -17,6 +17,12 @@ from .config import (
     load_campaign_env,
     save_campaign_env,
 )
+from .git_isolation import (
+    audit_campaign_branch,
+    derive_campaign_branch_name,
+    evaluate_ready_for_merge,
+    prepare_campaign_worktree,
+)
 from .governor import CampaignGovernor, CampaignStatus, derive_campaign_id
 from .reporting import write_campaign_reports
 
@@ -158,6 +164,32 @@ def register_campaign_subparser(subparsers: argparse._SubParsersAction) -> None:
     _add_version_args(st_p)
     st_p.add_argument("--campaigns-root", dest="campaigns_root", default=str(DEFAULT_CAMPAIGNS_ROOT))
 
+    # 9. prepare-worktree (one-campaign-one-branch isolated Git worktree)
+    wt_p = camp_sub.add_parser(
+        "prepare-worktree",
+        help="Create or reuse an isolated Git worktree on branch campaign/<from>-to-<to>/<campaign-id>.",
+    )
+    wt_p.add_argument("target_pos", nargs="?", default=None, help="Customer addons path")
+    wt_p.add_argument("--addons-path", dest="addons_path", default=None, help="Customer addons path")
+    _add_version_args(wt_p)
+    wt_p.add_argument("--campaign-id", dest="campaign_id", default=None)
+    wt_p.add_argument("--base-ref", dest="base_ref", default="main", help="Base Git ref to branch from (default: main)")
+    wt_p.add_argument("--repo-root", dest="repo_root", default=".")
+    wt_p.add_argument("--worktrees-root", dest="worktrees_root", default=None)
+
+    # 10. audit-branch (verify branch policy, diff cleanliness, and READY FOR MERGE gates)
+    ab_p = camp_sub.add_parser(
+        "audit-branch",
+        help="Audit campaign branch diff and evaluate READY FOR MERGE gates.",
+    )
+    ab_p.add_argument("target_pos", nargs="?", default=None, help="Customer addons path or campaign directory")
+    ab_p.add_argument("--addons-path", dest="addons_path", default=None, help="Customer addons path or campaign directory")
+    _add_version_args(ab_p)
+    ab_p.add_argument("--worktree", dest="worktree_dir", default=".", help="Path to campaign Git worktree")
+    ab_p.add_argument("--base-ref", dest="base_ref", default="main", help="Base Git ref (default: main)")
+    ab_p.add_argument("--tests-passed", dest="tests_passed", action="store_true", help="Confirm required test suite passed")
+    ab_p.add_argument("--campaigns-root", dest="campaigns_root", default=str(DEFAULT_CAMPAIGNS_ROOT))
+
 
 def _resolve_target_arg(args: argparse.Namespace) -> str:
     val = (
@@ -270,6 +302,25 @@ def handle_campaign(args: argparse.Namespace) -> int:
         from_ver = int(getattr(args, "from_version", 16))
         to_ver = int(getattr(args, "to_version", 19))
 
+        if cmd == "prepare-worktree":
+            addons_path = _resolve_target_arg(args)
+            get_migration_pair_coverage(from_ver, to_ver)
+            cid = getattr(args, "campaign_id", None) or derive_campaign_id(
+                addons_path,
+                from_version=from_ver,
+                to_version=to_ver,
+            )
+            wt_info = prepare_campaign_worktree(
+                repo_root=args.repo_root,
+                from_version=from_ver,
+                to_version=to_ver,
+                campaign_id=cid,
+                base_ref=args.base_ref,
+                worktrees_root=args.worktrees_root,
+            )
+            print(json.dumps(wt_info, indent=2))
+            return 0
+
         if cmd == "init":
             addons_path = _resolve_target_arg(args)
             get_migration_pair_coverage(from_ver, to_ver)
@@ -320,6 +371,12 @@ def handle_campaign(args: argparse.Namespace) -> int:
             last_iter = state.iterations[-1] if state.iterations else None
             payload = {
                 "campaign_id": state.config.campaign_id,
+                "branch_name": derive_campaign_branch_name(
+                    state.config.env.from_version,
+                    state.config.env.to_version,
+                    state.config.campaign_id,
+                ),
+                "campaign_dir": str(gov.campaign_dir),
                 "from_version": state.config.env.from_version,
                 "to_version": state.config.env.to_version,
                 "rule_coverage": get_migration_pair_coverage(
@@ -330,8 +387,11 @@ def handle_campaign(args: argparse.Namespace) -> int:
                 "stopping_reason": state.stopping_reason,
                 "iteration": last_iter.iteration if last_iter else state.current_iteration,
                 "verified_installed_modules": last_iter.verified_installed_modules if last_iter else [],
-                "failed_modules": last_iter.failed_modules if last_iter else {},
+                "failed_modules": last_iter.failed_modules if last_iter else [],
                 "next_recommended_action": state.next_recommended_action,
+                "campaign_state_json": str(gov.state_file),
+                "next_action_json": str(gov.next_action_file),
+                "latest_static_report_json": str(gov.campaign_dir / "latest_static_report.json"),
                 "campaign_report_json": str(json_report_path),
                 "campaign_summary_md": str(md_report_path),
             }
@@ -345,6 +405,12 @@ def handle_campaign(args: argparse.Namespace) -> int:
             json_report_path, md_report_path = write_campaign_reports(state)
             payload = {
                 "campaign_id": state.config.campaign_id,
+                "branch_name": derive_campaign_branch_name(
+                    state.config.env.from_version,
+                    state.config.env.to_version,
+                    state.config.campaign_id,
+                ),
+                "campaign_dir": str(gov.campaign_dir),
                 "from_version": state.config.env.from_version,
                 "to_version": state.config.env.to_version,
                 "rule_coverage": get_migration_pair_coverage(
@@ -356,6 +422,9 @@ def handle_campaign(args: argparse.Namespace) -> int:
                 "verified_installed_modules": iter_rec.verified_installed_modules,
                 "failed_modules": iter_rec.failed_modules,
                 "next_recommended_action": state.next_recommended_action,
+                "campaign_state_json": str(gov.state_file),
+                "next_action_json": str(gov.next_action_file),
+                "latest_static_report_json": str(gov.campaign_dir / "latest_static_report.json"),
                 "campaign_report_json": str(json_report_path),
                 "campaign_summary_md": str(md_report_path),
             }
@@ -386,11 +455,43 @@ def handle_campaign(args: argparse.Namespace) -> int:
             print(json.dumps(rec.to_dict(), indent=2))
             return 0
 
+        if cmd == "audit-branch":
+            state = gov.load_state()
+            expected_br = derive_campaign_branch_name(
+                state.config.env.from_version,
+                state.config.env.to_version,
+                state.config.campaign_id,
+            )
+            audit_res = audit_campaign_branch(
+                repo_or_worktree=args.worktree_dir,
+                expected_branch=expected_br,
+                base_ref=args.base_ref,
+                customer_addons_path=state.config.customer_addons_path,
+            )
+            merge_res = evaluate_ready_for_merge(
+                state=state,
+                branch_audit=audit_res,
+                tests_passed=bool(getattr(args, "tests_passed", False)),
+            )
+            payload = {
+                "campaign_id": state.config.campaign_id,
+                "branch_audit": audit_res,
+                "merge_evaluation": merge_res,
+            }
+            print(json.dumps(payload, indent=2))
+            return 0 if merge_res["ready_for_merge"] else 2
+
         if cmd == "status":
             state = gov.load_state()
             json_report_path, md_report_path = write_campaign_reports(state)
             payload = {
                 "campaign_id": state.config.campaign_id,
+                "branch_name": derive_campaign_branch_name(
+                    state.config.env.from_version,
+                    state.config.env.to_version,
+                    state.config.campaign_id,
+                ),
+                "campaign_dir": str(gov.campaign_dir),
                 "from_version": state.config.env.from_version,
                 "to_version": state.config.env.to_version,
                 "rule_coverage": get_migration_pair_coverage(
@@ -402,6 +503,9 @@ def handle_campaign(args: argparse.Namespace) -> int:
                 "current_iteration": state.current_iteration,
                 "module_statuses": state.module_statuses,
                 "next_recommended_action": state.next_recommended_action,
+                "campaign_state_json": str(gov.state_file),
+                "next_action_json": str(gov.next_action_file),
+                "latest_static_report_json": str(gov.campaign_dir / "latest_static_report.json"),
                 "campaign_report_json": str(json_report_path),
                 "campaign_summary_md": str(md_report_path),
             }

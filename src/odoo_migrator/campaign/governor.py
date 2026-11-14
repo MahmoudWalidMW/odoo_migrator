@@ -331,6 +331,7 @@ class CampaignGovernor:
 
         state.working_tree_sha256 = ws.compute_working_tree_digest()
         state.status = CampaignStatus.READY_FOR_INSTALL
+        state.stopping_reason = ""
         state.next_recommended_action = {
             "action": "run_install",
             "safe_fixes_applied": fix_res["accounting"]["patches_applied"],
@@ -594,6 +595,7 @@ class CampaignGovernor:
             )
             state.working_tree_sha256 = res.working_tree_sha256
             state.status = CampaignStatus.READY_FOR_INSTALL
+            state.stopping_reason = ""
             state.next_recommended_action = {
                 "action": "run_install" if res.fix_policy == "safe_auto" else "apply_manual_intervention_or_run",
                 "rule_id": rule_id,
@@ -628,6 +630,7 @@ class CampaignGovernor:
         )
         state.working_tree_sha256 = ws.compute_working_tree_digest()
         state.status = CampaignStatus.READY_FOR_INSTALL
+        state.stopping_reason = ""
         state.next_recommended_action = {
             "action": "run_install",
             "last_manual_intervention": rec.intervention_id,

@@ -21,6 +21,12 @@ from .db_manager import (
     assert_disposable_db_name,
     format_disposable_db_name,
 )
+from .git_isolation import (
+    audit_campaign_branch,
+    derive_campaign_branch_name,
+    evaluate_ready_for_merge,
+    prepare_campaign_worktree,
+)
 from .governor import (
     CampaignGovernor,
     CampaignState,
@@ -74,15 +80,19 @@ __all__ = [
     "TraceabilityLink",
     "WorkspaceManager",
     "assert_disposable_db_name",
+    "audit_campaign_branch",
     "build_campaign_final_report",
     "build_module_roster",
     "classify_runtime_failure",
     "compute_directory_manifest",
+    "derive_campaign_branch_name",
     "derive_campaign_id",
+    "evaluate_ready_for_merge",
     "format_disposable_db_name",
     "load_campaign_env",
     "log_has_module_errors",
     "parse_odoo_install_log",
+    "prepare_campaign_worktree",
     "run_fresh_working_copy_scan_and_safe_fix",
     "save_campaign_env",
     "scaffold_candidate_incident",

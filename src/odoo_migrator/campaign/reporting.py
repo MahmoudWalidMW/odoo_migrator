@@ -7,7 +7,8 @@ from typing import Any
 from odoo_migrator.fixers.atomic import atomic_write_text
 from odoo_migrator.rules.packs import get_migration_pair_coverage
 
-from .governor import CampaignState
+from .git_isolation import derive_campaign_branch_name
+from .governor import CampaignState, ModuleCampaignStatus
 from .interventions import ManualInterventionLedger
 from .workspace import WorkspaceManager
 
@@ -22,11 +23,19 @@ def build_campaign_final_report(state: CampaignState) -> dict[str, Any]:
     from_ver = state.config.env.from_version
     to_ver = state.config.env.to_version
     pair_coverage = get_migration_pair_coverage(from_ver, to_ver)
+    branch_name = derive_campaign_branch_name(from_ver, to_ver, state.config.campaign_id)
+    installed_count = sum(
+        1 for st in state.module_statuses.values() if st == ModuleCampaignStatus.VERIFIED_INSTALLED.value
+    )
+    total_count = len(state.module_statuses)
 
     return {
         "campaign_id": state.config.campaign_id,
+        "branch_name": branch_name,
         "status": str(state.status.value),
         "stopping_reason": state.stopping_reason,
+        "installed_modules_count": installed_count,
+        "total_modules_count": total_count,
         "migration": {
             "from_version": from_ver,
             "to_version": to_ver,
@@ -64,7 +73,9 @@ def write_campaign_reports(state: CampaignState) -> tuple[Path, Path]:
         f"# Migration Campaign Report — `{state.config.campaign_id}`",
         "",
         f"- **Campaign Status**: `{state.status.value}`",
+        f"- **Campaign Branch**: `{data['branch_name']}`",
         f"- **Migration Transition**: `Odoo {state.config.env.from_version} -> Odoo {state.config.env.to_version}` (`coverage={data['migration']['rule_coverage']}`)",
+        f"- **Installed Modules**: `{data['installed_modules_count']} / {data['total_modules_count']}`",
         f"- **Reason**: {state.stopping_reason or 'In progress'}",
         f"- **Original Customer Path**: `{state.config.customer_addons_path}`",
         f"- **Original Customer Tree Untouched**: `{data['customer_source_untouched']}` (`{state.customer_snapshot_sha256[:12]}`)",

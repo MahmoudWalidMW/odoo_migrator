@@ -348,6 +348,13 @@ def test_campaign_run_cli_16_to_17_18_19_end_to_end(
         assert payload["rule_coverage"] == expected_coverage
         assert payload["status"] == "completed_success"
         assert payload["verified_installed_modules"] == ["sample_sale"]
+        assert Path(payload["campaign_dir"]).is_dir()
+        assert Path(payload["campaign_state_json"]).is_file()
+        assert Path(payload["next_action_json"]).is_file()
+        assert Path(payload["latest_static_report_json"]).is_file()
+        assert Path(payload["campaign_report_json"]).is_file()
+        assert Path(payload["campaign_summary_md"]).is_file()
+        assert json.loads(Path(payload["next_action_json"]).read_text(encoding="utf-8")) == payload["next_recommended_action"]
 
         # Verify target Odoo executable & Python venv matched `--to <target_ver>`
         assert len(executed_cmds) == 1

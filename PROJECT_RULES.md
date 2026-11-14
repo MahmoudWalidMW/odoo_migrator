@@ -16,6 +16,7 @@
 - An agent must **inspect actual source files, tests, and APIs** before changing code; audit reports and chat history are context, not executable truth.
 - Respect existing APIs, compatibility, customer data, and working-tree state. Never overwrite uncommitted work to make a task easier.
 - All agents, regardless of vendor/model, follow the **same** project rules. `GEMINI.md`, `AGENTS.md`, or tool-specific instructions may point to this file but must not maintain a competing policy.
+- **Autonomous Migration Campaigns (One-Campaign-One-Branch):** Whenever the user requests a migration campaign on a customer addons folder (providing a project path and source/target Odoo versions), the agent MUST first read and execute `AGENT_CAMPAIGN.md`, using an isolated Git worktree on branch `campaign/<from>-to-<to>/<campaign-id>` without modifying `main` or pre-existing workspace files.
 
 ## 2. Non-negotiable architectural invariants
 
