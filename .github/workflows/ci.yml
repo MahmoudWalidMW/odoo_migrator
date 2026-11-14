@@ -14,8 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install package with dev dependencies
-        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+      - name: Install package with dev, web, and build dependencies
+        run: python -m pip install --upgrade pip setuptools wheel && pip install -e ".[dev,web,web-test]"
       - name: Run offline Python test suite
         run: PYTHONDONTWRITEBYTECODE=1 python -B -m pytest -p no:cacheprovider -q -m "not odoo_source"
 
