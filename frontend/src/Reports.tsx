@@ -5,6 +5,7 @@ import { useApp } from "./context"
 import { Empty, PageHeader, Panel, PathField, SelectField, StatTile } from "./ui"
 import { RunView } from "./RunView"
 import { Findings } from "./Findings"
+import { formatRunLabel, runIdentifier } from "./presentation"
 
 export function Reports() {
   const { project, runs, rules, error, refresh } = useApp()
@@ -42,7 +43,7 @@ export function Reports() {
     ["", "Select a report"],
     ...reports.map(
       (r) =>
-        [r.id, new Date(r.created_at).toLocaleString() + " · " + r.command] as [string, string],
+        [r.id, formatRunLabel(r, project.name, r.command, runs)] as [string, string],
     ),
   ]
 
@@ -283,7 +284,7 @@ export function Reports() {
       <Modal
         open={detailModalOpen && Boolean(detail)}
         onRequestClose={() => setDetailModalOpen(false)}
-        modalHeading="Report details"
+        modalHeading={detail ? `Report details — ${runIdentifier(detail, project.name, runs)}` : "Report details"}
         passiveModal
         size="lg"
       >

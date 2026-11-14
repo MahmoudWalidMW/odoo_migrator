@@ -32,7 +32,7 @@ import { Settings } from "./Settings"
 import { Reports } from "./Reports"
 import { Workflow } from "./Workflow"
 import { RunView } from "./RunView"
-import { runOutcome } from "./presentation"
+import { runIdentifier, runOutcome } from "./presentation"
 import { Analytics, CheckmarkOutline, Code, Document, Flow, Moon, SettingsAdjust, Sun, Terminal } from "@carbon/icons-react"
 
 type NavEntry = [string, string, ReactNode]
@@ -793,7 +793,7 @@ function Dashboard() {
       <Modal
         open={Boolean(modalRun)}
         onRequestClose={() => setModalRun(undefined)}
-        modalHeading={modalRun ? `${modalRun.command} execution details` : "Execution details"}
+        modalHeading={modalRun ? `${runIdentifier(modalRun, project.name, runs)} · ${modalRun.command} execution details` : "Execution details"}
         passiveModal
         size="lg"
       >
@@ -810,7 +810,7 @@ function RunList({
   runs: Run[]
   onSelect?: (r: Run) => void
 }) {
-  const { refresh, error } = useApp()
+  const { project, runs: allRuns, refresh, error } = useApp()
 
   return (
     <TableContainer style={{ padding: 0 }}>
@@ -828,9 +828,14 @@ function RunList({
           {runs.map((r) => (
             <TableRow key={r.id}>
               <TableCell style={{ verticalAlign: "middle" }}>
-                <span style={{ fontSize: "0.8125rem", fontWeight: 600, fontFamily: "var(--app-font-mono)", color: "var(--cds-text-primary)" }}>
-                  {r.command}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "0.8125rem", fontWeight: 600, fontFamily: "var(--app-font-mono)", color: "var(--cds-text-primary)" }}>
+                    {r.command}
+                  </span>
+                  <Tag type="cool-gray" size="sm" style={{ margin: 0, fontFamily: "var(--app-font-mono)" }}>
+                    {runIdentifier(r, project.name, allRuns)}
+                  </Tag>
+                </div>
               </TableCell>
               <TableCell style={{ verticalAlign: "middle", fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>
                 {new Date(r.created_at).toLocaleString()}
@@ -938,7 +943,7 @@ function Runs() {
           setModalOpen(false)
           setSelected("")
         }}
-        modalHeading={detail ? `${detail.command} execution details` : "Execution details"}
+        modalHeading={detail ? `${runIdentifier(detail, project.name, runs)} · ${detail.command} execution details` : "Execution details"}
         passiveModal
         size="lg"
       >

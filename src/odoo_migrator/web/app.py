@@ -483,10 +483,27 @@ def create_app(data_dir=None, port=8765):
         parsed.pop("baseline_command", None)
         return parsed, shlex.join(["odoo-migrator", *args])
 
+    def next_run_number(pid: str) -> int:
+        project_runs = [r for r in store.list("runs") if r["project_id"] == pid]
+        max_num = max((int(r["run_number"]) for r in project_runs if isinstance(r.get("run_number"), int)), default=0)
+        return max(max_num, len(project_runs)) + 1
+
+    def enrich_project_runs(p: dict, project_runs: list[dict]) -> list[dict]:
+        chronological = list(reversed(project_runs))
+        enriched = []
+        for idx, r in enumerate(chronological, start=1):
+            item = dict(r)
+            item.setdefault("project_name", p["name"])
+            item.setdefault("run_number", idx)
+            enriched.append(item)
+        enriched.reverse()
+        return enriched
+
     @app.get("/api/v1/projects/{pid}/runs")
     def runs(pid: str):
-        project(pid)
-        return [r for r in store.list("runs") if r["project_id"] == pid]
+        p = project(pid)
+        project_runs = [r for r in store.list("runs") if r["project_id"] == pid]
+        return enrich_project_runs(p, project_runs)
 
     @app.post("/api/v1/projects/{pid}/runs", status_code=202)
     def start_run(pid: str, body: RunInput):
@@ -525,7 +542,8 @@ def create_app(data_dir=None, port=8765):
                 raise ValueError("Operation does not match this workflow step")
         with queue.lock:
             run = store.put("runs", {
-                "project_id": pid, "command": body.command, "options": options,
+                "project_id": pid, "project_name": p["name"], "run_number": next_run_number(pid),
+                "command": body.command, "options": options,
                 "preview_id": body.preview_id, "cwd": p["root"], "command_text": command_text,
                 "state": "queued", "events": [{"at": now(), "message": "Queued"}],
             })
@@ -542,7 +560,17 @@ def create_app(data_dir=None, port=8765):
 
     @app.get("/api/v1/runs/{rid}")
     def run_detail(rid: str):
-        run = store.get("runs", rid)
+        run = dict(store.get("runs", rid))
+        if "project_name" not in run or "run_number" not in run:
+            try:
+                p = project(run["project_id"])
+                project_runs = [r for r in store.list("runs") if r["project_id"] == run["project_id"]]
+                for item in enrich_project_runs(p, project_runs):
+                    if item["id"] == rid:
+                        run = item
+                        break
+            except KeyError:
+                pass
         result = store.result(rid) if store.artifact(rid).exists() else None
         return {**run, "result": result}
 
@@ -572,9 +600,13 @@ def create_app(data_dir=None, port=8765):
         for key in ("migration", "config_fingerprint", "rule_set_fingerprint", "target_index_fingerprint"):
             if key not in raw:
                 report[key] = None
-        run = store.put("runs", {"project_id": pid, "command": "report", "options": {"input_file": str(path)},
-                                 "cwd": p["root"], "command_text": shlex.join(["odoo-migrator", "report", "--input", str(path)]),
-                                 "state": "completed", "exit_code": 0, "events": [], "finished_at": now()})
+        with queue.lock:
+            run = store.put("runs", {
+                "project_id": pid, "project_name": p["name"], "run_number": next_run_number(pid),
+                "command": "report", "options": {"input_file": str(path)},
+                "cwd": p["root"], "command_text": shlex.join(["odoo-migrator", "report", "--input", str(path)]),
+                "state": "completed", "exit_code": 0, "events": [], "finished_at": now(),
+            })
         store.save_result(run["id"], {"exit_code": 0, "report": report})
         return run
 

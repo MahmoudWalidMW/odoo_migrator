@@ -2,6 +2,10 @@ include README.md
 include pyproject.toml
 recursive-include src/odoo_migrator *.py
 recursive-include tests *.py *.toml *.txt *.xml *.js *.json
+prune devtools
+prune .odoo-migrator
+prune tests/unit/campaign
+exclude AGENT_CAMPAIGN.md
 global-exclude *.py[cod]
 global-exclude __pycache__
 global-exclude .git*

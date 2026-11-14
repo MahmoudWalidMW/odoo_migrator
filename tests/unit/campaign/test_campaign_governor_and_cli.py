@@ -5,14 +5,14 @@ from pathlib import Path
 import subprocess
 import pytest
 
-from odoo_migrator.campaign.config import CampaignEnvironmentConfig, save_campaign_env
-from odoo_migrator.campaign.governor import (
+from devtools.campaign.config import CampaignEnvironmentConfig, save_campaign_env
+from devtools.campaign.governor import (
     CampaignGovernor,
     CampaignStatus,
     ModuleCampaignStatus,
 )
-from odoo_migrator.campaign.reporting import write_campaign_reports
-from odoo_migrator.cli import main
+from devtools.campaign.reporting import write_campaign_reports
+from devtools.campaign.cli import main
 
 
 def _create_project_and_env(tmp_path: Path) -> tuple[Path, CampaignEnvironmentConfig, Path]:

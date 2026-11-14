@@ -19,3 +19,32 @@ export function runOutcome(run?: Pick<Run, "state" | "exit_code" | "command">): 
 export function toneTag(tone: RunOutcome["tone"]) {
   return tone === "danger" ? "red" : tone === "warning" ? "warm-gray" : tone === "success" ? "green" : "cool-gray"
 }
+
+export function runIdentifier(
+  run: Pick<Run, "id" | "project_name" | "run_number">,
+  projectName?: string,
+  allRuns?: Pick<Run, "id">[],
+): string {
+  const name = run.project_name || projectName || "project"
+  let num: string
+  if (run.run_number !== undefined) {
+    num = `#${run.run_number}`
+  } else if (allRuns && allRuns.length > 0) {
+    const idx = allRuns.findIndex((x) => x.id === run.id)
+    num = idx >= 0 ? `#${allRuns.length - idx}` : `#${run.id.slice(0, 6)}`
+  } else {
+    num = `#${run.id.slice(0, 6)}`
+  }
+  return `${name} ${num}`
+}
+
+export function formatRunLabel(
+  run: Pick<Run, "id" | "project_name" | "run_number" | "created_at" | "command" | "state">,
+  projectName?: string,
+  suffix?: string,
+  allRuns?: Pick<Run, "id">[],
+): string {
+  const idPart = runIdentifier(run, projectName, allRuns)
+  const datePart = new Date(run.created_at).toLocaleString()
+  return suffix ? `${idPart} · ${datePart} · ${suffix}` : `${idPart} · ${datePart}`
+}

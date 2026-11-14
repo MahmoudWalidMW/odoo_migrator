@@ -9,6 +9,7 @@ import { api, lines, type Data, type Run } from "./api"
 import { useApp } from "./context"
 import { Empty, Panel, PathField, SelectField, TextField } from "./ui"
 import { RunView } from "./RunView"
+import { formatRunLabel } from "./presentation"
 
 export function Toggle({
   label,
@@ -188,7 +189,7 @@ export function Operation({
                 onChange={setSelected}
                 options={relevant.map((r) => [
                   r.id,
-                  new Date(r.created_at).toLocaleTimeString() + " · " + r.state,
+                  formatRunLabel(r, project.name, r.state, runs),
                 ])}
               />
             </div>

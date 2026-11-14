@@ -3,10 +3,10 @@
 from pathlib import Path
 import pytest
 
-from odoo_migrator.campaign.config import CampaignConfig, CampaignEnvironmentConfig
-from odoo_migrator.campaign.interventions import ManualInterventionLedger
-from odoo_migrator.campaign.verifier import verify_migrator_improvement
-from odoo_migrator.campaign.workspace import WorkspaceManager
+from devtools.campaign.config import CampaignConfig, CampaignEnvironmentConfig
+from devtools.campaign.interventions import ManualInterventionLedger
+from devtools.campaign.verifier import verify_migrator_improvement
+from devtools.campaign.workspace import WorkspaceManager
 from odoo_migrator.domain.enums import Confidence, FixPolicy, FixRisk, Impact, Scope
 from odoo_migrator.domain.finding import Finding
 from odoo_migrator.domain.report import MigrationReport

@@ -7,13 +7,13 @@ from unittest.mock import patch
 import pytest
 
 from odoo_migrator.analysis import run_migration_scan
-from odoo_migrator.campaign.config import (
+from devtools.campaign.config import (
     CampaignEnvironmentConfig,
     load_campaign_env,
     save_campaign_env,
 )
-from odoo_migrator.campaign.odoo_harness import build_odoo_install_command
-from odoo_migrator.cli import main
+from devtools.campaign.odoo_harness import build_odoo_install_command
+from devtools.campaign.cli import main
 from odoo_migrator.config import Config, MigrationConfig, ProjectConfig
 from odoo_migrator.fixers.engine import FixEngine
 from odoo_migrator.fixers.models import FixStatus
@@ -316,13 +316,13 @@ def test_campaign_run_cli_16_to_17_18_19_end_to_end(
             return 0, False
 
         with (
-            patch("odoo_migrator.campaign.db_manager.DisposableDbManager.create_disposable_db"),
-            patch("odoo_migrator.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
+            patch("devtools.campaign.db_manager.DisposableDbManager.create_disposable_db"),
+            patch("devtools.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
             patch(
-                "odoo_migrator.campaign.db_manager.DisposableDbManager.query_module_states",
+                "devtools.campaign.db_manager.DisposableDbManager.query_module_states",
                 return_value={"sample_sale": "installed"},
             ),
-            patch("odoo_migrator.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
+            patch("devtools.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
         ):
             rc = main(
                 [

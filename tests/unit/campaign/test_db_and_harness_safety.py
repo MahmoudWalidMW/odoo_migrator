@@ -4,13 +4,13 @@ from pathlib import Path
 import subprocess
 import pytest
 
-from odoo_migrator.campaign.config import CampaignConfig, CampaignEnvironmentConfig
-from odoo_migrator.campaign.db_manager import (
+from devtools.campaign.config import CampaignConfig, CampaignEnvironmentConfig
+from devtools.campaign.db_manager import (
     DisposableDbManager,
     assert_disposable_db_name,
     format_disposable_db_name,
 )
-from odoo_migrator.campaign.odoo_harness import (
+from devtools.campaign.odoo_harness import (
     OdooRuntimeHarness,
     build_odoo_install_command,
 )

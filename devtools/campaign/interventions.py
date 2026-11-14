@@ -247,4 +247,9 @@ class ManualInterventionLedger:
         p = Path(file_path)
         if p.is_absolute():
             return p.resolve().relative_to(self.workspace.working_dir.resolve()).as_posix()
+        direct = self.workspace.working_dir / p
+        if not direct.is_file():
+            matches = [cand for cand in self.workspace.working_dir.glob(f"*/{p.as_posix()}") if cand.is_file()]
+            if len(matches) == 1:
+                return matches[0].relative_to(self.workspace.working_dir).as_posix()
         return p.as_posix()

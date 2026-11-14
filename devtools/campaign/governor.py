@@ -11,6 +11,7 @@ from typing import Any, Callable
 from odoo_migrator.domain.report import MigrationReport
 from odoo_migrator.fixers.atomic import atomic_write_text
 from odoo_migrator.reporting.json_report import read_json_report
+from odoo_migrator.rules.starter_rules import get_starter_rule_registry
 
 from .classifier import (
     ClassifiedFailure,
@@ -74,6 +75,10 @@ class TraceabilityLink:
     fix_policy: str
     verified_on_fresh_copy: bool
     verified_at: str
+    change_kind: str = "new_rule"
+    regression_tests: list[str] = field(default_factory=list)
+    version_applicability: str = ""
+    installation_outcome: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -84,6 +89,10 @@ class TraceabilityLink:
             "fix_policy": self.fix_policy,
             "verified_on_fresh_copy": self.verified_on_fresh_copy,
             "verified_at": self.verified_at,
+            "change_kind": self.change_kind,
+            "regression_tests": list(self.regression_tests),
+            "version_applicability": self.version_applicability,
+            "installation_outcome": self.installation_outcome,
         }
 
     @classmethod
@@ -96,6 +105,10 @@ class TraceabilityLink:
             fix_policy=str(data["fix_policy"]),
             verified_on_fresh_copy=bool(data["verified_on_fresh_copy"]),
             verified_at=str(data["verified_at"]),
+            change_kind=str(data.get("change_kind", "new_rule")),
+            regression_tests=list(data.get("regression_tests", [])),
+            version_applicability=str(data.get("version_applicability", "")),
+            installation_outcome=str(data.get("installation_outcome", "")),
         )
 
 
@@ -192,6 +205,9 @@ class CampaignState:
     iterations: list[IterationRecord] = field(default_factory=list)
     traceability_links: list[TraceabilityLink] = field(default_factory=list)
     regression_suite_result: dict[str, Any] = field(default_factory=dict)
+    git_metadata: dict[str, Any] = field(default_factory=dict)
+    created_at: str = ""
+    updated_at: str = ""
     stopping_reason: str = ""
     next_recommended_action: dict[str, Any] = field(default_factory=dict)
 
@@ -208,6 +224,9 @@ class CampaignState:
             "iterations": [it.to_dict() for it in self.iterations],
             "traceability_links": [t.to_dict() for t in self.traceability_links],
             "regression_suite_result": dict(self.regression_suite_result),
+            "git_metadata": dict(self.git_metadata),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
             "stopping_reason": self.stopping_reason,
             "next_recommended_action": dict(self.next_recommended_action),
         }
@@ -231,6 +250,9 @@ class CampaignState:
             iterations=[IterationRecord.from_dict(x) for x in data.get("iterations", [])],
             traceability_links=[TraceabilityLink.from_dict(x) for x in data.get("traceability_links", [])],
             regression_suite_result=dict(data.get("regression_suite_result", {})),
+            git_metadata=dict(data.get("git_metadata", {})),
+            created_at=str(data.get("created_at", "")),
+            updated_at=str(data.get("updated_at", "")),
             stopping_reason=str(data.get("stopping_reason", "")),
             next_recommended_action=dict(data.get("next_recommended_action", {})),
         )
@@ -311,6 +333,7 @@ class CampaignGovernor:
             stop_reason = f"Dependency cycle detected: {roster.dependency_cycles}"
             next_act = {"action": "stop", "reason": stop_reason}
 
+        now_iso = datetime.now(timezone.utc).isoformat()
         state = CampaignState(
             config=cfg,
             status=status,
@@ -320,6 +343,8 @@ class CampaignGovernor:
             roster=roster.to_dict(),
             module_statuses=mod_statuses,
             module_test_statuses=mod_test_statuses,
+            created_at=now_iso,
+            updated_at=now_iso,
             stopping_reason=stop_reason,
             next_recommended_action=next_act,
         )
@@ -348,6 +373,10 @@ class CampaignGovernor:
 
     def save_state(self, state: CampaignState) -> None:
         self.campaign_dir.mkdir(parents=True, exist_ok=True)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        if not state.created_at:
+            state.created_at = now_iso
+        state.updated_at = now_iso
         atomic_write_text(self.state_file, json.dumps(state.to_dict(), indent=2, sort_keys=True) + "\n")
         atomic_write_text(
             self.next_action_file,
@@ -575,6 +604,25 @@ class CampaignGovernor:
         state.iterations.append(iter_rec)
         ws.verify_customer_integrity()
 
+        # Update installation_outcome on traceability_links only when verified by actual subsequent execution
+        for link in state.traceability_links:
+            target_mod = link.module or (all_target_modules[0] if len(all_target_modules) == 1 else "")
+            if link.failure_signature and link.failure_signature in iter_sigs:
+                link.installation_outcome = f"recurring_failure_iter_{next_iter}"
+            elif target_mod and target_mod in verified_set:
+                tst = mod_test_statuses.get(target_mod, "")
+                if tst in {
+                    ModuleTestValidationStatus.MODULE_TESTS_PASSED.value,
+                    ModuleTestValidationStatus.NO_TESTS_FOUND.value,
+                }:
+                    link.installation_outcome = f"verified_installed_and_tests_passed_iter_{next_iter}"
+                elif tst == ModuleTestValidationStatus.MODULE_TESTS_FAILED.value:
+                    link.installation_outcome = f"installed_but_module_tests_failed_iter_{next_iter}"
+                else:
+                    link.installation_outcome = f"installed_tests_not_run_iter_{next_iter}"
+            elif target_mod and target_mod in failed_set:
+                link.installation_outcome = f"failed_install_iter_{next_iter}"
+
         self._evaluate_stopping_or_next_action(
             state=state,
             iter_rec=iter_rec,
@@ -706,6 +754,8 @@ class CampaignGovernor:
         incident_id: str,
         failure_signature: str = "",
         module: str = "",
+        change_kind: str = "new_rule",
+        regression_tests: list[str] | None = None,
     ) -> ImprovementVerificationResult:
         state = self.load_state()
         ws = WorkspaceManager(state.config)
@@ -713,6 +763,14 @@ class CampaignGovernor:
 
         res = verify_migrator_improvement(ws, ledger, rule_id=rule_id, incident_id=incident_id)
         if res.passed:
+            rule_def = get_starter_rule_registry().get(rule_id)
+            ver_app = (
+                f"{rule_def.from_min}..{rule_def.from_max} -> {rule_def.to_min}..{rule_def.to_max} "
+                f"(packs: {', '.join(rule_def.packs)})"
+                if rule_def is not None
+                else f"{state.config.env.from_version}->{state.config.env.to_version}"
+            )
+            norm_kind = "modified_rule" if change_kind == "modified_rule" else "new_rule"
             state.traceability_links.append(
                 TraceabilityLink(
                     failure_signature=failure_signature,
@@ -722,6 +780,10 @@ class CampaignGovernor:
                     fix_policy=res.fix_policy,
                     verified_on_fresh_copy=True,
                     verified_at=datetime.now(timezone.utc).isoformat(),
+                    change_kind=norm_kind,
+                    regression_tests=list(regression_tests or []),
+                    version_applicability=ver_app,
+                    installation_outcome="pending_next_install_iteration",
                 )
             )
             state.working_tree_sha256 = res.working_tree_sha256
@@ -790,6 +852,38 @@ class CampaignGovernor:
         state.regression_suite_result = rec
         self.save_state(state)
         return rec
+
+    def record_git_metadata(
+        self,
+        branch_name: str = "",
+        head_commit: str = "",
+        base_ref: str = "main",
+        pr_url: str = "",
+        ci_status: str = "",
+        branch_audit: dict[str, Any] | None = None,
+        merge_evaluation: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Persist Git branch, commit, PR, CI, and merge-readiness evaluation into `campaign_state.json`."""
+        state = self.load_state()
+        meta = dict(state.git_metadata)
+        if branch_name:
+            meta["branch_name"] = branch_name
+        if head_commit:
+            meta["head_commit"] = head_commit
+        if base_ref:
+            meta["base_ref"] = base_ref
+        if pr_url:
+            meta["pr_url"] = pr_url
+        if ci_status:
+            meta["ci_status"] = ci_status
+        if branch_audit is not None:
+            meta["branch_audit"] = branch_audit
+        if merge_evaluation is not None:
+            meta["merge_evaluation"] = merge_evaluation
+        meta["updated_at"] = datetime.now(timezone.utc).isoformat()
+        state.git_metadata = meta
+        self.save_state(state)
+        return meta
 
     def run_campaign(self, keep_db: bool = False) -> CampaignState:
         """Execute the autonomous campaign loop until completion, stopping condition, or agent escalation."""

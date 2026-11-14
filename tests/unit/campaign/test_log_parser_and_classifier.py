@@ -2,12 +2,12 @@
 
 from pathlib import Path
 
-from odoo_migrator.campaign.classifier import (
+from devtools.campaign.classifier import (
     FailureClassificationCategory,
     classify_runtime_failure,
     scaffold_candidate_incident,
 )
-from odoo_migrator.campaign.log_parser import parse_odoo_install_log
+from devtools.campaign.log_parser import parse_odoo_install_log
 from odoo_migrator.domain.enums import Confidence, FixPolicy, FixRisk, Impact, Scope
 from odoo_migrator.domain.finding import Finding
 from odoo_migrator.domain.report import MigrationReport

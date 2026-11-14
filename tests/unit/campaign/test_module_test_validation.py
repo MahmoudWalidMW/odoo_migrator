@@ -7,29 +7,29 @@ from unittest.mock import patch
 
 import pytest
 
-from odoo_migrator.campaign.config import (
+from devtools.campaign.config import (
     CampaignConfig,
     CampaignEnvironmentConfig,
     save_campaign_env,
 )
-from odoo_migrator.campaign.git_isolation import (
+from devtools.campaign.git_isolation import (
     audit_campaign_branch,
     evaluate_ready_for_merge,
     prepare_campaign_worktree,
 )
-from odoo_migrator.campaign.governor import (
+from devtools.campaign.governor import (
     CampaignGovernor,
     CampaignStatus,
     ModuleCampaignStatus,
 )
-from odoo_migrator.campaign.interventions import ManualInterventionLedger
-from odoo_migrator.campaign.odoo_harness import (
+from devtools.campaign.interventions import ManualInterventionLedger
+from devtools.campaign.odoo_harness import (
     ModuleTestValidationStatus,
     build_odoo_install_command,
     build_odoo_test_command,
 )
-from odoo_migrator.campaign.workspace import WorkspaceManager
-from odoo_migrator.cli import main
+from devtools.campaign.workspace import WorkspaceManager
+from devtools.campaign.cli import main
 from odoo_migrator.domain.enums import (
     Confidence,
     FixPolicy,
@@ -182,13 +182,13 @@ def test_1_successful_installation_and_passing_at_and_post_install_tests(
         return 0, False
 
     with (
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.create_disposable_db", autospec=True, side_effect=fake_create_db),
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.drop_disposable_db", autospec=True, side_effect=fake_drop_db),
+        patch("devtools.campaign.db_manager.DisposableDbManager.create_disposable_db", autospec=True, side_effect=fake_create_db),
+        patch("devtools.campaign.db_manager.DisposableDbManager.drop_disposable_db", autospec=True, side_effect=fake_drop_db),
         patch(
-            "odoo_migrator.campaign.db_manager.DisposableDbManager.query_module_states",
+            "devtools.campaign.db_manager.DisposableDbManager.query_module_states",
             return_value={"alpha_crm": "installed"},
         ),
-        patch("odoo_migrator.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
+        patch("devtools.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
     ):
         rc = main(
             [
@@ -270,13 +270,13 @@ def test_2_failing_at_install_and_post_install_tests_trigger_classification_loop
         return 1, False
 
     with (
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.create_disposable_db"),
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
+        patch("devtools.campaign.db_manager.DisposableDbManager.create_disposable_db"),
+        patch("devtools.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
         patch(
-            "odoo_migrator.campaign.db_manager.DisposableDbManager.query_module_states",
+            "devtools.campaign.db_manager.DisposableDbManager.query_module_states",
             return_value={"alpha_crm": "installed"},
         ),
-        patch("odoo_migrator.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
+        patch("devtools.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
     ):
         rc = main(
             [
@@ -330,13 +330,13 @@ def test_3_no_tests_discovered_reported_as_no_tests_found(
         return 0, False
 
     with (
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.create_disposable_db"),
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
+        patch("devtools.campaign.db_manager.DisposableDbManager.create_disposable_db"),
+        patch("devtools.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
         patch(
-            "odoo_migrator.campaign.db_manager.DisposableDbManager.query_module_states",
+            "devtools.campaign.db_manager.DisposableDbManager.query_module_states",
             return_value={"alpha_crm": "installed"},
         ),
-        patch("odoo_migrator.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
+        patch("devtools.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
     ):
         rc = main(
             [
@@ -384,13 +384,13 @@ def test_4_test_runner_failure_or_zero_tests_run_when_has_tests_marks_tests_not_
         return 0, False
 
     with (
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.create_disposable_db"),
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
+        patch("devtools.campaign.db_manager.DisposableDbManager.create_disposable_db"),
+        patch("devtools.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
         patch(
-            "odoo_migrator.campaign.db_manager.DisposableDbManager.query_module_states",
+            "devtools.campaign.db_manager.DisposableDbManager.query_module_states",
             return_value={"alpha_crm": "installed"},
         ),
-        patch("odoo_migrator.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
+        patch("devtools.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
     ):
         rc = main(
             [
@@ -620,13 +620,13 @@ def test_7_resume_campaign_after_module_test_failure_to_ready_for_merge(
         return 0, False
 
     with (
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.create_disposable_db"),
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
+        patch("devtools.campaign.db_manager.DisposableDbManager.create_disposable_db"),
+        patch("devtools.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
         patch(
-            "odoo_migrator.campaign.db_manager.DisposableDbManager.query_module_states",
+            "devtools.campaign.db_manager.DisposableDbManager.query_module_states",
             return_value={"alpha_crm": "installed"},
         ),
-        patch("odoo_migrator.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
+        patch("devtools.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
     ):
         # Iteration 1 stops at awaiting_agent_action due to Stage 5 test failure
         rc1 = main(

@@ -396,8 +396,6 @@ def create_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--no-open", action="store_true")
     web_parser.add_argument("--data-dir", default=None)
 
-    from odoo_migrator.campaign.cli_handler import register_campaign_subparser
-    register_campaign_subparser(subparsers)
     return parser
 
 
@@ -701,9 +699,6 @@ def main(argv: list[str] | None = None) -> int:
         return handle_validate(args)
     if args.command == "baseline":
         return handle_baseline(args)
-    if args.command == "campaign":
-        from odoo_migrator.campaign.cli_handler import handle_campaign
-        return handle_campaign(args)
 
     return 0
 

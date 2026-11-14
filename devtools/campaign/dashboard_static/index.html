@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Odoo Migrator DevTools — Campaign Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #0b1120;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: var(--panel-alt);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+    .dev-badge {
+      background: rgba(245, 158, 11, 0.15);
+      color: var(--warning);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+      background: var(--panel);
+      padding: 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    input, select, button, a.btn {
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 13px;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    button:hover, a.btn:hover { border-color: var(--accent); }
+    .btn-primary {
+      background: rgba(56, 189, 248, 0.15);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--panel);
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    th, td {
+      padding: 10px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--panel-alt);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .badge-ok { background: rgba(34, 197, 94, 0.15); color: var(--success); border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge-warn { background: rgba(245, 158, 11, 0.15); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .badge-err { background: rgba(239, 68, 68, 0.15); color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.35); }
+    .badge-info { background: rgba(56, 189, 248, 0.15); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-purple { background: rgba(168, 85, 247, 0.15); color: var(--purple); border: 1px solid rgba(168, 85, 247, 0.35); }
+    .grid-metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px;
+      margin: 18px 0;
+    }
+    .metric-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .metric-label { font-size: 12px; color: var(--muted); }
+    .metric-val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .metric-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 18px 0;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #0b1120;
+      border-color: var(--accent);
+      font-weight: 700;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .card h3, .card h4 { margin-top: 0; }
+    pre.diff, pre.traceback {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap;
+      margin: 8px 0 0;
+    }
+    .diff-add { color: #4ade80; }
+    .diff-del { color: #f87171; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>Odoo Migrator — Autonomous Campaign Dashboard</span>
+      <span class="dev-badge">INTERNAL DEVTOOLS • READ-ONLY</span>
+    </div>
+    <div>
+      <button id="btn-back-overview" class="hidden" onclick="showOverview()">← All Campaigns</button>
+      <button onclick="refreshCurrentView()">Refresh</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- OVERVIEW VIEW -->
+    <div id="view-overview">
+      <div class="toolbar">
+        <input id="f-q" type="text" placeholder="Search campaign ID, project, branch..." oninput="loadOverview()" />
+        <select id="f-status" onchange="loadOverview()">
+          <option value="">All Statuses</option>
+          <option value="completed_success">completed_success</option>
+          <option value="awaiting_agent_action">awaiting_agent_action</option>
+          <option value="ready_for_install">ready_for_install</option>
+          <option value="initialized">initialized</option>
+          <option value="stopped_repeated_failure_signature">stopped_repeated_failure_signature</option>
+          <option value="stopped_external_or_runtime_blocker">stopped_external_or_runtime_blocker</option>
+          <option value="stopped_ambiguous_business_decision">stopped_ambiguous_business_decision</option>
+          <option value="stopped_dependency_blocker">stopped_dependency_blocker</option>
+        </select>
+        <select id="f-to" onchange="loadOverview()">
+          <option value="">All Target Versions</option>
+          <option value="17">Target: Odoo 17</option>
+          <option value="18">Target: Odoo 18</option>
+          <option value="19">Target: Odoo 19</option>
+        </select>
+        <select id="f-merge" onchange="loadOverview()">
+          <option value="">All Merge States</option>
+          <option value="true">READY FOR MERGE: YES</option>
+          <option value="false">READY FOR MERGE: NO</option>
+        </select>
+        <select id="f-sort" onchange="loadOverview()">
+          <option value="updated_at">Sort: Last Updated</option>
+          <option value="created_at">Sort: Created Date</option>
+          <option value="project_identifier">Sort: Project</option>
+          <option value="status">Sort: Status</option>
+          <option value="iterations_completed">Sort: Iterations</option>
+          <option value="installed_modules_count">Sort: Installed Modules</option>
+          <option value="unique_issues_count">Sort: Unique Issues</option>
+        </select>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Campaign ID</th>
+            <th>Project</th>
+            <th>Version Pair</th>
+            <th>Updated</th>
+            <th>Status</th>
+            <th>Iterations</th>
+            <th>Modules (Inst / Fail / Tot)</th>
+            <th>Module Tests (Run / Fail+Err)</th>
+            <th>Issues (Uniq / Occur)</th>
+            <th>Changes (Rules / Auto / Man)</th>
+            <th>Ready for Merge</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="overview-tbody"></tbody>
+      </table>
+    </div>
+
+    <!-- DETAIL VIEW -->
+    <div id="view-detail" class="hidden">
+      <div class="card" id="detail-header"></div>
+      <div class="grid-metrics" id="detail-metrics"></div>
+
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('timeline', this)">Iterations Timeline</button>
+        <button class="tab-btn" onclick="switchTab('errors', this)">Error History & Tracebacks</button>
+        <button class="tab-btn" onclick="switchTab('modules', this)">Module Roster & Odoo Tests</button>
+        <button class="tab-btn" onclick="switchTab('rules', this)">Rules & Traceability (New vs Modified)</button>
+        <button class="tab-btn" onclick="switchTab('safe_auto', this)">SAFE_AUTO Fixes & Diffs</button>
+        <button class="tab-btn" onclick="switchTab('manual', this)">MANUAL Findings vs AI Interventions</button>
+        <button class="tab-btn" onclick="switchTab('merge', this)">Branch Audit, CI & Merge Gate</button>
+      </div>
+
+      <div id="tab-timeline" class="tab-pane"></div>
+      <div id="tab-errors" class="tab-pane hidden"></div>
+      <div id="tab-modules" class="tab-pane hidden"></div>
+      <div id="tab-rules" class="tab-pane hidden"></div>
+      <div id="tab-safe_auto" class="tab-pane hidden"></div>
+      <div id="tab-manual" class="tab-pane hidden"></div>
+      <div id="tab-merge" class="tab-pane hidden"></div>
+    </div>
+  </div>
+
+  <script>
+    let currentCampaignId = null;
+    let currentDetail = null;
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function statusBadge(st) {
+      const s = String(st || "");
+      if (s === "completed_success" || s === "verified_installed" || s === "MODULE_TESTS_PASSED" || s === "verified_resolved" || s === "YES") {
+        return `<span class="badge badge-ok">${esc(s)}</span>`;
+      }
+      if (s.includes("awaiting") || s.includes("ready") || s === "NO_TESTS_FOUND" || s === "INSTALLATION_PASSED") {
+        return `<span class="badge badge-info">${esc(s)}</span>`;
+      }
+      if (s.includes("failed") || s.includes("stopped") || s === "TESTS_NOT_RUN" || s === "unresolved" || s === "NO") {
+        return `<span class="badge badge-err">${esc(s)}</span>`;
+      }
+      return `<span class="badge badge-warn">${esc(s)}</span>`;
+    }
+
+    async function loadOverview() {
+      const params = new URLSearchParams();
+      const q = document.getElementById("f-q").value.trim();
+      const st = document.getElementById("f-status").value;
+      const to = document.getElementById("f-to").value;
+      const merge = document.getElementById("f-merge").value;
+      const sort = document.getElementById("f-sort").value;
+      if (q) params.set("q", q);
+      if (st) params.set("status", st);
+      if (to) params.set("to_version", to);
+      if (merge) params.set("ready_for_merge", merge);
+      if (sort) params.set("sort_by", sort);
+
+      const res = await fetch(`/api/dev/campaigns?${params.toString()}`);
+      const data = await res.json();
+      const tbody = document.getElementById("overview-tbody");
+      if (!data.campaigns || data.campaigns.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;color:var(--muted);">No campaigns found matching filter criteria.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = data.campaigns.map(c => `
+        <tr>
+          <td class="mono"><strong>${esc(c.campaign_id)}</strong></td>
+          <td>${esc(c.project_identifier)}</td>
+          <td class="mono">Odoo ${esc(c.from_version)} → ${esc(c.to_version)} <span class="badge badge-purple">${esc(c.rule_coverage)}</span></td>
+          <td class="mono">${esc((c.updated_at || c.created_at || "").slice(0, 19).replace("T", " "))}</td>
+          <td>${statusBadge(c.status)}</td>
+          <td class="mono">${esc(c.iterations_completed)}</td>
+          <td class="mono">${esc(c.installed_modules_count)} / ${esc(c.failed_modules_count)} / ${esc(c.total_modules_count)}</td>
+          <td class="mono">${esc(c.total_tests_run)} / ${esc(c.total_test_failures + c.total_test_errors)}</td>
+          <td class="mono">${esc(c.unique_issues_count)} (${esc(c.unresolved_issues_count)} open) / ${esc(c.total_occurrences_count)}</td>
+          <td class="mono">+${esc(c.new_rules_count)}~${esc(c.modified_rules_count)} / ${esc(c.safe_auto_fixes_count)} / ${esc(c.manual_interventions_count)}</td>
+          <td>${statusBadge(c.ready_for_merge_label)}</td>
+          <td><button class="btn-primary" onclick="openCampaign('${esc(c.campaign_id)}')">Inspect →</button></td>
+        </tr>
+      `).join("");
+    }
+
+    async function openCampaign(cid) {
+      currentCampaignId = cid;
+      const res = await fetch(`/api/dev/campaigns/${encodeURIComponent(cid)}`);
+      if (!res.ok) return;
+      currentDetail = await res.json();
+      document.getElementById("view-overview").classList.add("hidden");
+      document.getElementById("view-detail").classList.remove("hidden");
+      document.getElementById("btn-back-overview").classList.remove("hidden");
+      renderDetail(currentDetail);
+    }
+
+    function showOverview() {
+      currentCampaignId = null;
+      document.getElementById("view-detail").classList.add("hidden");
+      document.getElementById("btn-back-overview").classList.add("hidden");
+      document.getElementById("view-overview").classList.remove("hidden");
+      loadOverview();
+    }
+
+    function refreshCurrentView() {
+      if (currentCampaignId) openCampaign(currentCampaignId);
+      else loadOverview();
+    }
+
+    function switchTab(name, btn) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.add("hidden"));
+      document.getElementById(`tab-${name}`).classList.remove("hidden");
+    }
+
+    function renderDetail(d) {
+      const mig = d.migration || {};
+      const tsum = d.module_test_summary || {};
+      const ehist = d.error_history || {};
+      const meval = d.merge_evaluation || {};
+
+      document.getElementById("detail-header").innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
+          <div>
+            <h2 style="margin:0 0 6px;">Campaign <span class="mono">${esc(d.campaign_id)}</span> — ${esc(d.project_identifier)}</h2>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              <span class="badge badge-info">Odoo ${esc(mig.from_version)} → Odoo ${esc(mig.to_version)} (${esc(mig.rule_coverage)})</span>
+              ${statusBadge(d.status)}
+              <span class="mono" style="font-size:12px;color:var(--muted);">Branch: ${esc(d.branch_name)}</span>
+              ${d.head_commit ? `<span class="mono" style="font-size:12px;color:var(--muted);">Commit: ${esc(d.head_commit.slice(0, 10))}</span>` : ""}
+              ${d.pr_url ? `<a class="btn" href="${esc(d.pr_url)}" target="_blank" rel="noopener">PR Link ↗</a>` : ""}
+            </div>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:13px;">${esc(d.stopping_reason || "Campaign in progress")}</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span>Merge Gate: ${statusBadge(meval.ready_for_merge_label || "NO")}</span>
+            <a class="btn btn-primary" href="/api/dev/campaigns/${ encodeURIComponent(d.campaign_id) }/report.json" download>Download JSON</a>
+            <a class="btn" href="/api/dev/campaigns/${ encodeURIComponent(d.campaign_id) }/summary.md" download>Download Markdown</a>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("detail-metrics").innerHTML = `
+        <div class="metric-card">
+          <div class="metric-label">Installed Modules</div>
+          <div class="metric-val">${esc(d.installed_modules_count)} / ${esc(d.total_modules_count)}</div>
+          <div class="metric-sub">${esc(d.failed_modules_count)} failed install</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Odoo Module Tests (Stage 5)</div>
+          <div class="metric-val">${esc(tsum.total_tests_run || 0)}</div>
+          <div class="metric-sub">at=${esc(tsum.at_install_tests_run || 0)}, post=${esc(tsum.post_install_tests_run || 0)}, fail/err=${esc((tsum.total_test_failures || 0) + (tsum.total_test_errors || 0))}</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Unique vs Total Errors</div>
+          <div class="metric-val">${esc(ehist.unique_issues_count || 0)} / ${esc(ehist.total_occurrences_count || 0)}</div>
+          <div class="metric-sub">${esc(ehist.verified_resolved_issues_count || 0)} verified resolved, ${esc(ehist.unresolved_issues_count || 0)} open</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">1. New Rules Created by AI</div>
+          <div class="metric-val">${esc((d.new_rules_created || []).length)}</div>
+          <div class="metric-sub">2. Existing Rules Modified: ${esc((d.existing_rules_modified || []).length)}</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">3. SAFE_AUTO Fixes Applied</div>
+          <div class="metric-val">${esc((d.safe_auto_fixes_applied || []).length)}</div>
+          <div class="metric-sub">Executed by Migrator FixEngine</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">4. MANUAL Findings Detected</div>
+          <div class="metric-val">${esc((d.manual_findings_detected || []).length)}</div>
+          <div class="metric-sub">5. AI Working-Copy Edits: ${esc((d.controlled_manual_interventions || []).length)}</div>
+        </div>
+      `;
+
+      // 1. Timeline
+      const iters = d.iterations || [];
+      document.getElementById("tab-timeline").innerHTML = iters.length === 0
+        ? `<div class="card">No installation iterations executed yet.</div>`
+        : iters.map(it => `
+          <div class="card">
+            <h4>Iteration #${esc(it.iteration)} <span class="mono" style="font-size:12px;color:var(--muted);">${esc(it.timestamp)}</span></h4>
+            <p class="mono" style="font-size:12px;">
+              Working Tree SHA256: ${esc((it.working_tree_sha256 || "").slice(0, 12))} |
+              Rule Fingerprint: ${esc((it.rule_set_fingerprint || "").slice(0, 12))} |
+              Static Findings: ${esc(it.static_findings_total)} |
+              SAFE_AUTO Applied: ${esc(it.safe_fixes_applied)} |
+              Manual Replayed: ${esc(it.manual_interventions_replayed)}
+            </p>
+            <p style="font-size:13px;">
+              <strong>Stage 3/4 Installed (${esc((it.verified_installed_modules || []).length)}):</strong> <span class="mono">${esc((it.verified_installed_modules || []).join(", ") || "None")}</span><br/>
+              <strong>Stage 3/4 Failed (${esc((it.failed_modules || []).length)}):</strong> <span class="mono">${esc((it.failed_modules || []).join(", ") || "None")}</span><br/>
+              <strong>Stage 5 Module Tests:</strong> ${esc(it.total_tests_run)} run (at=${esc(it.at_install_tests_run)}, post=${esc(it.post_install_tests_run)}, failures=${esc(it.total_test_failures)}, errors=${esc(it.total_test_errors)})
+            </p>
+          </div>
+        `).join("");
+
+      // 2. Errors
+      renderErrorsTab(ehist);
+
+      // 3. Modules
+      const mrows = d.modules_table || [];
+      document.getElementById("tab-modules").innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Module</th>
+              <th>Version</th>
+              <th>Depends</th>
+              <th>Install Status (DB #1)</th>
+              <th>Test Validation Status (DB #2)</th>
+              <th>Test Files</th>
+              <th>Tests Run (at / post)</th>
+              <th>Fail / Err / Skip</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${mrows.map(m => `
+              <tr>
+                <td class="mono"><strong>${esc(m.name)}</strong></td>
+                <td class="mono">${esc(m.version)}</td>
+                <td class="mono">${esc((m.depends || []).join(", "))}</td>
+                <td>${statusBadge(m.install_status)}</td>
+                <td>${statusBadge(m.test_status)}</td>
+                <td class="mono">${esc((m.test_files || []).join(", ") || "—")}</td>
+                <td class="mono">${esc(m.tests_run)} (${esc(m.at_install_run)} / ${esc(m.post_install_run)})</td>
+                <td class="mono">${esc(m.failures)} / ${esc(m.errors)} / ${esc(m.skipped)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+
+      // 4. Rules (New vs Modified) & Traceability
+      const newRules = d.new_rules_created || [];
+      const modRules = d.existing_rules_modified || [];
+      document.getElementById("tab-rules").innerHTML = `
+        <div class="card">
+          <h3>1. Rules Newly Created by AI (${newRules.length})</h3>
+          ${renderRuleTable(newRules)}
+        </div>
+        <div class="card">
+          <h3>2. Existing Rules Improved by AI (${modRules.length})</h3>
+          ${renderRuleTable(modRules)}
+        </div>
+      `;
+
+      // 5. SAFE_AUTO Fixes
+      const safeFixes = d.safe_auto_fixes_applied || [];
+      document.getElementById("tab-safe_auto").innerHTML = safeFixes.length === 0
+        ? `<div class="card">No SAFE_AUTO fixes applied in the latest scan-and-fix pass.</div>`
+        : safeFixes.map(sf => `
+          <div class="card">
+            <h4><span class="badge badge-ok">SAFE_AUTO APPLIED</span> <span class="mono">${esc(sf.rule_id)}</span> — <span class="mono">${esc(sf.file_path)}</span></h4>
+            <p style="font-size:13px;margin:4px 0;">${esc(sf.reason)}</p>
+            ${sf.diff ? `<pre class="diff">${esc(sf.diff)}</pre>` : ""}
+          </div>
+        `).join("");
+
+      // 6. MANUAL Findings vs Controlled AI Interventions
+      const manFindings = d.manual_findings_detected || [];
+      const manInterventions = d.controlled_manual_interventions || [];
+      document.getElementById("tab-manual").innerHTML = `
+        <div class="card">
+          <h3>4. MANUAL Findings Detected by Migrator (${manFindings.length})</h3>
+          ${manFindings.length === 0 ? `<p style="color:var(--muted);">No active MANUAL findings detected.</p>` : `
+            <table>
+              <thead>
+                <tr>
+                  <th>Rule ID</th>
+                  <th>Impact / Confidence</th>
+                  <th>Location</th>
+                  <th>Message & Suggestion</th>
+                  <th>AI Working-Copy Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${manFindings.map(f => `
+                  <tr>
+                    <td class="mono"><strong>${esc(f.rule_id)}</strong><br/><span style="font-size:11px;color:var(--muted);">${esc((f.fingerprint || "").slice(0, 12))}</span></td>
+                    <td class="mono">${esc(f.impact)} / ${esc(f.confidence)}</td>
+                    <td class="mono">${esc(f.file_path)}:${esc(f.start_line)}</td>
+                    <td><strong>${esc(f.title)}</strong><br/>${esc(f.message)}<br/><span style="color:var(--muted);">${esc(f.suggestion)}</span></td>
+                    <td>${f.ai_intervention_applied ? `<span class="badge badge-info">Intervention Applied (${esc(f.intervention_id)})</span>` : `<span class="badge badge-warn">Detected Only (Untouched)</span>`}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          `}
+        </div>
+        <div class="card">
+          <h3>5. Controlled Manual Changes Performed by AI on Isolated Working Copy (${manInterventions.length})</h3>
+          ${manInterventions.length === 0 ? `<p style="color:var(--muted);">No manual working-copy interventions applied.</p>` : manInterventions.map(mi => `
+            <div class="card" style="background:var(--panel-alt);">
+              <h4><span class="badge badge-info">${esc(mi.intervention_id)}</span> <span class="mono">${esc(mi.rule_id)}</span> — <span class="mono">${esc(mi.relative_file)}</span></h4>
+              <p style="font-size:13px;"><strong>Finding Fingerprint:</strong> <span class="mono">${esc(mi.finding_fingerprint)}</span><br/>
+              <strong>Rationale:</strong> ${esc(mi.rationale)}</p>
+              <pre class="diff">${esc(mi.diff)}</pre>
+            </div>
+          `).join("")}
+        </div>
+      `;
+
+      // 7. Merge & Branch Audit
+      const reg = d.regression_suite_result || {};
+      const ba = d.branch_audit || {};
+      const blockers = meval.blockers || [];
+      document.getElementById("tab-merge").innerHTML = `
+        <div class="card">
+          <h3>Merge Readiness Gate: ${statusBadge(meval.ready_for_merge_label || "NO")}</h3>
+          <p class="mono" style="font-size:13px;">
+            Branch: ${esc(d.branch_name)} | Commit: ${esc(d.head_commit || "N/A")} |
+            Customer Integrity Untouched: ${esc(d.customer_source_untouched)} (${esc((d.customer_snapshot_sha256 || "").slice(0, 12))})
+          </p>
+          ${blockers.length === 0
+            ? `<p style="color:var(--success);font-weight:600;">All mandatory installation, Stage 5 module test, regression suite, and branch isolation gates passed.</p>`
+            : `<h4>Blocking Conditions (${blockers.length}):</h4><ul>${blockers.map(b => `<li style="color:var(--danger);">${esc(b)}</li>`).join("")}</ul>`
+          }
+        </div>
+        <div class="card">
+          <h3>Migrator Regression Suite Status</h3>
+          <p class="mono" style="font-size:13px;">
+            Passed: ${esc(reg.passed ?? false)} | Exit Code: ${esc(reg.exit_code ?? "N/A")} |
+            Command: ${esc(reg.command || "Not recorded")} | Recorded At: ${esc(reg.recorded_at || "N/A")}
+          </p>
+        </div>
+        <div class="card">
+          <h3>Git Branch Audit</h3>
+          <p class="mono" style="font-size:13px;">
+            Audit Passed: ${esc(ba.passed ?? "Not run")} | Working Tree Clean: ${esc(ba.working_tree_clean ?? "N/A")} |
+            Changed Files: ${esc((ba.changed_files || []).join(", ") || "None")}
+          </p>
+        </div>
+      `;
+    }
+
+    function renderRuleTable(links) {
+      if (!links || links.length === 0) {
+        return `<p style="color:var(--muted);">None recorded in this campaign.</p>`;
+      }
+      return `
+        <table>
+          <thead>
+            <tr>
+              <th>Rule ID & Title</th>
+              <th>Incident ID</th>
+              <th>Module & Failure Signature</th>
+              <th>Version Applicability</th>
+              <th>Fix Policy</th>
+              <th>Regression Tests</th>
+              <th>Fresh-Copy Verified</th>
+              <th>Subsequent Installation Outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${links.map(l => `
+              <tr>
+                <td class="mono"><strong>${esc(l.rule_id)}</strong><br/>${esc(l.rule_title || "")}</td>
+                <td class="mono">${esc(l.incident_id)}</td>
+                <td class="mono">${esc(l.module)}<br/><span style="color:var(--muted);">${esc((l.failure_signature || "").slice(0, 12))}</span></td>
+                <td class="mono">${esc(l.version_applicability)}</td>
+                <td><span class="badge badge-purple">${esc(l.fix_policy)}</span></td>
+                <td class="mono">${esc((l.regression_tests || []).join(", ") || "unit+incident corpus")}</td>
+                <td>${statusBadge(l.verified_on_fresh_copy ? "YES" : "NO")}</td>
+                <td class="mono">${esc(l.installation_outcome || "pending")}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderErrorsTab(ehist) {
+      const uniques = ehist.unique_issues || [];
+      document.getElementById("tab-errors").innerHTML = `
+        <div class="toolbar">
+          <input id="err-q" type="text" placeholder="Filter errors by module, exception, message, signature..." oninput="filterUniqueErrors()" />
+          <select id="err-res" onchange="filterUniqueErrors()">
+            <option value="">All Resolution States</option>
+            <option value="unresolved">Unresolved</option>
+            <option value="verified_resolved">Verified Resolved</option>
+          </select>
+        </div>
+        <div id="err-list"></div>
+      `;
+      window._currentUniques = uniques;
+      filterUniqueErrors();
+    }
+
+    function filterUniqueErrors() {
+      const q = (document.getElementById("err-q")?.value || "").toLowerCase();
+      const resFilter = document.getElementById("err-res")?.value || "";
+      const list = (window._currentUniques || []).filter(u => {
+        if (resFilter && u.resolution_status !== resFilter) return false;
+        if (!q) return true;
+        return (
+          String(u.module || "").toLowerCase().includes(q) ||
+          String(u.exception_type || "").toLowerCase().includes(q) ||
+          String(u.message || "").toLowerCase().includes(q) ||
+          String(u.failure_signature || "").toLowerCase().includes(q) ||
+          String(u.category || "").toLowerCase().includes(q)
+        );
+      });
+      const container = document.getElementById("err-list");
+      if (list.length === 0) {
+        container.innerHTML = `<div class="card">No runtime or module-test issues match the current filter.</div>`;
+        return;
+      }
+      container.innerHTML = list.map(u => `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div>
+              ${statusBadge(u.resolution_status)}
+              <span class="badge badge-purple">${esc(u.phase)}</span>
+              <span class="badge badge-info">${esc(u.category)}</span>
+              <strong class="mono">${esc(u.module || "global")}</strong> —
+              <strong class="mono">${esc(u.exception_type)}: ${esc(u.message)}</strong>
+            </div>
+            <div class="mono" style="font-size:12px;color:var(--muted);">
+              Sig: ${esc((u.failure_signature || "").slice(0, 12))} |
+              Occurrences: ${esc(u.occurrence_count)} (iters: ${esc((u.iterations_seen || []).join(", "))})
+              ${u.verified_in_iteration ? `| Verified in iter #${esc(u.verified_in_iteration)}` : ""}
+            </div>
+          </div>
+          <p style="font-size:13px;margin:6px 0;">
+            <strong>Location:</strong> <span class="mono">${esc(u.relative_file || "N/A")}:${esc(u.line_number || 0)}</span>
+            ${u.test_case ? ` | <strong>Test Case:</strong> <span class="mono">${esc(u.test_case)}</span>` : ""}<br/>
+            <strong>Diagnosis:</strong> ${esc(u.rationale)}
+          </p>
+          ${u.sanitized_traceback ? `<pre class="traceback">${esc(u.sanitized_traceback)}</pre>` : ""}
+        </div>
+      `).join("");
+    }
+
+    loadOverview();
+  </script>
+</body>
+</html>

@@ -1,17 +1,19 @@
-import { useState } from "react"
+import { useContext, useState } from "react"
 import { Accordion, AccordionItem, Button, CodeSnippet, ProgressBar, Tag } from "@carbon/react"
 import { Copy, Download } from "@carbon/icons-react"
 import { type Run, type Data, pretty } from "./api"
+import { Context } from "./context"
 import { ActionBanner, DataTable, Panel, SectionHeader, Status } from "./ui"
 import { Findings } from "./Findings"
 import { DiffView } from "./DiffView"
-import { runOutcome } from "./presentation"
+import { runIdentifier, runOutcome } from "./presentation"
 
 function shellQuote(value: string) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
 }
 
 export function RunView({ run, rules, embedded = false }: { run: Run; rules: Data[]; embedded?: boolean }) {
+  const app = useContext(Context)
   const result = run.result
   const [copied, setCopied] = useState(false)
 
@@ -114,6 +116,20 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
             borderBottom: "1px solid var(--cds-border-subtle)",
           }}
         >
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>Run:</span>
+            <Tag type="cool-gray" size="sm" style={{ margin: 0, fontFamily: "var(--app-font-mono)" }}>
+              {runIdentifier(run, app?.project?.name, app?.runs)}
+            </Tag>
+          </div>
+
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+            <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>Started:</span>
+            <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-primary)" }}>
+              {new Date(run.created_at).toLocaleString()}
+            </span>
+          </div>
+
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
             <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>Outcome:</span>
             <Tag

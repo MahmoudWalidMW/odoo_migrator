@@ -37,8 +37,10 @@ def test_single_source_version() -> None:
 
 def _build_artifacts(dist_dir: Path) -> tuple[Path, Path]:
     build_script = (
+        "import shutil\n"
         "import setuptools.build_meta as bm\n"
         "import sys\n"
+        "shutil.rmtree('build', ignore_errors=True)\n"
         "dist_dir = sys.argv[1]\n"
         "whl = bm.build_wheel(dist_dir)\n"
         "sdist = bm.build_sdist(dist_dir)\n"
@@ -74,6 +76,8 @@ def test_packaging_build_and_contents(tmp_path: Path) -> None:
                 f"Unexpected entry in wheel: {name}"
             )
             assert not name.startswith("tests/"), f"Test files leaked into wheel: {name}"
+            assert not name.startswith("devtools/"), f"Devtools leaked into wheel: {name}"
+            assert "campaign" not in name.lower(), f"Campaign tool leaked into wheel: {name}"
             assert "__pycache__" not in name, f"Bytecode cache leaked into wheel: {name}"
             assert not name.startswith(".git"), f"Git files leaked into wheel: {name}"
             assert not name.startswith(".venv"), f"Venv leaked into wheel: {name}"
@@ -81,6 +85,8 @@ def test_packaging_build_and_contents(tmp_path: Path) -> None:
         # Entry points
         ep = zf.read("odoo_migrator-0.1.0.dist-info/entry_points.txt").decode("utf-8")
         assert "odoo-migrator = odoo_migrator.cli:main" in ep
+        assert "devtools" not in ep
+        assert "campaign" not in ep.lower()
 
         # Metadata checks
         meta = zf.read("odoo_migrator-0.1.0.dist-info/METADATA").decode("utf-8")
@@ -98,6 +104,21 @@ def test_packaging_build_and_contents(tmp_path: Path) -> None:
         assert any(n.endswith("pyproject.toml") for n in sdist_names)
         assert any(n.endswith("README.md") for n in sdist_names)
         assert any(n.endswith("src/odoo_migrator/__init__.py") for n in sdist_names)
+
+        # Development-only campaign tools and artifacts MUST NOT be in sdist
+        for name in sdist_names:
+            assert "/devtools/" not in name and not name.endswith("/devtools"), (
+                f"Devtools leaked into sdist: {name}"
+            )
+            assert "AGENT_CAMPAIGN.md" not in name, (
+                f"AGENT_CAMPAIGN.md leaked into sdist: {name}"
+            )
+            assert "/tests/unit/campaign" not in name, (
+                f"Campaign tests leaked into sdist: {name}"
+            )
+            assert "/.odoo-migrator/campaigns" not in name and "/.odoo-migrator/campaign_env.toml" not in name, (
+                f"Campaign runtime directory leaked into sdist: {name}"
+            )
 
         # Regression corpus requirements
         required_dirs = [

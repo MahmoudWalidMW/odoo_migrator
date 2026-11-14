@@ -3,6 +3,7 @@
 Strictly external to the offline static Migrator Core.
 """
 
+from .cli import main
 from .classifier import (
     ClassifiedFailure,
     FailureClassificationCategory,
@@ -16,6 +17,7 @@ from .config import (
     load_campaign_env,
     save_campaign_env,
 )
+from .dashboard import create_campaign_dashboard_app, launch_campaign_dashboard
 from .db_manager import (
     DisposableDbManager,
     assert_disposable_db_name,
@@ -101,12 +103,15 @@ __all__ = [
     "build_odoo_test_command",
     "classify_runtime_failure",
     "compute_directory_manifest",
+    "create_campaign_dashboard_app",
     "derive_campaign_branch_name",
     "derive_campaign_id",
     "evaluate_ready_for_merge",
     "format_disposable_db_name",
+    "launch_campaign_dashboard",
     "load_campaign_env",
     "log_has_module_errors",
+    "main",
     "parse_odoo_install_log",
     "parse_odoo_test_log",
     "prepare_campaign_worktree",

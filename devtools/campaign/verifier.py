@@ -11,11 +11,15 @@ When the AI agent adds or improves a generic rule/scanner/fixer in the Migrator:
 """
 
 from dataclasses import dataclass, field
+import json
+from pathlib import Path
 from typing import Any
 
 from odoo_migrator.domain.enums import FixPolicy
 from odoo_migrator.domain.report import MigrationReport
+from odoo_migrator.fixers.atomic import atomic_write_text
 from odoo_migrator.operations import execute
+from odoo_migrator.reporting.json_report import write_json_report
 from odoo_migrator.rules.starter_rules import get_starter_rule_registry
 
 from .interventions import ManualInterventionLedger
@@ -91,6 +95,52 @@ def run_fresh_working_copy_scan_and_safe_fix(
     )
     workspace.commit_working_copy("Apply Migrator SAFE_AUTO fixes")
 
+    working_root = workspace.working_dir.resolve()
+    file_diff_map: dict[str, str] = {}
+    sanitized_diffs: list[dict[str, Any]] = []
+    for d in fix_res.get("diffs", []):
+        raw_fp = str(d.get("file_path", ""))
+        p_obj = Path(raw_fp)
+        rel_fp = (
+            p_obj.resolve().relative_to(working_root).as_posix()
+            if p_obj.is_absolute() and p_obj.resolve().is_relative_to(working_root)
+            else raw_fp
+        )
+        raw_diff = str(d.get("diff", "")).replace(str(working_root) + "/", "")
+        file_diff_map[rel_fp] = raw_diff
+        sanitized_diffs.append(
+            {
+                "file_path": rel_fp,
+                "original_digest": d.get("original_digest", ""),
+                "diff": raw_diff,
+            }
+        )
+
+    sanitized_results: list[dict[str, Any]] = []
+    for r in fix_res.get("results", []):
+        raw_fp = str(r.get("file_path", ""))
+        p_obj = Path(raw_fp)
+        rel_fp = (
+            p_obj.resolve().relative_to(working_root).as_posix()
+            if p_obj.is_absolute() and p_obj.resolve().is_relative_to(working_root)
+            else raw_fp
+        )
+        raw_diff = str(r.get("diff") or file_diff_map.get(rel_fp, "")).replace(str(working_root) + "/", "")
+        item_copy = dict(r)
+        item_copy["file_path"] = rel_fp
+        item_copy["diff"] = raw_diff
+        sanitized_results.append(item_copy)
+
+    safe_fixes_payload = {
+        "accounting": fix_res.get("accounting", {}),
+        "results": sanitized_results,
+        "diffs": sanitized_diffs,
+    }
+    atomic_write_text(
+        workspace.campaign_dir / "latest_safe_fixes.json",
+        json.dumps(safe_fixes_payload, indent=2, sort_keys=True) + "\n",
+    )
+
     # 3. Rescan after SAFE_AUTO fixes (before manual interventions) so remaining MANUAL findings are captured
     post_scan_res = execute(
         "scan",
@@ -101,6 +151,8 @@ def run_fresh_working_copy_scan_and_safe_fix(
         },
     )
     post_report = MigrationReport.from_dict(post_scan_res["report"])
+    post_report.fix_results = sanitized_results
+    write_json_report(post_report, workspace.campaign_dir / "latest_static_report.json")
 
     # 4. Replay logged manual interventions for test continuation
     replayed = ledger.replay_interventions()

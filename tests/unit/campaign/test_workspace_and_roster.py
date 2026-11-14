@@ -3,14 +3,14 @@
 from pathlib import Path
 import pytest
 
-from odoo_migrator.campaign.config import (
+from devtools.campaign.config import (
     CampaignConfig,
     CampaignEnvironmentConfig,
     load_campaign_env,
     save_campaign_env,
 )
-from odoo_migrator.campaign.roster import build_module_roster
-from odoo_migrator.campaign.workspace import (
+from devtools.campaign.roster import build_module_roster
+from devtools.campaign.workspace import (
     FatalSourceIntegrityError,
     WorkspaceManager,
 )

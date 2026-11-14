@@ -7,7 +7,7 @@ export type Project = {
   workflow?: { step: number; runs: Record<string, string>; skip_fix: boolean }
   migration?: { from_version: number; to_version: number }
 }
-export type Run = { id: string; project_id: string; command: string; state: string; options: Data; command_text: string; cwd: string; created_at: string; started_at?: string; finished_at?: string; exit_code?: number; events: {at:string; message:string}[]; result?: Data; applied?: boolean; progress?: { phase?: string; processed: number; total: number; current_file?: string; state?: string } }
+export type Run = { id: string; project_id: string; project_name?: string; run_number?: number; command: string; state: string; options: Data; command_text: string; cwd: string; created_at: string; started_at?: string; finished_at?: string; exit_code?: number; events: {at:string; message:string}[]; result?: Data; applied?: boolean; progress?: { phase?: string; processed: number; total: number; current_file?: string; state?: string } }
 let csrf = ""
 export async function api<T = Data>(path: string, body?: unknown, method?: string): Promise<T> {
   const response = await fetch("/api/v1" + path, {

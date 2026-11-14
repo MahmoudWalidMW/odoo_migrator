@@ -7,13 +7,13 @@ from unittest.mock import patch
 
 import pytest
 
-from odoo_migrator.campaign.git_isolation import (
+from devtools.campaign.git_isolation import (
     audit_campaign_branch,
     derive_campaign_branch_name,
     evaluate_ready_for_merge,
     prepare_campaign_worktree,
 )
-from odoo_migrator.cli import main
+from devtools.campaign.cli import main
 
 
 def _init_fake_git_repo(repo_dir: Path) -> None:
@@ -160,13 +160,13 @@ def test_cli_prepare_worktree_and_audit_branch_ready_for_merge_gate(
         return 0, False
 
     with (
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.create_disposable_db"),
-        patch("odoo_migrator.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
+        patch("devtools.campaign.db_manager.DisposableDbManager.create_disposable_db"),
+        patch("devtools.campaign.db_manager.DisposableDbManager.drop_disposable_db", return_value=True),
         patch(
-            "odoo_migrator.campaign.db_manager.DisposableDbManager.query_module_states",
+            "devtools.campaign.db_manager.DisposableDbManager.query_module_states",
             return_value={"sample_sale": "installed"},
         ),
-        patch("odoo_migrator.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
+        patch("devtools.campaign.odoo_harness._default_odoo_process_runner", side_effect=fake_runner),
     ):
         rc_run = main(
             [

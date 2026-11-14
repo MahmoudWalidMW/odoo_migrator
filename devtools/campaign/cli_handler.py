@@ -139,6 +139,20 @@ def register_campaign_subparser(subparsers: argparse._SubParsersAction) -> None:
     ver_p.add_argument("--incident-id", required=True, help="Persistent incident ID in tests/fixtures/incidents/")
     ver_p.add_argument("--failure-signature", default="", help="Runtime failure signature resolved by this rule")
     ver_p.add_argument("--module", default="", help="Module name where the failure occurred")
+    ver_p.add_argument(
+        "--change-kind",
+        dest="change_kind",
+        choices=["new_rule", "modified_rule"],
+        default="new_rule",
+        help="Whether the rule was newly created ('new_rule') or an existing rule improved ('modified_rule')",
+    )
+    ver_p.add_argument(
+        "--regression-test",
+        dest="regression_tests",
+        action="append",
+        default=[],
+        help="Regression test file or test node ID (repeatable)",
+    )
     ver_p.add_argument("--campaigns-root", dest="campaigns_root", default=str(DEFAULT_CAMPAIGNS_ROOT))
 
     # 7. apply-manual-intervention (record MANUAL finding & apply controlled working-copy edit)
@@ -204,6 +218,29 @@ def register_campaign_subparser(subparsers: argparse._SubParsersAction) -> None:
     reg_p.add_argument("--summary", dest="summary", default="", help="Pytest summary line")
     reg_p.add_argument("--campaigns-root", dest="campaigns_root", default=str(DEFAULT_CAMPAIGNS_ROOT))
 
+    # 12. record-git-metadata (record branch, commit, PR link, and CI status in campaign state)
+    git_p = camp_sub.add_parser(
+        "record-git-metadata",
+        help="Record Git branch, commit SHA, PR URL, and CI status in campaign_state.json.",
+    )
+    git_p.add_argument("target_pos", nargs="?", default=None, help="Customer addons path or campaign directory")
+    git_p.add_argument("--addons-path", dest="addons_path", default=None, help="Customer addons path or campaign directory")
+    _add_version_args(git_p)
+    git_p.add_argument("--branch", dest="branch_name", default="", help="Campaign Git branch name")
+    git_p.add_argument("--commit", dest="head_commit", default="", help="HEAD commit SHA")
+    git_p.add_argument("--pr-url", dest="pr_url", default="", help="Pull Request URL")
+    git_p.add_argument("--ci-status", dest="ci_status", default="", help="CI status summary")
+    git_p.add_argument("--campaigns-root", dest="campaigns_root", default=str(DEFAULT_CAMPAIGNS_ROOT))
+
+    # 13. dashboard (launch local read-only development campaign dashboard)
+    dash_p = camp_sub.add_parser(
+        "dashboard",
+        help="Start the local read-only Development Campaign Dashboard on 127.0.0.1.",
+    )
+    dash_p.add_argument("--port", dest="port", type=int, default=8766, help="Local port (default: 8766)")
+    dash_p.add_argument("--no-open", dest="no_open", action="store_true", help="Do not open browser automatically")
+    dash_p.add_argument("--campaigns-root", dest="campaigns_root", default=str(DEFAULT_CAMPAIGNS_ROOT))
+
 
 def _resolve_target_arg(args: argparse.Namespace) -> str:
     val = (
@@ -239,6 +276,15 @@ def handle_campaign(args: argparse.Namespace) -> int:
     cmd = args.campaign_command
 
     try:
+        if cmd == "dashboard":
+            from .dashboard import launch_campaign_dashboard
+
+            return launch_campaign_dashboard(
+                port=int(getattr(args, "port", 8766)),
+                no_open=bool(getattr(args, "no_open", False)),
+                campaigns_root=getattr(args, "campaigns_root", str(DEFAULT_CAMPAIGNS_ROOT)),
+            )
+
         if cmd == "setup":
             env_file_path = Path(args.env_file).resolve()
             if args.discover_root:
@@ -467,6 +513,8 @@ def handle_campaign(args: argparse.Namespace) -> int:
                 incident_id=args.incident_id,
                 failure_signature=args.failure_signature,
                 module=args.module,
+                change_kind=str(getattr(args, "change_kind", "new_rule")),
+                regression_tests=list(getattr(args, "regression_tests", []) or []),
             )
             state = gov.load_state()
             write_campaign_reports(state)
@@ -497,6 +545,18 @@ def handle_campaign(args: argparse.Namespace) -> int:
             print(json.dumps(res, indent=2))
             return 0 if res["passed"] else 1
 
+        if cmd == "record-git-metadata":
+            meta = gov.record_git_metadata(
+                branch_name=str(getattr(args, "branch_name", "")),
+                head_commit=str(getattr(args, "head_commit", "")),
+                pr_url=str(getattr(args, "pr_url", "")),
+                ci_status=str(getattr(args, "ci_status", "")),
+            )
+            state = gov.load_state()
+            write_campaign_reports(state)
+            print(json.dumps(meta, indent=2))
+            return 0
+
         if cmd == "audit-branch":
             state = gov.load_state()
             expected_br = derive_campaign_branch_name(
@@ -515,6 +575,15 @@ def handle_campaign(args: argparse.Namespace) -> int:
                 branch_audit=audit_res,
                 tests_passed=bool(getattr(args, "tests_passed", False)),
             )
+            gov.record_git_metadata(
+                branch_name=audit_res.get("current_branch") or expected_br,
+                head_commit=audit_res.get("head_commit", ""),
+                base_ref=args.base_ref,
+                branch_audit=audit_res,
+                merge_evaluation=merge_res,
+            )
+            state = gov.load_state()
+            write_campaign_reports(state)
             payload = {
                 "campaign_id": state.config.campaign_id,
                 "branch_audit": audit_res,
