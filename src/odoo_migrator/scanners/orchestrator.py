@@ -75,18 +75,41 @@ class ScanContext:
         return dict(getattr(self.manifest, "raw_data", {}))
 
 
+def _should_scan_scope(scope: str, scan_config: Any) -> bool:
+    """Return True if files in `scope` should be scanned under `scan_config`."""
+    if scan_config is None:
+        return True
+    if scope == "test":
+        return bool(getattr(scan_config, "include_tests", True))
+    if scope == "demo":
+        return bool(getattr(scan_config, "include_demo", True))
+    if scope == "vendor":
+        return bool(getattr(scan_config, "include_vendor", False))
+    if scope == "description":
+        return bool(getattr(scan_config, "include_description_assets", False))
+    return True
+
+
 class ScannerOrchestrator:
     """Consumes discovery objects; Phase 4 consumes observations and index separately."""
-    def scan_addons(self, addons_paths):
+    def scan_addons(self, addons_paths, scan_config: Any = None, skipped_scopes: set[str] | None = None):
         discovered = discover_addons([Path(path) for path in addons_paths])
         observations, diagnostics = [], list(discovered.diagnostics)
         for module in sorted(discovered.modules.values(), key=lambda item: item.name):
-            result, parse_diagnostics = self.scan_discovered_module(module)
+            result, parse_diagnostics = self.scan_discovered_module(
+                module, scan_config=scan_config, skipped_scopes=skipped_scopes,
+            )
             observations.extend(result)
             diagnostics.extend(parse_diagnostics)
         return normalized(observations), diagnostics
 
-    def scan_discovered_module(self, module: DiscoveredModule, absolute_paths: bool = False):
+    def scan_discovered_module(
+        self,
+        module: DiscoveredModule,
+        absolute_paths: bool = False,
+        scan_config: Any = None,
+        skipped_scopes: set[str] | None = None,
+    ):
         context = ScanContext.from_module(module, self.counters)
         self.counters["modules"] += 1
         manifest_file_id = str(module.manifest_path.resolve()) if absolute_paths else "__manifest__.py"
@@ -108,6 +131,10 @@ class ScannerOrchestrator:
                 if fnmatch.fnmatch(relative, pattern): runtime_assets.add(relative)
             classification = classify_file(relative, set(context.demo_files), runtime_assets)
             scope = classification.scope.value
+            if not _should_scan_scope(scope, scan_config):
+                if skipped_scopes is not None:
+                    skipped_scopes.add(scope)
+                continue
             text = path.read_text(encoding="utf-8", errors="replace")
             if path.suffix == ".py":
                 result.extend(PythonScanner.scan_text(text, context.module, file_id, scope))
@@ -119,7 +146,13 @@ class ScannerOrchestrator:
                 result.extend(DescriptionScanner.scan_text(text, context.module, file_id, scope))
         return normalized(result), list(context.manifest.diagnostics)
 
-    def scan_path(self, target_path: Path | str, absolute_paths: bool = True) -> tuple[list[Observation], list[Any]]:
+    def scan_path(
+        self,
+        target_path: Path | str,
+        absolute_paths: bool = True,
+        scan_config: Any = None,
+        skipped_scopes: set[str] | None = None,
+    ) -> tuple[list[Observation], list[Any]]:
         path = Path(target_path).resolve()
         if not path.exists():
             return [], []
@@ -164,6 +197,11 @@ class ScannerOrchestrator:
                 module_name = path.parent.name
                 diag = []
 
+            if not _should_scan_scope(scope, scan_config):
+                if skipped_scopes is not None:
+                    skipped_scopes.add(scope)
+                return [], diag
+
             file_id = str(path) if absolute_paths else path.name
             text = path.read_text(encoding="utf-8", errors="replace")
             ext = path.suffix.lower()
@@ -188,13 +226,17 @@ class ScannerOrchestrator:
                 manifest_path=path / "__manifest__.py",
                 addons_path=path.parent,
             )
-            return self.scan_discovered_module(mod, absolute_paths=absolute_paths)
+            return self.scan_discovered_module(
+                mod, absolute_paths=absolute_paths, scan_config=scan_config, skipped_scopes=skipped_scopes,
+            )
 
         discovered = discover_addons([path])
         if discovered.modules:
             observations, diagnostics = [], list(discovered.diagnostics)
             for module in sorted(discovered.modules.values(), key=lambda m: m.name):
-                result, parse_diagnostics = self.scan_discovered_module(module, absolute_paths=absolute_paths)
+                result, parse_diagnostics = self.scan_discovered_module(
+                    module, absolute_paths=absolute_paths, scan_config=scan_config, skipped_scopes=skipped_scopes,
+                )
                 observations.extend(result)
                 diagnostics.extend(parse_diagnostics)
             return normalized(observations), diagnostics
@@ -203,7 +245,9 @@ class ScannerOrchestrator:
         for file in sorted(path.rglob("*")):
             if not file.is_file():
                 continue
-            f_obs, f_diag = self.scan_path(file, absolute_paths=absolute_paths)
+            f_obs, f_diag = self.scan_path(
+                file, absolute_paths=absolute_paths, scan_config=scan_config, skipped_scopes=skipped_scopes,
+            )
             obs.extend(f_obs)
             diag.extend(f_diag)
         return normalized(obs), diag

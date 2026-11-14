@@ -30,6 +30,7 @@ class ScopePolicy:
         self,
         rule_scopes: tuple[Scope, ...] | list[Scope],
         observation_scope: Scope,
+        allow_test_demo: bool = False,
     ) -> bool:
         """
         Check if an observation's scope matches a rule's declared scopes.
@@ -37,6 +38,8 @@ class ScopePolicy:
         unknown scope is considered applicable.
         """
         if observation_scope in rule_scopes:
+            return True
+        if allow_test_demo and observation_scope in (Scope.TEST, Scope.DEMO) and Scope.RUNTIME in rule_scopes:
             return True
         if observation_scope is Scope.UNKNOWN and Scope.RUNTIME in rule_scopes:
             return True

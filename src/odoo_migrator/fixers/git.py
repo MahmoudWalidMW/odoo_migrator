@@ -1,8 +1,9 @@
 """Git working tree safety checks for automated fixers."""
 
-import os
 from pathlib import Path
 import subprocess
+
+from odoo_migrator.reporting.json_report import is_protected_reference_tree
 
 
 READONLY_REFERENCE_PATHS: tuple[str, ...] = (
@@ -14,8 +15,10 @@ READONLY_REFERENCE_PATHS: tuple[str, ...] = (
 
 def _is_readonly_reference_tree(path: Path | str) -> bool:
     """Ensure no Git command is ever invoked against extracted reference source trees."""
-    norm = os.path.normpath(str(path))
-    return any(ref in norm for ref in READONLY_REFERENCE_PATHS)
+    if is_protected_reference_tree(path):
+        return True
+    resolved_parts = Path(path).resolve().parts
+    return any(ref in resolved_parts for ref in READONLY_REFERENCE_PATHS)
 
 
 def find_git_root(path: Path | str) -> Path | None:

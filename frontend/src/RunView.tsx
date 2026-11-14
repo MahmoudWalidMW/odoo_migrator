@@ -105,7 +105,14 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
           <>
         {/* Run Metadata Strip */}
         <div
-          style={{ display: "none" }}
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "1rem",
+            alignItems: "center",
+            paddingBottom: "0.75rem",
+            borderBottom: "1px solid var(--cds-border-subtle)",
+          }}
         >
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
             <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)" }}>Outcome:</span>
@@ -216,7 +223,7 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
         )}
 
         {/* 3. INVESTIGATE LAYER: Full CLI command, Execution Timeline, Raw Output (Accessible on Demand) */}
-        <div style={{ display: "none" }}>
+        <div>
           <Accordion className="wb-investigate-accordion">
             <AccordionItem title={`Execution Details & Diagnostics (${run.events.length} timeline events)`}>
               <div style={{ display: "flex", flexDirection: "column", gap: "1rem", paddingTop: "0.5rem" }}>

@@ -166,12 +166,14 @@ export default function App() {
       .catch(error)
   }, [error])
 
+  const hasActiveRun = runs.some((r) => r.state === "queued" || r.state === "running")
+
   useEffect(() => {
     if (!ready) return
     void refresh().catch(error)
-    const timer = setInterval(() => void refresh().catch(error), 1000)
+    const timer = setInterval(() => void refresh().catch(error), hasActiveRun ? 1000 : 15000)
     return () => clearInterval(timer)
-  }, [ready, refresh, error])
+  }, [ready, refresh, error, hasActiveRun])
 
   useEffect(() => {
     localStorage.setItem("migrator-project", pid)

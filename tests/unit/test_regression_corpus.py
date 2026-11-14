@@ -153,6 +153,32 @@ def test_incident_corpus_scan_and_migration(inc_dir: Path, tmp_path: Path):
         rescan_rids = {f.rule_id for f in findings_rescan}
         for exp_rule in meta.expected_findings:
             assert exp_rule not in rescan_rids, f"Rescan still emitted {exp_rule} after safe fix"
+    else:
+        from odoo_migrator.domain.enums import FixPolicy, FixRisk
+
+        orchestrator = ScannerOrchestrator()
+        obs_abs, _ = orchestrator.scan_path(inc_dir / "before", absolute_paths=True)
+        registry = get_starter_rule_registry()
+        rule_engine = RuleEngine(registry, evaluators=build_starter_evaluator_registry())
+        abs_findings = rule_engine.evaluate(
+            obs_abs, target_idx, source_version=meta.source_version, target_version=meta.target_version,
+        )
+        manual_findings = [
+            f for f in abs_findings
+            if f.fix_policy is not FixPolicy.SAFE_AUTO or f.fix_risk is not FixRisk.MECHANICAL
+        ]
+        if manual_findings:
+            engine = FixEngine(rule_registry=registry, target_index=target_idx)
+            results, accounting = engine.run(
+                manual_findings,
+                safe=False,
+                propose=True,
+                allow_dirty=True,
+            )
+            assert accounting.patches_proposed == 0
+            for res in results:
+                assert res.status in (FixStatus.SKIPPED_UNSAFE, FixStatus.SKIPPED_NOT_ALLOWLISTED)
+                assert res.diff is None
 
 
 def test_incident_006_xpath_settings_structural_scanner():

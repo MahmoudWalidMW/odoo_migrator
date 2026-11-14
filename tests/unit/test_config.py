@@ -100,3 +100,28 @@ def test_missing_explicit_config_file_raises():
     with pytest.raises(ConfigError) as exc:
         load_config("/non/existent/path/odoo-migrator.toml")
     assert "not found" in str(exc.value)
+
+
+def test_unsupported_migration_version_pair_rejected(tmp_path):
+    """Unsupported migration pairs like 16->18 or 15->19 must be rejected explicitly."""
+    from odoo_migrator.analysis import run_migration_scan
+    from odoo_migrator.cli import create_parser
+    from odoo_migrator.config import Config, MigrationConfig, ProjectConfig
+    from odoo_migrator.operations import default_index_cache_path
+
+    for src, dst in ((16, 18), (15, 19)):
+        cfg = Config(
+            project=ProjectConfig(addons_paths=[str(tmp_path)]),
+            migration=MigrationConfig(from_version=src, to_version=dst),
+        )
+        errors = cfg.validate()
+        assert any("Unsupported migration version pair" in e for e in errors)
+        with pytest.raises(ValueError, match="Unsupported migration version pair"):
+            run_migration_scan(cfg)
+
+    parser = create_parser()
+    args = parser.parse_args(["index", "-c", str(tmp_path / "odoo-migrator.toml")])
+    assert args.cache_path is None
+    cfg_ok = Config(project=ProjectConfig(addons_paths=[str(tmp_path)]))
+    expected_cache = tmp_path / ".odoo-migrator" / "cache" / "target-v19-index.json"
+    assert default_index_cache_path(cfg_ok, vars(args)) == expected_cache

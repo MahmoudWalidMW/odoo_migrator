@@ -61,3 +61,62 @@ def test_asset_declarations_are_conservative_and_manifest_keys_are_explicit(tmp_
     assert all(references[f"static/src/js/{name}.js"] for name in ("a", "pre", "before", "after", "replacement"))
     assert references["static/src/js/other.js"]  # local glob, never cross-module path coercion
     assert "MANIFEST_EXTERNAL_DEPENDENCIES" not in {item.kind for item in observations}
+
+
+def test_scan_config_scope_matrix_and_ignored_scopes(tmp_path):
+    """ScanConfig flags control test/demo/vendor/description scanning and populate ignored_scopes."""
+    from odoo_migrator.analysis import run_migration_scan
+    from odoo_migrator.config import Config, MigrationConfig, ProjectConfig, ScanConfig
+    from odoo_migrator.domain.enums import Impact, Scope
+
+    addon = tmp_path / "sample_mod"
+    (addon / "tests").mkdir(parents=True)
+    (addon / "demo").mkdir(parents=True)
+    (addon / "static/lib/vendor_pkg").mkdir(parents=True)
+    (addon / "static/description").mkdir(parents=True)
+    (addon / "__manifest__.py").write_text(
+        "{'name': 'Sample', 'version': '19.0.1.0.0', 'demo': ['demo/demo.xml']}",
+        encoding="utf-8",
+    )
+    (addon / "tests/test_sample.py").write_text(
+        "from odoo import api, models\n"
+        "class TestModel(models.Model):\n"
+        "    _name = 'test.sample'\n"
+        "    @api.model\n"
+        "    def create(self, vals):\n"
+        "        return super().create(vals)\n",
+        encoding="utf-8",
+    )
+    (addon / "demo/demo.xml").write_text(
+        "<odoo><record id='d1' model='ir.ui.view'><field name='arch' type='xml'>"
+        "<tree><field name='name'/></tree></field></record></odoo>",
+        encoding="utf-8",
+    )
+    (addon / "static/lib/vendor_pkg/lib.js").write_text("odoo.define('v', function(){});", encoding="utf-8")
+    (addon / "static/description/index.html").write_text("<section>Demo</section>", encoding="utf-8")
+
+    # 1. Default config: includes test + demo, skips vendor + description
+    cfg_default = Config(
+        project=ProjectConfig(addons_paths=[str(tmp_path)]),
+        migration=MigrationConfig(from_version=16, to_version=19),
+    )
+    report_default, _ = run_migration_scan(cfg_default)
+    assert set(report_default.ignored_scopes) == {"description", "vendor"}
+    assert any(f.scope is Scope.TEST for f in report_default.findings)
+    assert any(f.scope is Scope.DEMO for f in report_default.findings)
+    assert not any(f.scope in (Scope.TEST, Scope.DEMO) and f.impact is Impact.BLOCKER for f in report_default.findings)
+
+    # 2. Exclude tests & demo, include vendor & description
+    cfg_inverted = Config(
+        project=ProjectConfig(addons_paths=[str(tmp_path)]),
+        migration=MigrationConfig(from_version=16, to_version=19),
+        scan=ScanConfig(
+            include_tests=False,
+            include_demo=False,
+            include_vendor=True,
+            include_description_assets=True,
+        ),
+    )
+    report_inv, _ = run_migration_scan(cfg_inverted)
+    assert set(report_inv.ignored_scopes) == {"demo", "test"}
+    assert not any(f.scope in (Scope.TEST, Scope.DEMO) for f in report_inv.findings)

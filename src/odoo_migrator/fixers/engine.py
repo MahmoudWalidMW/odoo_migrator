@@ -5,8 +5,10 @@ import difflib
 import os
 from pathlib import Path
 from typing import Any
+import uuid
 
 from odoo_migrator.domain.finding import Finding
+from odoo_migrator.reporting.json_report import is_protected_reference_tree
 from odoo_migrator.rules.registry import RuleRegistry
 from odoo_migrator.rules.starter_rules import (
     build_starter_evaluator_registry,
@@ -28,7 +30,6 @@ from .models import (
 from .registry import FixerRegistry
 from .rewriters.manifest_version import (
     generate_manifest_dep_remap_patch,
-    generate_manifest_comodel_dependency_patch,
     generate_manifest_version_patch,
 )
 from .rewriters.description import generate_description_xml_declaration_patch
@@ -117,7 +118,6 @@ def get_default_fixer_registry() -> FixerRegistry:
     registry.register("XML19-KANBAN-BOX-001", generate_xml_kanban_box_patch)
     registry.register("PY19-ORM-SQL-CONSTRAINTS-001", generate_py_sql_constraints_patch)
     registry.register("MAN19-DEP-MISSING-001", generate_manifest_dep_remap_patch)
-    registry.register("MAN19-DEP-COMODEL-001", generate_manifest_comodel_dependency_patch)
     registry.register("XML19-VIEW-XPATH-BROKEN-001", generate_xml_xpath_remap_patch)
     registry.register("XML19-VIEW-INHERIT-MISSING-001", generate_xml_view_inherit_remap_patch)
     registry.register("PY17-ORM-NAME-GET-001", generate_py_name_get_patch)
@@ -209,20 +209,22 @@ class FixEngine:
                 finding_id=finding.id,
             ), None
 
-        from odoo_migrator.domain.enums import FixPolicy
-        if finding.fix_policy is not FixPolicy.SAFE_AUTO and rule.rule_id not in (
-            "MAN19-DEP-MISSING-001",
-            "XML19-VIEW-INHERIT-MISSING-001",
-            "XML19-VIEW-XPATH-BROKEN-001",
-            "PY19-MODEL-INHERIT-MISSING-001",
-            "XML17-VIEW-ATTRS-001",
-            "XML17-VIEW-STATES-001",
-        ):
+        from odoo_migrator.domain.enums import FixPolicy, FixRisk
+        if finding.fix_policy is not FixPolicy.SAFE_AUTO:
             return FixResult(
                 rule_id=rule.rule_id,
                 file_path=finding.file_path,
                 status=FixStatus.SKIPPED_UNSAFE,
                 reason=f"Finding fix_policy '{finding.fix_policy.value}' does not permit automated fixes.",
+                finding_id=finding.id,
+            ), None
+
+        if finding.fix_risk is not FixRisk.MECHANICAL:
+            return FixResult(
+                rule_id=rule.rule_id,
+                file_path=finding.file_path,
+                status=FixStatus.SKIPPED_UNSAFE,
+                reason=f"Finding fix_risk '{finding.fix_risk.value}' is not MECHANICAL.",
                 finding_id=finding.id,
             ), None
 
@@ -374,9 +376,12 @@ class FixEngine:
         if backup_dir:
             try:
                 b_dir = Path(backup_dir)
+                if is_protected_reference_tree(b_dir):
+                    raise PermissionError(f"Refusing to write backup inside protected reference tree: {b_dir}")
                 b_dir.mkdir(parents=True, exist_ok=True)
-                b_file = b_dir / f"{path.name}.orig"
-                b_file.write_text(current_content, encoding="utf-8")
+                b_file = b_dir / f"{uuid.uuid4().hex}-{path.name}.orig"
+                with b_file.open("xb") as bf:
+                    bf.write(current_content.encode("utf-8"))
             except Exception as e:
                 return FixResult(
                     rule_id=finding.rule_id,
@@ -468,15 +473,6 @@ class FixEngine:
     ) -> bool:
         """Rescan candidate text to ensure the target finding is resolved and no parse errors arose."""
         try:
-            if finding.rule_id == "MAN19-DEP-COMODEL-001":
-                # This rule depends on project-wide comodel context, which is
-                # intentionally unavailable to the single-file rescan.  The
-                # deterministic proof for this fixer is the manifest value
-                # itself: the reported provider must now be declared.
-                dependency = finding.target_context.get("dependency")
-                manifest = ast.literal_eval(candidate_text)
-                if isinstance(dependency, str) and isinstance(manifest, dict):
-                    return dependency in (manifest.get("depends") or [])
             new_findings = self._scan_findings_for_text(finding, candidate_text)
             if original_content is not None and (
                 original_content.count("\n") != candidate_text.count("\n")

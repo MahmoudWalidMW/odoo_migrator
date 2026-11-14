@@ -43,7 +43,7 @@ def classify_finding_group(f: Finding) -> str:
         f.fix_policy is FixPolicy.SAFE_AUTO
         and f.fix_risk is FixRisk.MECHANICAL
     ):
-        from odoo_migrator.fixers.registry import SAFE_FIX_ALLOWLIST
+        from .safe_fix_allowlist import SAFE_FIX_ALLOWLIST
         if f.rule_id in SAFE_FIX_ALLOWLIST:
             return "safe_fixes_available"
 
@@ -72,7 +72,7 @@ def has_safe_automatic_fix(f: Finding) -> bool:
     """
     if f.fix_policy is not FixPolicy.SAFE_AUTO or f.fix_risk is not FixRisk.MECHANICAL:
         return False
-    from odoo_migrator.fixers.registry import SAFE_FIX_ALLOWLIST
+    from .safe_fix_allowlist import SAFE_FIX_ALLOWLIST
     return f.rule_id in SAFE_FIX_ALLOWLIST
 
 

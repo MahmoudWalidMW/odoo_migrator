@@ -84,7 +84,7 @@ def create_parser() -> argparse.ArgumentParser:
     index_parser.add_argument(
         "--cache",
         dest="cache_path",
-        default=".odoo-migrator/cache/target-v19-index.json",
+        default=None,
         help="Path to target index cache file",
     )
     index_parser.add_argument(

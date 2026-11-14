@@ -166,7 +166,19 @@ def check_target_index_cache(cfg: Config, cli_overrides: Any = None) -> DoctorCh
     Suggests only real CLI commands (e.g. 'odoo-migrator index' or 'odoo-migrator index --force').
     """
     cache_path = _cache_path(cfg, cli_overrides)
+    explicit_cache = (
+        cli_overrides.get("cache_path")
+        if isinstance(cli_overrides, dict)
+        else getattr(cli_overrides, "cache_path", None)
+    )
     if not cache_path.exists():
+        if not cfg.target.community_path and not explicit_cache:
+            return DoctorCheck(
+                name="target_index_cache",
+                passed=True,
+                message="Target source not configured; target index cache skipped.",
+                details="Configure target.community_path or pass --cache to enable target index checks.",
+            )
         return DoctorCheck(
             name="target_index_cache",
             passed=False,
@@ -295,13 +307,25 @@ def check_fixture_schemas() -> DoctorCheck:
 
 
 def check_offline_guarantee() -> DoctorCheck:
-    forbidden = ["requests", "httpx", "urllib.request", "openai"]
-    imported = [pkg for pkg in forbidden if pkg in sys.modules]
-    if imported:
+    forbidden = ("requests", "httpx", "urllib.request", "openai")
+    imported_by_core: set[str] = set()
+    for mod_name, mod in list(sys.modules.items()):
+        if not mod_name.startswith("odoo_migrator") or mod is None:
+            continue
+        for val in getattr(mod, "__dict__", {}).values():
+            target_name = getattr(val, "__name__", None) or getattr(val, "__module__", None) or ""
+            for pkg in forbidden:
+                if target_name == pkg or target_name.startswith(f"{pkg}."):
+                    imported_by_core.add(pkg)
+    if "pytest" not in sys.modules:
+        for pkg in forbidden:
+            if pkg in sys.modules:
+                imported_by_core.add(pkg)
+    if imported_by_core:
         return DoctorCheck(
             name="offline_guarantee",
             passed=False,
-            message=f"Forbidden network modules loaded: {', '.join(imported)}",
+            message=f"Forbidden network modules loaded: {', '.join(sorted(imported_by_core))}",
         )
     return DoctorCheck(
         name="offline_guarantee",

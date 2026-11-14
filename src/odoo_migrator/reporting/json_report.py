@@ -18,20 +18,17 @@ def register_protected_tree(path: str | Path | None) -> None:
 
 
 def is_protected_reference_tree(path: Path | str) -> bool:
-    """Check if path points into a protected Odoo reference tree."""
-    resolved = str(Path(path).resolve()).replace("\\", "/")
+    """Check if resolved path points into a protected Odoo reference tree."""
+    resolved_path = Path(path).resolve()
     for p in _PROTECTED_TREES:
-        if resolved == p or resolved.startswith(p + "/"):
+        if resolved_path.is_relative_to(Path(p).resolve()):
             return True
     env_paths = os.environ.get("ODOO_PROTECTED_TREES", "")
-    for p in env_paths.split(":"):
+    for p in env_paths.split(os.pathsep):
         norm_p = p.strip()
-        if norm_p:
-            res_p = str(Path(norm_p).resolve()).replace("\\", "/")
-            if resolved == res_p or resolved.startswith(res_p + "/"):
-                return True
-    parts = Path(resolved).parts
-    if any(sig in parts for sig in ("odoo19", "enterprise-19.0")):
+        if norm_p and resolved_path.is_relative_to(Path(norm_p).resolve()):
+            return True
+    if any(sig in resolved_path.parts for sig in ("odoo19", "enterprise-19.0", "odoo_versions")):
         return True
     return False
 

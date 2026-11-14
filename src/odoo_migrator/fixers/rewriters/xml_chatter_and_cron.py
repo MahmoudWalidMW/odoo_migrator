@@ -1945,7 +1945,7 @@ def generate_xml_report_tag_patch(
     leading_ws = original_text[line_begin:tag_start]
     indent = leading_ws if leading_ws.strip() == "" else "        "
 
-    from odoo_migrator.rules.starter_rules import KNOWN_COMODEL_MODULE_MAP
+    from odoo_migrator.migration_knowledge.remaps_v19 import KNOWN_COMODEL_MODULE_MAP
     model_underscored = f"model_{rep_model.replace('.', '_')}"
     core_mod = KNOWN_COMODEL_MODULE_MAP.get(rep_model)
     binding_ref = f"{core_mod}.{model_underscored}" if core_mod else model_underscored

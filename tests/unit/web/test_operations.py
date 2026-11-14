@@ -122,3 +122,47 @@ def test_comparison_distinguishes_waivers_and_scope():
     assert len(result["waiver_changes"]) == 1
     assert not compare_reports(left,{**right,"config_fingerprint":"different"})["compatible"]
     assert not compare_reports(left,{**right,"target_index_fingerprint":None})["compatible"]
+
+
+def test_multi_file_partial_failure_reports_exact_modified_files_and_exit_4(project, tmp_path, monkeypatch):
+    """When file 1 succeeds and file 2 fails to write, report exact modified files, FAILED_WRITE, and exit 4."""
+    import odoo_migrator.operations as ops
+
+    root, addon, options = project
+    views2 = addon / "views2.xml"
+    views2.write_text(
+        '<odoo><record id="v3" model="ir.ui.view"><field name="arch" type="xml">'
+        '<tree><field name="name"/></tree></field></record></odoo>\n',
+        encoding="utf-8",
+    )
+    real_atomic_write = ops.atomic_write_text
+    views2_resolved = str(views2.resolve())
+
+    def failing_write(path, content):
+        if str(Path(path).resolve()) == views2_resolved:
+            raise OSError("Simulated write failure")
+        return real_atomic_write(path, content)
+
+    monkeypatch.setattr(ops, "atomic_write_text", failing_write)
+
+    store = Store(tmp_path / "runs")
+    preview = store.put("runs", {
+        "project_id": "p",
+        "cwd": str(root),
+        "command": "fix",
+        "state": "completed",
+        "options": {**options, "propose": True},
+    })
+    preview_result = perform(store, preview)
+    store.save_result(preview["id"], preview_result)
+    apply_run = {
+        **preview,
+        "preview_id": preview["id"],
+        "options": {**options, "safe": True, "allow_dirty": True},
+    }
+    result = perform(store, apply_run)
+
+    assert result["exit_code"] == 4
+    assert result["accounting"]["files_modified_count"] == 1
+    assert any(r["status"] == "failed_write" for r in result["results"])
+    assert "rolled back" not in (result.get("summary") or "").lower()

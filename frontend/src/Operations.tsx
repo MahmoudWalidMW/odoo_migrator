@@ -96,7 +96,7 @@ export function Operation({
             ...detail.options,
             safe: true,
             propose: false,
-            allow_dirty: !Boolean(options.protect_dirty),
+            allow_dirty: Boolean(options.allow_dirty),
             backup_dir: options.backup_dir || undefined,
           }
           previewId = detail.id
@@ -373,12 +373,12 @@ export function Operation({
                 >
                   {path("backup_dir", "Backup directory (optional)")}
                   <Toggle
-                    label="Protect uncommitted Git changes"
-                    value={Boolean(options.protect_dirty)}
-                    onChange={(v) => set("protect_dirty", v)}
+                    label="Allow modifying dirty Git working tree"
+                    value={Boolean(options.allow_dirty)}
+                    onChange={(v) => set("allow_dirty", v)}
                   />
                   <span style={{ fontSize: "0.75rem", color: "var(--cds-text-secondary)", lineHeight: 1.4 }}>
-                    By default, safe fixes can update files with local changes. Turn this on to block the fix whenever Git has uncommitted changes.
+                    Protected by default: safe fixes are blocked when Git has uncommitted changes. Turn this on only to allow fixes on a dirty tree.
                   </span>
                 </div>
               )}
@@ -610,8 +610,8 @@ export function Operation({
             </span>
             <span style={{ color: "var(--cds-text-secondary)" }}>
               Protect uncommitted changes:{" "}
-              <strong style={{ color: options.protect_dirty ? "var(--cds-support-success)" : "var(--cds-text-primary)" }}>
-                {options.protect_dirty ? "Yes" : "No"}
+              <strong style={{ color: !options.allow_dirty ? "var(--cds-support-success)" : "var(--cds-support-warning)" }}>
+                {!options.allow_dirty ? "Yes" : "No"}
               </strong>
             </span>
           </div>
