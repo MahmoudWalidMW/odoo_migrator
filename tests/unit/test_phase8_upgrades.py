@@ -498,7 +498,9 @@ def test_target_verified_xpath_and_dependency_remaps(
 
 
 def test_complex_dynamic_attrs_skipped_ambiguous(tmp_path: Path, rule_engine: RuleEngine):
-    """Complex attrs referencing dynamic symbols (e.g. uid or parent.) must return SKIPPED_AMBIGUOUS."""
+    """Complex attrs referencing dynamic symbols are blocked by FixEngine (SKIPPED_UNSAFE) and skipped as ambiguous by the rewriter."""
+    from odoo_migrator.fixers.rewriters.xml_attrs_states import generate_xml_attrs_patch
+
     fix_engine = FixEngine()
     xml_file = tmp_path / "dynamic_attrs.xml"
     original = (
@@ -517,5 +519,9 @@ def test_complex_dynamic_attrs_skipped_ambiguous(tmp_path: Path, rule_engine: Ru
     findings = rule_engine.evaluate(obs, None, 16, 19)
     assert len(findings) == 1
     res = fix_engine.apply(findings[0], allow_dirty=True)
-    assert res.status == FixStatus.SKIPPED_AMBIGUOUS
+    assert res.status == FixStatus.SKIPPED_UNSAFE
+    from odoo_migrator.rules.starter_rules import get_starter_rule_registry
+    rule = get_starter_rule_registry().get("XML17-VIEW-ATTRS-001")
+    rewriter_plan = generate_xml_attrs_patch(findings[0], rule, original, {})
+    assert rewriter_plan.status == FixStatus.SKIPPED_AMBIGUOUS
     assert xml_file.read_text(encoding="utf-8") == original

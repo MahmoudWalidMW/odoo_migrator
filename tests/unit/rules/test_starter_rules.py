@@ -588,3 +588,54 @@ def test_xml_embedded_subview_does_not_inherit_parent_view_model_renames(rule_en
     rename_findings = [f for f in findings if f.rule_id == "XML19-VIEW-FIELD-RENAME-001"]
     assert len(rename_findings) == 0
 
+
+def test_complex_create_model_multi_evaluates_to_manual_semantic_and_blocks_autofix(rule_engine, tmp_path):
+    """Complex legacy create(self, vals) must emit MANUAL/SEMANTIC finding instead of crashing."""
+    from odoo_migrator.domain.enums import FixPolicy, FixRisk
+    from odoo_migrator.fixers.engine import FixEngine
+    from odoo_migrator.fixers.models import FixStatus
+
+    code = (
+        "from odoo import api, models\n"
+        "class ComplexLoan(models.Model):\n"
+        "    _name = 'hr.loan'\n"
+        "    @api.model\n"
+        "    def create(self, vals):\n"
+        "        if vals.get('fast'):\n"
+        "            return super().create(vals)\n"
+        "        res = super().create(vals)\n"
+        "        res.action_post()\n"
+        "        return res\n"
+    )
+    py_file = tmp_path / "models.py"
+    py_file.write_text(code, encoding="utf-8")
+    obs = PythonScanner.scan_text(code, "custom_mod", str(py_file), "runtime")
+    findings = rule_engine.evaluate(obs, None, source_version=16, target_version=19)
+    create_findings = [f for f in findings if f.rule_id == "PY19-CREATE-MODEL-MULTI-001"]
+    assert len(create_findings) == 1
+    finding = create_findings[0]
+    assert finding.fix_policy is FixPolicy.MANUAL
+    assert finding.fix_risk is FixRisk.SEMANTIC
+
+    fix_engine = FixEngine()
+    res, plan = fix_engine.propose(finding, original_content=code)
+    assert plan is None
+    assert res.status is FixStatus.SKIPPED_UNSAFE
+
+
+def test_rule_engine_evaluator_exception_fails_closed(tmp_path):
+    """Unexpected evaluator exceptions must raise RuleEvaluationError and abort scan/fix."""
+    from odoo_migrator.rules.engine import RuleEngine, RuleEvaluationError
+    from odoo_migrator.rules.starter_rules import get_starter_rule_registry
+
+    code = "from odoo import models\nclass M(models.Model):\n    _name = 'm.test'\n"
+    obs = PythonScanner.scan_text(code, "custom_mod", str(tmp_path / "m.py"), "runtime")
+
+    registry = get_starter_rule_registry()
+    bad_evaluators = {r.evaluator_id: (lambda *a, **kw: 1 / 0) for r in registry.active(16, 19)}
+    engine = RuleEngine(registry=registry, evaluators=bad_evaluators)
+
+    with pytest.raises(RuleEvaluationError):
+        engine.evaluate(obs, None, source_version=16, target_version=19)
+
+

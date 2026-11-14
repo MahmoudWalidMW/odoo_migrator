@@ -8,6 +8,12 @@ KNOWN_PACKS: frozenset[str] = frozenset({
     "target_19",
 })
 
+SUPPORTED_MIGRATION_PAIRS: frozenset[tuple[int, int]] = frozenset({
+    (16, 19),
+    (17, 19),
+    (18, 19),
+})
+
 
 def validate_pack_name(pack_name: str) -> None:
     """Validate that a pack name is known."""

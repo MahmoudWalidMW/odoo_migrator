@@ -14,7 +14,8 @@ from odoo_migrator.domain.enums import Impact, Confidence, Scope
 def test_safe_allowlist_meta_invariant():
     """Prove production safe allowlist strictly matches SAFE_AUTO + MECHANICAL rules and FixerRegistry."""
     # Allowlist size invariant
-    assert len(SAFE_FIX_ALLOWLIST) == 54
+    assert len(SAFE_FIX_ALLOWLIST) == 53
+    assert "MAN19-DEP-COMODEL-001" not in SAFE_FIX_ALLOWLIST
     assert "XML18-VIEW-TREE-LIST-001" in SAFE_FIX_ALLOWLIST
     assert "XML18-VIEW-TYPE-TREE-001" in SAFE_FIX_ALLOWLIST
     assert "PY19-FIELD-PARAM-BOOL-STRING-001" in SAFE_FIX_ALLOWLIST

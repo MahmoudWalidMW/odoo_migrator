@@ -67,6 +67,15 @@ class Config:
                 f"migration.from_version ({self.migration.from_version}) "
                 f"must be strictly less than to_version ({self.migration.to_version})."
             )
+        else:
+            from odoo_migrator.rules.packs import SUPPORTED_MIGRATION_PAIRS
+
+            if (self.migration.from_version, self.migration.to_version) not in SUPPORTED_MIGRATION_PAIRS:
+                supported = ", ".join(f"{s}->{t}" for s, t in sorted(SUPPORTED_MIGRATION_PAIRS))
+                errors.append(
+                    f"Unsupported migration version pair {self.migration.from_version}->{self.migration.to_version}. "
+                    f"Supported transitions: {supported}."
+                )
         if not self.project.addons_paths:
             errors.append("project.addons_paths must not be empty.")
         return errors

@@ -2,7 +2,7 @@
 
 from typing import Any, Iterable
 
-from odoo_migrator.domain.enums import EvidenceType, Scope
+from odoo_migrator.domain.enums import EvidenceType, FixPolicy, Scope
 from odoo_migrator.domain.evidence import Evidence
 from odoo_migrator.domain.finding import Finding, compute_fingerprint
 from odoo_migrator.rules.evaluation import (
@@ -27,6 +27,10 @@ def map_source_evidence_type(scanner: str) -> EvidenceType:
         "javascript_syntax": EvidenceType.ASSET,
     }
     return mapping.get(scanner, EvidenceType.HEURISTIC)
+
+
+class RuleEvaluationError(RuntimeError):
+    """Raised when a rule evaluator crashes unexpectedly (fail-closed scan boundary)."""
 
 
 class RuleEngine:
@@ -73,7 +77,7 @@ class RuleEngine:
                     continue
 
                 obs_scope = Scope(observation.scope)
-                if not self.scope_policy.is_applicable(rule.scopes, obs_scope):
+                if not self.scope_policy.is_applicable(rule.scopes, obs_scope, allow_test_demo=True):
                     continue
 
                 eval_context: dict[str, Any] = {
@@ -83,7 +87,15 @@ class RuleEngine:
                 }
                 if project_context:
                     eval_context.update(project_context)
-                result = evaluator(rule, observation, target_index, eval_context)
+                try:
+                    result = evaluator(rule, observation, target_index, eval_context)
+                except Exception as exc:
+                    loc = getattr(observation, "span", None)
+                    line_no = getattr(loc, "start_line", "?") if loc is not None else "?"
+                    raise RuleEvaluationError(
+                        f"Evaluator '{rule.evaluator_id}' for rule '{rule.rule_id}' failed on "
+                        f"{observation.file}:{line_no}: {exc}"
+                    ) from exc
 
                 # Findings are ONLY created when the evaluator confirms MATCH
                 if result.state is EvaluationState.MATCH:
@@ -217,6 +229,8 @@ class RuleEngine:
             or result.target_context.get("fix_policy")
             or rule.fix_policy
         )
+        if obs_scope in (Scope.TEST, Scope.DEMO, Scope.VENDOR, Scope.DESCRIPTION, Scope.GENERATED):
+            effective_fix_policy = FixPolicy.MANUAL
         effective_fix_risk = (
             (item.get("fix_risk") if item else None)
             or result.target_context.get("fix_risk")

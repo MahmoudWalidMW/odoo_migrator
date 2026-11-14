@@ -21,10 +21,18 @@ def block_network(monkeypatch):
 
 
 def test_core_runtime_never_imports_network_libraries():
-    """Verify runtime does not import requests, httpx, urllib.request, or openai."""
-    forbidden = ["requests", "httpx", "urllib.request", "openai"]
-    for mod in forbidden:
-        assert mod not in sys.modules, f"Forbidden module '{mod}' is loaded in runtime!"
+    """Verify runtime does not import requests, httpx, urllib.request, or openai in a clean process."""
+    import subprocess
+
+    script = (
+        "import sys; "
+        "import odoo_migrator.cli, odoo_migrator.analysis, odoo_migrator.doctor, odoo_migrator.operations; "
+        "forbidden = ['requests', 'httpx', 'urllib.request', 'openai']; "
+        "loaded = [m for m in forbidden if m in sys.modules]; "
+        "assert not loaded, f'Forbidden modules loaded: {loaded}'"
+    )
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
 def test_offline_doctor_scan_and_report(tmp_path: Path, block_network):

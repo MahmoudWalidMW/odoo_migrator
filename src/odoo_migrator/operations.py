@@ -61,6 +61,10 @@ def scan(cfg, options):
 
 
 def prepare_fixes(cfg, options):
+    from odoo_migrator.reporting.json_report import register_protected_tree
+
+    register_protected_tree(cfg.target.community_path)
+    register_protected_tree(cfg.target.enterprise_path)
     target = options.get("target_path")
     targets = [Path(target).resolve()] if target else [
         Path(p).resolve() for p in (cfg.project.addons_paths if options.get("config") or options.get("addons_paths") else ["."])
@@ -75,7 +79,7 @@ def prepare_fixes(cfg, options):
     observations = []
     scanner = ScannerOrchestrator()
     for path in targets:
-        obs, _ = scanner.scan_path(path, absolute_paths=True)
+        obs, _ = scanner.scan_path(path, absolute_paths=True, scan_config=cfg.scan)
         observations.extend(obs)
     context = build_project_context(None, observations)
     findings = RuleEngine(rules, evaluators=build_starter_evaluator_registry()).evaluate(

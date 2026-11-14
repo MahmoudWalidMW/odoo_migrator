@@ -498,8 +498,15 @@ def generate_manifest_add_comodel_depend_patch(
         (finding.metadata or {}).get("dependency")
         or (finding.metadata or {}).get("missing_dependency")
         or (context or {}).get("dependency")
-        or "point_of_sale"
     )
+    if not isinstance(required_dep, str) or not required_dep:
+        return FixResult(
+            rule_id=rule.rule_id,
+            file_path=finding.file_path,
+            status=FixStatus.SKIPPED_AMBIGUOUS,
+            reason="Missing provider dependency in finding metadata; automatic dependency guessing is disabled.",
+            finding_id=finding.id,
+        )
     for elt in depends_node.elts:
         if isinstance(elt, ast.Constant) and elt.value == required_dep:
             return FixResult(

@@ -173,6 +173,14 @@ def run_migration_scan(
     - Deterministic findings and canonical fingerprints.
     """
     # 1. Discovery
+    from odoo_migrator.rules.packs import SUPPORTED_MIGRATION_PAIRS
+
+    pair = (config.migration.from_version, config.migration.to_version)
+    if pair not in SUPPORTED_MIGRATION_PAIRS:
+        supported = ", ".join(f"{s}->{t}" for s, t in sorted(SUPPORTED_MIGRATION_PAIRS))
+        raise ValueError(
+            f"Unsupported migration version pair {pair[0]}->{pair[1]}. Supported transitions: {supported}."
+        )
     discovery = discover_addons(config.project.addons_paths)
 
     # 2. Strict duplicate module rejection
@@ -223,8 +231,11 @@ def run_migration_scan(
             ),
         })
 
+    skipped_scopes: set[str] = set()
     for mod in sorted(discovery.modules.values(), key=lambda m: m.name):
-        observations, parse_diagnostics = orchestrator.scan_discovered_module(mod, absolute_paths=False)
+        observations, parse_diagnostics = orchestrator.scan_discovered_module(
+            mod, absolute_paths=False, scan_config=config.scan, skipped_scopes=skipped_scopes,
+        )
         all_observations.extend(observations)
         all_diagnostics.extend([d.to_dict() if hasattr(d, "to_dict") else dict(d) for d in parse_diagnostics])
 
@@ -255,6 +266,7 @@ def run_migration_scan(
         target_index_fingerprint=target_fp,
         target_index_coverage=target_coverage,
         rule_set_fingerprint=rule_set_fp,
+        ignored_scopes=sorted(skipped_scopes),
     )
     report.sort_findings()
     report.compute_summary()

@@ -2368,7 +2368,7 @@ def generate_py_renamed_field_path_patch(
     context: dict[str, Any],
 ) -> PatchPlan | FixResult:
     """Remap renamed core fields in @api.depends(...) and related='...' paths."""
-    from odoo_migrator.rules.starter_rules import remap_field_path
+    from odoo_migrator.migration_knowledge.remaps_v19 import remap_field_path
 
     try:
         tree = ast.parse(original_text)

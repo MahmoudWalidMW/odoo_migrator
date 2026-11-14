@@ -1695,7 +1695,7 @@ def _eval_xml_view_model_renamed(
     if observation.kind != "VIEW_MODEL":
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a VIEW_MODEL observation.")
     old_model = str((observation.data or {}).get("model") or "").strip()
-    from odoo_migrator.fixers.rewriters.py_simple_rewriters import KNOWN_ODOO19_MODEL_RENAMES
+    from odoo_migrator.migration_knowledge.remaps_v19 import KNOWN_ODOO19_MODEL_RENAMES
     if old_model in KNOWN_ODOO19_MODEL_RENAMES:
         new_model = KNOWN_ODOO19_MODEL_RENAMES[old_model]
         can_auto_remap = target_index is None or target_index.has_model(new_model)
@@ -1727,7 +1727,7 @@ def _eval_xml_record_ref_remap(
     """Match XML_FIELD_REF or XML_ELEMENT_GROUPS referencing obsolete XML IDs with known remappings."""
     if observation.kind not in ("XML_FIELD_REF", "XML_ELEMENT_GROUPS"):
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_FIELD_REF or XML_ELEMENT_GROUPS observation.")
-    from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _KNOWN_XML_REF_REMAPS
+    from odoo_migrator.migration_knowledge.remaps_v19 import KNOWN_XML_REF_REMAPS as _KNOWN_XML_REF_REMAPS
     data = observation.data or {}
     matched_refs: list[tuple[str, str]] = []
     if observation.kind == "XML_FIELD_REF":
@@ -1907,9 +1907,9 @@ def _eval_legacy_attrs(
             try:
                 attrs_dict = ast.literal_eval(str(attrs).strip())
                 if isinstance(attrs_dict, dict) and attrs_dict:
-                    from odoo_migrator.fixers.rewriters.xml_attrs_states import (
-                        _ALLOWED_ATTR_KEYS,
-                        _convert_domain_to_expr,
+                    from odoo_migrator.migration_knowledge.remaps_v19 import (
+                        ALLOWED_ATTR_KEYS as _ALLOWED_ATTR_KEYS,
+                        convert_domain_to_expr as _convert_domain_to_expr,
                     )
                     if all(k in _ALLOWED_ATTR_KEYS for k in attrs_dict):
                         exprs = [_convert_domain_to_expr(v) for v in attrs_dict.values()]
@@ -1959,7 +1959,7 @@ def _eval_legacy_states(
         tag = (observation.data or {}).get("tag", "element")
         can_auto_fix = False
         if not attrs and not invisible:
-            from odoo_migrator.fixers.rewriters.xml_attrs_states import _VALID_IDENTIFIER
+            from odoo_migrator.migration_knowledge.remaps_v19 import VALID_IDENTIFIER as _VALID_IDENTIFIER
             states_list = [s.strip() for s in str(states).split(",") if s.strip()]
             can_auto_fix = bool(states_list and all(_VALID_IDENTIFIER.match(s) for s in states_list))
 
@@ -2039,7 +2039,7 @@ def _eval_manifest_missing_dep(
     if not missing_deps:
         return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="All dependencies exist in target index.")
 
-    from odoo_migrator.fixers.rewriters.manifest_version import _KNOWN_MODULE_REMAPS as _MERGED_MODULE_REMAPS
+    from odoo_migrator.migration_knowledge.remaps_v19 import KNOWN_MODULE_REMAPS as _MERGED_MODULE_REMAPS
 
     items = []
     for dep in missing_deps:
@@ -2186,7 +2186,7 @@ def _eval_view_inherit_missing(
             reason="Handled by specialized rule XML19-ACCOUNT-REPORTS-TEMPLATE-001.",
         )
 
-    from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _KNOWN_VIEW_INHERIT_REMAPS
+    from odoo_migrator.migration_knowledge.remaps_v19 import KNOWN_VIEW_INHERIT_REMAPS as _KNOWN_VIEW_INHERIT_REMAPS
     mapped_view = _KNOWN_VIEW_INHERIT_REMAPS.get(parent_xmlid)
     if mapped_view and (target_index is None or not target_index.has_xmlid(parent_xmlid)):
         new_mod = mapped_view.split(".", 1)[0] if "." in mapped_view else ""
@@ -2389,7 +2389,9 @@ def _eval_view_xpath_broken(
         )
 
     if isinstance(matched, list) and len(matched) == 0:
-        from odoo_migrator.fixers.rewriters.xml_chatter_and_cron import _candidate_xpath_replacements
+        from odoo_migrator.migration_knowledge.remaps_v19 import (
+            candidate_xpath_replacements as _candidate_xpath_replacements,
+        )
         can_auto_remap = False
         for cand_expr, cand_reason in _candidate_xpath_replacements(selector, parent_xmlid):
             try:
@@ -2536,7 +2538,7 @@ def _eval_model_inherit_missing(
             unknown_res = res
 
     if missing_models:
-        from odoo_migrator.fixers.rewriters.py_simple_rewriters import KNOWN_ODOO19_MODEL_RENAMES
+        from odoo_migrator.migration_knowledge.remaps_v19 import KNOWN_ODOO19_MODEL_RENAMES
         can_auto_remap = all(
             m in KNOWN_ODOO19_MODEL_RENAMES
             and (target_index is None or target_index.has_model(KNOWN_ODOO19_MODEL_RENAMES[m]))
@@ -3379,8 +3381,8 @@ MAN19_DEP_COMODEL_MISSING = RuleDefinition(
     scopes=(Scope.RUNTIME,),
     impact=Impact.BLOCKER,
     confidence=Confidence.CONFIRMED,
-    fix_policy=FixPolicy.SAFE_AUTO,
-    fix_risk=FixRisk.MECHANICAL,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
     evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
     evaluator_id="manifest_comodel_depend",
     lifecycle=RuleLifecycle.PROMOTED,
@@ -5145,6 +5147,8 @@ def _eval_py_create_model_multi(
                 "model": model_name,
                 "create_pattern": create_pattern,
                 "create_param": param_name,
+                "fix_policy": FixPolicy.MANUAL,
+                "fix_risk": FixRisk.SEMANTIC,
             },
             evidence=(
                 EvidenceResolution(
@@ -5154,8 +5158,6 @@ def _eval_py_create_model_multi(
                     details={"model": model_name, "create_pattern": create_pattern, "create_param": param_name},
                 ),
             ),
-            fix_policy_override=FixPolicy.MANUAL,
-            fix_risk_override=FixRisk.SEMANTIC,
         )
 
     return RuleEvaluationResult(

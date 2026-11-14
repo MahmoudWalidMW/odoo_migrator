@@ -179,3 +179,140 @@ def test_multi_tree_views_in_one_file(tmp_path: Path, fix_engine: FixEngine):
     assert "<list string=\"Partners First\">" in final_content
     assert "<list string=\"Partners Second\" editable=\"bottom\">" in final_content
     assert "<tree" not in final_content
+
+
+@pytest.mark.parametrize(
+    "rule_id",
+    [
+        "MAN19-DEP-MISSING-001",
+        "XML19-VIEW-INHERIT-MISSING-001",
+        "XML19-VIEW-XPATH-BROKEN-001",
+        "PY19-MODEL-INHERIT-MISSING-001",
+        "XML17-VIEW-ATTRS-001",
+        "XML17-VIEW-STATES-001",
+    ],
+)
+def test_manual_or_semantic_finding_never_bypasses_fix_policy(tmp_path: Path, rule_id: str):
+    """SAFE-02: Per-finding MANUAL or non-MECHANICAL overrides reject before rewriter invocation."""
+    from odoo_migrator.domain.enums import Confidence, FixPolicy, FixRisk, Impact, Scope
+    from odoo_migrator.domain.finding import Finding
+
+    target_file = tmp_path / "sample.xml"
+    target_file.write_text("<odoo><record id='v' model='ir.ui.view'/></odoo>\n", encoding="utf-8")
+
+    manual_finding = Finding.create(
+        id="manual-test-id",
+        rule_id=rule_id,
+        file_path=str(target_file),
+        start_line=1,
+        end_line=1,
+        structural_locator="XML_RECORD:1",
+        impact=Impact.BLOCKER,
+        confidence=Confidence.CONFIRMED,
+        scope=Scope.RUNTIME,
+        title="Manual override test",
+        message="Downgraded to manual",
+        suggestion="Fix manually",
+        fix_policy=FixPolicy.MANUAL,
+        fix_risk=FixRisk.SEMANTIC,
+    )
+
+    engine = FixEngine()
+    res, plan = engine.propose(manual_finding)
+    assert plan is None
+    assert res.status is FixStatus.SKIPPED_UNSAFE
+
+    results, accounting = engine.run([manual_finding], propose=True)
+    assert len(results) == 1
+    assert results[0].status is FixStatus.SKIPPED_UNSAFE
+    assert accounting.patches_proposed == 0
+
+    semantic_finding = Finding.create(
+        id="semantic-test-id",
+        rule_id=rule_id,
+        file_path=str(target_file),
+        start_line=1,
+        end_line=1,
+        structural_locator="XML_RECORD:1",
+        impact=Impact.BLOCKER,
+        confidence=Confidence.CONFIRMED,
+        scope=Scope.RUNTIME,
+        title="Semantic risk test",
+        message="Downgraded to semantic",
+        suggestion="Fix manually",
+        fix_policy=FixPolicy.SAFE_AUTO,
+        fix_risk=FixRisk.SEMANTIC,
+    )
+    res2, plan2 = engine.propose(semantic_finding)
+    assert plan2 is None
+    assert res2.status is FixStatus.SKIPPED_UNSAFE
+
+
+def test_sequential_fixes_preserve_unique_orig_backups(tmp_path):
+    """Two sequential safe fixes on the same file must create two distinct .orig backups."""
+    target = tmp_path / "partner_view.xml"
+    original_content = (
+        '<odoo>\n'
+        '    <record id="view_partner_tree" model="ir.ui.view">\n'
+        '        <field name="arch" type="xml">\n'
+        '            <tree><field name="name"/></tree>\n'
+        '        </field>\n'
+        '    </record>\n'
+        '</odoo>\n'
+    )
+    target.write_text(original_content, encoding="utf-8")
+
+    backup_dir = tmp_path / "backups"
+    finding1 = make_finding(str(target), line=4)
+    engine = FixEngine()
+    res1, _ = engine.run([finding1], safe=True, allow_dirty=True, backup_dir=backup_dir)
+    assert res1[0].status is FixStatus.APPLIED
+    after_first = target.read_text(encoding="utf-8")
+
+    second_content = after_first.replace(
+        '</odoo>',
+        '    <record id="view_partner_tree_2" model="ir.ui.view">\n'
+        '        <field name="arch" type="xml">\n'
+        '            <tree><field name="email"/></tree>\n'
+        '        </field>\n'
+        '    </record>\n'
+        '</odoo>',
+    )
+    target.write_text(second_content, encoding="utf-8")
+    finding2 = make_finding(str(target), line=9)
+    res2, _ = engine.run([finding2], safe=True, allow_dirty=True, backup_dir=backup_dir)
+    assert res2[0].status is FixStatus.APPLIED
+
+    backups = sorted(backup_dir.glob("*.orig"))
+    assert len(backups) == 2
+    contents = {b.read_text(encoding="utf-8") for b in backups}
+    assert original_content in contents
+    assert second_content in contents
+    assert after_first != original_content
+
+
+def test_reference_tree_containment_avoids_substring_false_positives_and_blocks_symlinks(tmp_path):
+    """Unrelated paths containing 'odoo19' as a substring are allowed; registered trees and symlinks are blocked."""
+    from odoo_migrator.reporting.json_report import is_protected_reference_tree, register_protected_tree
+
+    project_dir = tmp_path / "client_odoo19_migration" / "custom_addons"
+    project_dir.mkdir(parents=True)
+    mod_file = project_dir / "models.py"
+    mod_file.write_text("# ok", encoding="utf-8")
+
+    assert _is_readonly_reference_tree(mod_file) is False
+    assert is_protected_reference_tree(mod_file) is False
+
+    ref_tree = tmp_path / "vendor_ref_source"
+    ref_tree.mkdir()
+    ref_file = ref_tree / "base.py"
+    ref_file.write_text("# ref", encoding="utf-8")
+    register_protected_tree(ref_tree)
+
+    symlink_into_ref = tmp_path / "alias_to_ref"
+    symlink_into_ref.symlink_to(ref_tree)
+
+    assert _is_readonly_reference_tree(ref_file) is True
+    assert is_protected_reference_tree(ref_file) is True
+    assert _is_readonly_reference_tree(symlink_into_ref / "base.py") is True
+    assert is_protected_reference_tree(symlink_into_ref / "base.py") is True
