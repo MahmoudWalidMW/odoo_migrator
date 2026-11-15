@@ -1,6 +1,6 @@
 id = "inc_009_res_config_settings_data_key"
 provenance = "MINIMIZED_FROM_REAL_INCIDENT"
-capability = "SAFE_AUTO_FIX"
+capability = "PRODUCTION_RULE_REGRESSION"
 source_version = 16
 target_version = 19
 kind = "odoo.tools.convert.ParseError"

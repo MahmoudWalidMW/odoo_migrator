@@ -1,0 +1,12 @@
+id = "inc_013_xml_view_expr_field_missing"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "TARGET_INDEX_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "odoo.tools.convert.ParseError"
+root_cause = "Inline view expression references a field absent from target Odoo 19 model."
+verified_on_real_upgrade = true
+expected_findings = []
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "campaign_runtime"
