@@ -1,0 +1,13 @@
+<odoo>
+    <record id="sample_payment_form" model="ir.ui.view">
+        <field name="name">sample.payment.form</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header" position="inside">
+                <button name="action_sample" string="Sample" type="object"
+                        invisible="is_internal_transfer == True or payment_type != 'outbound'"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

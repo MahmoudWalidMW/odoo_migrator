@@ -1,0 +1,5 @@
+<odoo>
+    <record id="stock_account.menu_valuation" model="ir.ui.menu">
+        <field name="name">Valuation</field>
+    </record>
+</odoo>

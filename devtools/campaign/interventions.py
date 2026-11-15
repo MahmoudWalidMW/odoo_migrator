@@ -137,7 +137,12 @@ class ManualInterventionLedger:
                 "SAFE_AUTO findings must be fixed by FixEngine."
             )
 
-        rel_file = self._normalize_rel_path(matched_finding.file_path)
+        module_name = str(
+            (matched_finding.metadata or {}).get("module")
+            or (matched_finding.target_context or {}).get("source_provider")
+            or ""
+        ).strip()
+        rel_file = self._normalize_rel_path(matched_finding.file_path, module_name=module_name)
         target_file = (self.workspace.working_dir / rel_file).resolve()
         if not target_file.is_relative_to(self.workspace.working_dir.resolve()):
             raise PermissionError(f"Target file escapes working directory: {target_file}")
@@ -243,12 +248,16 @@ class ManualInterventionLedger:
                 f"(before={before_asserts}, after={after_asserts})."
             )
 
-    def _normalize_rel_path(self, file_path: str) -> str:
+    def _normalize_rel_path(self, file_path: str, module_name: str = "") -> str:
         p = Path(file_path)
         if p.is_absolute():
             return p.resolve().relative_to(self.workspace.working_dir.resolve()).as_posix()
         direct = self.workspace.working_dir / p
         if not direct.is_file():
+            if module_name:
+                mod_cand = self.workspace.working_dir / module_name / p
+                if mod_cand.is_file():
+                    return mod_cand.relative_to(self.workspace.working_dir).as_posix()
             matches = [cand for cand in self.workspace.working_dir.glob(f"*/{p.as_posix()}") if cand.is_file()]
             if len(matches) == 1:
                 return matches[0].relative_to(self.workspace.working_dir).as_posix()

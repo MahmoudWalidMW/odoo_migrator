@@ -348,10 +348,16 @@ class PythonScanner(ast.NodeVisitor):
         for alias in node.names: self.add("FROM_IMPORT", node, {"module": node.module, "name": alias.name, "asname": alias.asname, "level": node.level})
     def visit_ClassDef(self, node):
         model_name, model_certainty = self._inspect_class_model(node)
+        has_inherit = any(
+            (isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id in {"_inherit", "_inherits"} for t in stmt.targets))
+            or (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id in {"_inherit", "_inherits"})
+            for stmt in node.body
+        )
         class_ctx = {
             "class": node.name,
             "model_name": model_name,
             "model_certainty": model_certainty.value,
+            "has_inherit": has_inherit,
         }
         self.class_context_stack.append(class_ctx)
         self.add("CLASS", node, {"name": node.name, "bases": [_name(x) for x in node.bases], "decorators": [_name(x) for x in node.decorator_list]}, context=class_ctx)
@@ -428,7 +434,8 @@ class PythonScanner(ast.NodeVisitor):
                         val_str = k.value.value.strip()
                         if val_str in ("True", "False", "1", "0"):
                             self.add("FIELD_PARAM_BOOL_STRING", k, {"field_name": target.id, "param": k.arg, "value": val_str}, context=self.current_context)
-                self.add("FIELD", node, {"name": target.id, "type": field_type, "arguments": positional, "keywords": kwargs, "comodel": comodel, "related": kwargs.get("related")}, context=self.current_context, certainty=certainty)
+                has_comodel_arg = bool(node.value.args) or any(k.arg in {"comodel_name", "related"} for k in node.value.keywords)
+                self.add("FIELD", node, {"name": target.id, "type": field_type, "arguments": positional, "keywords": kwargs, "comodel": comodel, "related": kwargs.get("related"), "has_comodel_arg": has_comodel_arg}, context=self.current_context, certainty=certainty)
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node):
@@ -449,6 +456,7 @@ class PythonScanner(ast.NodeVisitor):
                     val_str = k.value.value.strip()
                     if val_str in ("True", "False", "1", "0"):
                         self.add("FIELD_PARAM_BOOL_STRING", k, {"field_name": target.id, "param": k.arg, "value": val_str}, context=self.current_context)
+            has_comodel_arg = bool(node.value.args) or any(k.arg in {"comodel_name", "related"} for k in node.value.keywords)
             self.add(
                 "FIELD",
                 node,
@@ -459,6 +467,7 @@ class PythonScanner(ast.NodeVisitor):
                     "keywords": kwargs,
                     "comodel": comodel,
                     "related": kwargs.get("related"),
+                    "has_comodel_arg": has_comodel_arg,
                 },
                 context=self.current_context,
                 certainty=certainty,

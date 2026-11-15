@@ -229,7 +229,9 @@ class RuleEngine:
             or result.target_context.get("fix_policy")
             or rule.fix_policy
         )
-        if obs_scope in (Scope.TEST, Scope.DEMO, Scope.VENDOR, Scope.DESCRIPTION, Scope.GENERATED):
+        if obs_scope in (Scope.TEST, Scope.DEMO, Scope.VENDOR, Scope.GENERATED) or (
+            obs_scope is Scope.DESCRIPTION and Scope.DESCRIPTION not in rule.scopes
+        ):
             effective_fix_policy = FixPolicy.MANUAL
         effective_fix_risk = (
             (item.get("fix_risk") if item else None)

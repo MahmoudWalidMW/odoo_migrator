@@ -27,7 +27,7 @@ class FatalSourceIntegrityError(RuntimeError):
     """Raised when the original customer source directory is modified in any way."""
 
 
-IGNORED_DIR_NAMES = frozenset({".git", "__pycache__", ".pytest_cache", ".odoo-migrator"})
+IGNORED_DIR_NAMES = frozenset({".git", "__pycache__", ".pytest_cache", ".odoo-migrator", ".idea"})
 
 
 def compute_directory_manifest(root: str | Path) -> dict[str, str]:
@@ -180,7 +180,7 @@ class WorkspaceManager:
                 "include_tests = true",
                 "include_demo = true",
                 "include_vendor = false",
-                "include_description_assets = false",
+                "include_description_assets = true",
                 "",
                 "[output]",
                 f"json_report = {json.dumps(report_out)}",

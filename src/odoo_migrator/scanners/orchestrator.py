@@ -10,6 +10,7 @@ from odoo_migrator.discovery.manifests import parse_manifest
 
 from typing import Any
 
+from .csv import CsvScanner
 from .javascript import JavaScriptScanner
 from .manifest import ManifestScanner
 from .description import DescriptionScanner
@@ -140,6 +141,8 @@ class ScannerOrchestrator:
                 result.extend(PythonScanner.scan_text(text, context.module, file_id, scope))
             elif path.suffix == ".xml":
                 result.extend(XmlScanner.scan_text(text, context.module, file_id, scope))
+            elif path.suffix == ".csv":
+                result.extend(CsvScanner.scan_text(text, context.module, file_id, scope))
             elif path.suffix in {".js", ".ts"}:
                 result.extend(JavaScriptScanner.scan_text(text, context.module, file_id, scope, classification.is_runtime_referenced_vendor or relative in runtime_assets))
             elif relative == "static/description/index.html":
@@ -213,6 +216,8 @@ class ScannerOrchestrator:
                 obs = PythonScanner.scan_text(text, module_name, file_id, scope)
             elif ext == ".xml":
                 obs = XmlScanner.scan_text(text, module_name, file_id, scope)
+            elif ext == ".csv":
+                obs = CsvScanner.scan_text(text, module_name, file_id, scope)
             elif ext in {".js", ".ts"}:
                 obs = JavaScriptScanner.scan_text(text, module_name, file_id, scope)
             elif rel_posix == "static/description/index.html":

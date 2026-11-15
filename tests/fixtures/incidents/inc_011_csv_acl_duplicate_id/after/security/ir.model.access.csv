@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_demo_model_user,access_demo_model_user,model_demo_model,base.group_user,1,1,1,0
+access_demo_model_system,access_demo_model_system,model_demo_model,base.group_system,1,1,1,1

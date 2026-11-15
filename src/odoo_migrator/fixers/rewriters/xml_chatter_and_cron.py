@@ -1726,11 +1726,15 @@ def generate_xml_res_groups_category_patch(
     ]
 
     # Check if privilege record already exists in the file
-    existing_priv = any(
-        rec.get("id") in (priv_id, priv_ref)
-        for rec in root.xpath(".//record[@model='res.groups.privilege']")
+    existing_priv_rec = next(
+        (
+            rec
+            for rec in root.xpath(".//record[@model='res.groups.privilege']")
+            if rec.get("id") in (priv_id, priv_ref)
+        ),
+        None,
     )
-    if not existing_priv and target_group_rec.sourceline:
+    if target_group_rec.sourceline:
         rec_line_idx = target_group_rec.sourceline - 1
         rec_line_start = sum(len(line) for line in lines[:rec_line_idx])
         rec_indent_match = re.match(r"^([ \t]*)", lines[rec_line_idx])
@@ -1742,14 +1746,45 @@ def generate_xml_res_groups_category_patch(
             f'{inner_indent}<field name="category_id" ref="{cat_ref}"/>\n'
             f'{rec_indent}</record>\n\n'
         )
-        edits.append(
-            SourceEdit(
-                start_byte=rec_line_start,
-                end_byte=rec_line_start,
-                replacement=priv_block,
-                description=f"Insert res.groups.privilege record '{priv_id}' for category '{cat_ref}'",
+        if existing_priv_rec is None:
+            edits.append(
+                SourceEdit(
+                    start_byte=rec_line_start,
+                    end_byte=rec_line_start,
+                    replacement=priv_block,
+                    description=f"Insert res.groups.privilege record '{priv_id}' for category '{cat_ref}'",
+                )
             )
-        )
+        elif existing_priv_rec.sourceline and existing_priv_rec.sourceline > target_group_rec.sourceline:
+            # Move existing privilege record above this earlier res.groups record.
+            priv_start_idx = existing_priv_rec.sourceline - 1
+            priv_end_idx = priv_start_idx
+            while priv_end_idx < len(lines) and "</record>" not in lines[priv_end_idx]:
+                priv_end_idx += 1
+            if priv_end_idx < len(lines):
+                priv_end_idx += 1
+                if priv_end_idx < len(lines) and not lines[priv_end_idx].strip():
+                    priv_end_idx += 1
+                priv_char_start = sum(len(line) for line in lines[:priv_start_idx])
+                priv_char_end = sum(len(line) for line in lines[:priv_end_idx])
+                edits.append(
+                    SourceEdit(
+                        start_byte=rec_line_start,
+                        end_byte=rec_line_start,
+                        replacement=priv_block,
+                        description=f"Move res.groups.privilege record '{priv_id}' before first res.groups consumer",
+                    )
+                )
+                edits.append(
+                    SourceEdit(
+                        start_byte=priv_char_start,
+                        end_byte=priv_char_end,
+                        replacement="",
+                        description=f"Remove later duplicate position of res.groups.privilege record '{priv_id}'",
+                    )
+                )
+
+    edits.sort(key=lambda e: e.start_byte)
 
     return PatchPlan(
         finding_id=finding.id,
@@ -2145,7 +2180,7 @@ def _transform_res_config_arch_node(arch_el: etree._Element, inherit_id: str) ->
         )
         if expr.strip() in ("//div[hasclass('settings')]", '//div[hasclass("settings")]'):
             new_expr = f"//app[@name='{mod_prefix}']" if mod_prefix else "//form"
-        elif "app_settings_block" in expr:
+        elif "app_settings_block" in expr or "@data-key" in expr:
             m_key = re.search(r"@data-key=['\"]([^'\"]+)['\"]", expr)
             app_name = m_key.group(1) if m_key else mod_prefix
             if "/div[1]" in expr and app_name:

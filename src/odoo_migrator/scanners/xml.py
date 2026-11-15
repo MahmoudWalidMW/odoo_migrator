@@ -1,3 +1,4 @@
+import ast
 import re
 from lxml import etree
 from .models import Observation, ResolutionCertainty, SourceSpan, normalized
@@ -31,6 +32,55 @@ WELL_KNOWN_SUBVIEW_FIELD_COMODELS: dict[tuple[str | None, str], str] = {
     ("account.move", "invoice_line_ids"): "account.move.line",
     ("account.move", "line_ids"): "account.move.line",
 }
+
+
+_VIEW_EXPR_BUILTINS = frozenset({
+    "True", "False", "None", "context", "uid", "id", "parent",
+    "active_id", "active_ids", "active_model", "env", "user",
+    "today", "now", "datetime", "date", "time", "relativedelta",
+    "len", "bool", "int", "str", "float", "list", "dict", "set",
+    "tuple", "any", "all", "sum", "min", "max", "abs", "round",
+})
+
+
+def _extract_view_expr_identifiers(expr: str) -> list[str]:
+    """Return top-level field-like identifier names referenced in an Odoo 17+ view expression."""
+    stripped = (expr or "").strip()
+    if not stripped or stripped in {"0", "1", "True", "False"}:
+        return []
+    try:
+        tree = ast.parse(stripped, mode="eval")
+    except SyntaxError:
+        return []
+    call_funcs = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    names: set[str] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in call_funcs:
+            if n.id not in _VIEW_EXPR_BUILTINS:
+                names.add(n.id)
+    return sorted(names)
+
+
+def _extract_view_ids_eval_tree_modes(eval_val: str) -> list[str]:
+    """Return 'view_mode' string values containing 'tree' from a view_ids eval expression."""
+    try:
+        tree = ast.parse(eval_val, mode="eval")
+    except SyntaxError:
+        return []
+    matched: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                if (
+                    isinstance(k, ast.Constant)
+                    and k.value == "view_mode"
+                    and isinstance(v, ast.Constant)
+                    and isinstance(v.value, str)
+                ):
+                    modes = [m.strip() for m in v.value.split(",") if m.strip()]
+                    if "tree" in modes:
+                        matched.append(v.value)
+    return matched
 
 
 class XmlScanner:
@@ -138,7 +188,7 @@ class XmlScanner:
                                     el.tag == "xpath"
                                     and any(
                                         tok in (el.get("expr") or "")
-                                        for tok in ("app_settings_block", "o_settings_container")
+                                        for tok in ("app_settings_block", "o_settings_container", "@data-key")
                                     )
                                 )
                             )
@@ -158,6 +208,12 @@ class XmlScanner:
                 add("XML_RECORD",node,rec_data)
             if node.tag == "report":
                 add("REPORT_TAG", node, dict(a))
+            if node.tag == "record":
+                rec_id = (a.get("id") or "").strip()
+                if "." in rec_id:
+                    target_mod = rec_id.split(".", 1)[0]
+                    if target_mod and target_mod != module:
+                        add("XML_RECORD_UPDATE_EXT", node, {"xmlid": rec_id, "target_module": target_mod, "model": a.get("model")})
             if node.tag == "field":
                 add("XML_FIELD",node,{"name":a.get("name"),"position":a.get("position"),"attrs":a.get("attrs"),"states":a.get("states"),"invisible":a.get("invisible"),"readonly":a.get("readonly"),"required":a.get("required"),"groups":a.get("groups"),"domain":a.get("domain"),"context":a.get("context"),"ref":a.get("ref"),"eval":a.get("eval"),"text":(node.text or "").strip() or None})
                 parent_rec = next((p for p in node.iterancestors() if p.tag == "record"), None)
@@ -180,6 +236,20 @@ class XmlScanner:
                     val = (node.text or "").strip()
                     if val:
                         add("ACT_WINDOW_VIEW_MODE", node, {"value": val, "record_id": parent_rec.get("id") if parent_rec is not None else None, "record_model": parent_model})
+                if a.get("name") == "view_ids" and a.get("eval") and parent_model in ("ir.actions.act_window", None):
+                    tree_modes = _extract_view_ids_eval_tree_modes(a.get("eval").strip())
+                    if tree_modes:
+                        add(
+                            "ACT_WINDOW_VIEW_MODE",
+                            node,
+                            {
+                                "value": tree_modes[0],
+                                "values": tree_modes,
+                                "source_kind": "view_ids_eval",
+                                "record_id": parent_rec.get("id") if parent_rec is not None else None,
+                                "record_model": parent_model,
+                            },
+                        )
                 if a.get("name") == "target" and parent_model in ("ir.actions.act_window", None):
                     val = (node.text or "").strip()
                     if val:
@@ -199,6 +269,19 @@ class XmlScanner:
             if node.tag == "attribute" and a.get("name") in ("attrs", "states") and (node.text or "").strip():
                 attr_kind = a.get("name")
                 add("XML_ELEMENT", node, {"tag": "attribute", "attrs": (node.text or "").strip() if attr_kind == "attrs" else None, "states": (node.text or "").strip() if attr_kind == "states" else None})
+            if not any(p.tag == "templates" for p in node.iterancestors()):
+                for expr_attr in ("invisible", "readonly", "required", "column_invisible"):
+                    expr_val = a.get(expr_attr)
+                    if expr_val:
+                        idents = _extract_view_expr_identifiers(expr_val)
+                        if idents:
+                            add("XML_VIEW_EXPR_IDENTIFIERS", node, {"tag": node.tag, "attr": expr_attr, "expr": expr_val, "identifiers": idents})
+                if node.tag == "attribute" and a.get("name") in ("invisible", "readonly", "required", "column_invisible") and (node.text or "").strip():
+                    idents = _extract_view_expr_identifiers(node.text or "")
+                    if idents:
+                        add("XML_VIEW_EXPR_IDENTIFIERS", node, {"tag": "attribute", "attr": a.get("name"), "expr": (node.text or "").strip(), "identifiers": idents})
+            if node.tag == "act_window":
+                add("XML_ACT_WINDOW_SHORTCUT", node, {"id": a.get("id"), "attrs": dict(a)})
             if node.tag == "div" and "oe_chatter" in (a.get("class") or "").split():
                 add("VIEW_CHATTER", node, {"class": a.get("class")})
             if node.tag == "group" and ("expand" in a or "string" in a) and any(p.tag == "search" for p in node.iterancestors()):

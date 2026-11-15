@@ -1,0 +1,10 @@
+<odoo>
+    <record id="action_sample_wizard" model="ir.actions.act_window">
+        <field name="name">Sample Wizard</field>
+        <field name="res_model">sample.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+        <field name="binding_model_id" ref="sale.model_sale_order"/>
+        <field name="binding_view_types">list</field>
+    </record>
+</odoo>

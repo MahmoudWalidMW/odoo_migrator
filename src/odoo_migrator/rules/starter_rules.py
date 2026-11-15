@@ -2253,6 +2253,109 @@ def _eval_view_inherit_missing(
     return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason=res.reason)
 
 
+def _compose_project_view_arch(
+    parent_xmlid: str,
+    target_index: TargetSourceIndex | None,
+    project_views: dict[str, Any],
+    selector: str = "",
+) -> str | None:
+    """Resolve an inherited project view chain onto a target_index primary view arch."""
+    if target_index is None or not project_views:
+        return None
+    chain: list[str] = []
+    seen: set[str] = set()
+    cur: str | None = parent_xmlid
+    while cur and cur not in seen:
+        seen.add(cur)
+        pv = project_views.get(cur)
+        if not isinstance(pv, dict):
+            break
+        arch = (pv.get("arch") or "").strip()
+        inherit_id = (pv.get("inherit_id") or "").strip() or None
+        if not inherit_id:
+            return arch or None
+        chain.append(arch)
+        cur = inherit_id
+
+    if not cur or not chain:
+        return None
+    view_info = target_index.get_view(cur)
+    if view_info is None:
+        return None
+    base_arch = (getattr(view_info, "arch", "") or "").strip()
+    if not base_arch or getattr(view_info, "inherit_id", None):
+        return None
+
+    try:
+        parser = etree.XMLParser(recover=False)
+        root = etree.fromstring(base_arch.encode("utf-8"), parser=parser)
+        for delta_arch in reversed(chain):
+            if not delta_arch:
+                continue
+            delta_root = etree.fromstring(delta_arch.encode("utf-8"), parser=parser)
+            specs = list(delta_root) if delta_root.tag in ("data", "xpath") and delta_root.tag == "data" else [delta_root]
+            if delta_root.tag == "data":
+                specs = list(delta_root)
+            elif delta_root.tag in ("xpath", "field"):
+                specs = [delta_root]
+            else:
+                specs = list(delta_root)
+            tree = etree.ElementTree(root)
+            for spec in specs:
+                if not isinstance(spec.tag, str):
+                    continue
+                pos = (spec.get("position") or "inside").strip()
+                if spec.tag == "xpath":
+                    expr = (spec.get("expr") or "").strip()
+                    if not expr:
+                        return None
+                    targets = tree.xpath(expr)
+                elif spec.tag == "field" and spec.get("name"):
+                    fname = spec.get("name")
+                    targets = tree.xpath(f".//field[@name='{fname}']")
+                else:
+                    return None
+                if not isinstance(targets, list) or not targets:
+                    if pos == "replace":
+                        return None
+                    # If this intermediate delta could introduce the node targeted by selector, bail out conservatively.
+                    spec_xml = etree.tostring(spec, encoding="unicode")
+                    last_step = selector.rsplit("/", 1)[-1] if selector else ""
+                    leaf_tag = re.split(r"[\[\s]", last_step, maxsplit=1)[0] if last_step else ""
+                    if not leaf_tag or leaf_tag == "*" or f"<{leaf_tag}" in spec_xml:
+                        return None
+                    continue
+                target = targets[0]
+                if pos == "attributes":
+                    for attr_el in spec:
+                        if isinstance(attr_el.tag, str) and attr_el.tag == "attribute" and attr_el.get("name"):
+                            target.set(attr_el.get("name"), attr_el.text or "")
+                    continue
+                children = [deepcopy_el for deepcopy_el in spec]
+                parent = target.getparent()
+                if pos == "inside":
+                    for ch in children:
+                        target.append(ch)
+                elif pos == "after" and parent is not None:
+                    idx = list(parent).index(target) + 1
+                    for offset, ch in enumerate(children):
+                        parent.insert(idx + offset, ch)
+                elif pos == "before" and parent is not None:
+                    idx = list(parent).index(target)
+                    for offset, ch in enumerate(children):
+                        parent.insert(idx + offset, ch)
+                elif pos == "replace" and parent is not None:
+                    idx = list(parent).index(target)
+                    for offset, ch in enumerate(children):
+                        parent.insert(idx + offset, ch)
+                    parent.remove(target)
+                else:
+                    return None
+        return etree.tostring(root, encoding="unicode")
+    except Exception:
+        return None
+
+
 def _eval_view_xpath_broken(
     rule: Any,
     observation: Any,
@@ -2355,6 +2458,17 @@ def _eval_view_xpath_broken(
         if isinstance(pv, dict):
             arch_str = pv.get("arch", "") or ""
             parent_inherit_id = pv.get("inherit_id")
+
+    if parent_inherit_id:
+        composed_arch = _compose_project_view_arch(
+            parent_xmlid,
+            target_index,
+            context.get("project_views") or {},
+            selector=selector,
+        )
+        if composed_arch:
+            arch_str = composed_arch
+            parent_inherit_id = None
 
     if not arch_str or parent_inherit_id:
         return RuleEvaluationResult(
@@ -5468,6 +5582,228 @@ PY19_CREATE_MODEL_MULTI = RuleDefinition(
     negative_fixtures=("tests/fixtures/incidents/inc_008_batch_create/after/models/sale_order.py",),
 )
 
+def _eval_csv_duplicate_xmlid(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match CSV_DUPLICATE_XMLID observations."""
+    if observation.kind != "CSV_DUPLICATE_XMLID":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a CSV_DUPLICATE_XMLID observation.")
+    data = observation.data or {}
+    xmlid = data.get("xmlid") or data.get("normalized_xmlid") or ""
+    first_line = data.get("first_line")
+    dup_line = data.get("duplicate_line")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=(
+            f"Duplicate CSV external ID '{xmlid}' on line {dup_line} (first defined on line {first_line}); "
+            "Odoo 19 batched ir_model_data upsert fails on duplicate (module, name) in the same batch."
+        ),
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"Duplicate CSV id '{xmlid}' at line {dup_line}.",
+                details=dict(data),
+            ),
+        ),
+    )
+
+
+def _eval_py_relational_missing_comodel(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match relational FIELD observations without comodel_name or related on a _name-only model."""
+    if observation.kind != "FIELD":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a FIELD observation.")
+    data = observation.data or {}
+    field_type = data.get("type")
+    if field_type not in ("Many2one", "One2many", "Many2many"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a relational field.")
+    if data.get("has_comodel_arg"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Field specifies comodel or related.")
+    obs_ctx = observation.context or {}
+    model_name = obs_ctx.get("model_name")
+    has_inherit = obs_ctx.get("has_inherit", False)
+    if not model_name or has_inherit:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Field is on an inherited or unknown model.")
+    field_name = data.get("name") or ""
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=(
+            f"Relational field '{model_name}.{field_name}' ({field_type}) does not specify 'comodel_name' or 'related', "
+            "causing AssertionError: unknown comodel_name '???' during registry setup."
+        ),
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"fields.{field_type}() on _name='{model_name}' without comodel_name or related.",
+                details={"model": model_name, "field": field_name, "field_type": field_type},
+            ),
+        ),
+    )
+
+
+def _eval_xml_view_expr_field_missing(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Report identifiers in view invisible/readonly/required/column_invisible expressions absent from target model."""
+    if observation.kind != "XML_VIEW_EXPR_IDENTIFIERS" or target_index is None:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_VIEW_EXPR_IDENTIFIERS observation or target index unavailable.")
+    obs_context = observation.context or {}
+    if obs_context.get("record_model") != "ir.ui.view" or not obs_context.get("view_arch"):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not inside an ir.ui.view arch.")
+    resolved_model = _resolve_effective_xml_view_model(obs_context, context, target_index)
+    if not resolved_model:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="View model is not resolved.")
+    if target_index.check_model_coverage().value != "complete_for_query" or not target_index.metadata.community_root:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target model coverage is incomplete.")
+    if resolved_model not in target_index.data.fields:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target field inventory for this model is unavailable.")
+
+    project_fields = context.get("project_fields") or {}
+    model_proj_fields = project_fields.get(resolved_model, ())
+    identifiers = (observation.data or {}).get("identifiers") or []
+    missing: list[str] = []
+    for ident in identifiers:
+        if ident in model_proj_fields:
+            continue
+        exists, certainty, _ = target_index.model_has_field(resolved_model, ident)
+        if not exists and certainty is not InheritanceCertainty.UNKNOWN:
+            missing.append(ident)
+    if not missing:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="All expression fields exist on target model.")
+
+    attr_name = (observation.data or {}).get("attr") or "invisible"
+    providers = sorted({item.location.module for item in target_index.model_providers(resolved_model)})
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"View {attr_name} expression references field(s) {missing} absent from target model '{resolved_model}'.",
+        target_context={
+            "model": resolved_model,
+            "fields": missing,
+            "attr": attr_name,
+            "target_providers": providers,
+        },
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"View {attr_name} expression uses {missing}.",
+                details={"model": resolved_model, "attr": attr_name, "missing_fields": missing},
+            ),
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.TARGET_FIELD_ABSENT_CERTAIN,
+                reason="Complete target index confirms the referenced expression field(s) are absent.",
+                details={"model": resolved_model, "missing_fields": missing, "providers": providers},
+            ),
+        ),
+    )
+
+
+def _eval_csv_removed_model_ref(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match CSV_REMOVED_MODEL_REF observations."""
+    if observation.kind != "CSV_REMOVED_MODEL_REF":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not a CSV_REMOVED_MODEL_REF observation.")
+    data = observation.data or {}
+    model_xmlid = data.get("model_xmlid") or ""
+    model_name = data.get("model_name") or ""
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"ACL CSV references removed Odoo 19 model '{model_name}' via '{model_xmlid}'.",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"CSV row references '{model_xmlid}' ({model_name}).",
+                details=dict(data),
+            ),
+        ),
+    )
+
+
+def _eval_xml_record_update_missing(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match XML_RECORD_UPDATE_EXT observations where target core XMLID is absent from target_index."""
+    if observation.kind != "XML_RECORD_UPDATE_EXT" or target_index is None:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_RECORD_UPDATE_EXT observation or target index unavailable.")
+    if not target_index.metadata.community_root:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target index community root unavailable.")
+    data = observation.data or {}
+    xmlid = str(data.get("xmlid") or "").strip()
+    target_module = str(data.get("target_module") or "").strip()
+    if not xmlid or not target_module:
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Missing xmlid or target_module.")
+    module_prefix = f"{target_module}."
+    if not any(k.startswith(module_prefix) for k in target_index.data.xmlids):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason=f"Target module '{target_module}' is not in target XMLID index.")
+    if target_index.has_xmlid(xmlid):
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason=f"Target XMLID '{xmlid}' exists in target index.")
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"External record update targets '{xmlid}', which does not exist in Odoo 19 target module '{target_module}'.",
+        target_context={"xmlid": xmlid, "target_module": target_module, "model": data.get("model")},
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"<record id='{xmlid}'> updates an external record.",
+                details=dict(data),
+            ),
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.TARGET_XMLID_ABSENT_CERTAIN,
+                reason=f"Target XMLID '{xmlid}' is absent from indexed module '{target_module}'.",
+                details={"xmlid": xmlid, "target_module": target_module},
+            ),
+        ),
+    )
+
+
+def _eval_xml_act_window_shortcut(
+    rule: Any,
+    observation: Any,
+    target_index: TargetSourceIndex | None,
+    context: dict[str, Any],
+) -> RuleEvaluationResult:
+    """Match deprecated <act_window/> XML shortcut tag observations."""
+    if observation.kind != "XML_ACT_WINDOW_SHORTCUT":
+        return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Not an XML_ACT_WINDOW_SHORTCUT observation.")
+    data = observation.data or {}
+    xmlid = data.get("id") or ""
+    return RuleEvaluationResult(
+        state=EvaluationState.MATCH,
+        reason=f"Deprecated <act_window id='{xmlid}'/> XML shortcut tag is invalid in Odoo 19 RelaxNG schema.",
+        evidence=(
+            EvidenceResolution(
+                state=EvidenceState.SATISFIED,
+                requirement=EvidenceRequirement.SOURCE_OBSERVATION,
+                reason=f"Found deprecated <act_window/> element '{xmlid}'.",
+                details=dict(data),
+            ),
+        ),
+    )
+
+
 PY19_IR_SEQUENCE_GET = RuleDefinition(
     rule_id="PY19-IR-SEQUENCE-GET-001",
     title="Removed ir.sequence.get() method call in Odoo 19",
@@ -5492,6 +5828,167 @@ PY19_IR_SEQUENCE_GET = RuleDefinition(
     lifecycle=RuleLifecycle.PROMOTED,
     positive_fixtures=("tests/fixtures/incidents/inc_008_batch_create/before/models/sale_order.py",),
     negative_fixtures=("tests/fixtures/incidents/inc_008_batch_create/after/models/sale_order.py",),
+)
+
+CSV19_ACL_DUPLICATE_ID = RuleDefinition(
+    rule_id="CSV19-ACL-DUPLICATE-ID-001",
+    title="Duplicate external ID in CSV data/ACL file",
+    explanation=(
+        "Odoo 19 batches ir_model_data inserts with PostgreSQL ON CONFLICT (module, name) DO UPDATE. "
+        "Having duplicate 'id' rows in the same CSV file (e.g., ir.model.access.csv) causes a fatal "
+        "ON CONFLICT DO UPDATE command cannot affect row a second time error."
+    ),
+    suggestion="Ensure every row in the CSV file has a unique external 'id' (e.g., suffix by group).",
+    observation_kinds=("CSV_DUPLICATE_XMLID",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="csv_duplicate_xmlid",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/incidents/inc_011_csv_acl_duplicate_id/before/security/ir.model.access.csv",),
+    negative_fixtures=("tests/fixtures/incidents/inc_011_csv_acl_duplicate_id/after/security/ir.model.access.csv",),
+)
+
+PY19_RELATIONAL_MISSING_COMODEL = RuleDefinition(
+    rule_id="PY19-RELATIONAL-MISSING-COMODEL-001",
+    title="Relational field on new model missing comodel_name",
+    explanation=(
+        "A Many2one, One2many, or Many2many field on a model declaring '_name' without '_inherit' must "
+        "specify a comodel_name (or 'related'). Otherwise Odoo raises AssertionError: unknown comodel_name '???'."
+    ),
+    suggestion="Specify the target comodel_name (e.g., 'res.company') or 'related' on the field.",
+    observation_kinds=("FIELD",),
+    packs=("16_to_17", "17_to_18", "18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.HIGH,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="py_relational_missing_comodel",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/incidents/inc_012_py_relational_missing_comodel/before/models/demo.py",),
+    negative_fixtures=("tests/fixtures/incidents/inc_012_py_relational_missing_comodel/after/models/demo.py",),
+)
+
+XML19_VIEW_EXPR_FIELD_MISSING = RuleDefinition(
+    rule_id="XML19-VIEW-EXPR-FIELD-MISSING-001",
+    title="View modifier expression references a field absent from the Odoo 19 target model",
+    explanation=(
+        "An Odoo 17+ inline modifier expression (invisible, readonly, required, column_invisible) "
+        "references a field name not present on the resolved Odoo 19 model."
+    ),
+    suggestion="Update or remove the missing field reference in the view modifier expression.",
+    observation_kinds=("XML_VIEW_EXPR_IDENTIFIERS",),
+    packs=("target_19", "18_to_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION, EvidenceRequirement.TARGET_FIELD_ABSENT_CERTAIN),
+    evaluator_id="xml_view_expr_field_missing",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/incidents/inc_013_xml_view_expr_field_missing/before/views/view.xml",),
+    negative_fixtures=("tests/fixtures/incidents/inc_013_xml_view_expr_field_missing/after/views/view.xml",),
+)
+
+CSV19_ACL_REMOVED_MODEL = RuleDefinition(
+    rule_id="CSV19-ACL-REMOVED-MODEL-001",
+    title="ACL CSV references removed Odoo 19 core model",
+    explanation=(
+        "An ir.model.access.csv row references a core Odoo model removed in Odoo 19 "
+        "(such as stock.valuation.layer or uom.category), causing module loading to fail "
+        "with Missing required value for the field 'Model' (model_id)."
+    ),
+    suggestion="Remove or migrate the ACL rule targeting the removed Odoo 19 model.",
+    observation_kinds=("CSV_REMOVED_MODEL_REF",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="csv_removed_model_ref",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/incidents/inc_014_csv_acl_removed_model/before/security/ir.model.access.csv",),
+    negative_fixtures=("tests/fixtures/incidents/inc_014_csv_acl_removed_model/after/security/ir.model.access.csv",),
+)
+
+XML19_RECORD_UPDATE_MISSING = RuleDefinition(
+    rule_id="XML19-RECORD-UPDATE-MISSING-001",
+    title="XML record updates an external XMLID absent in Odoo 19",
+    explanation=(
+        "A <record id='module.xmlid'> statement attempts to update a core Odoo record that was removed "
+        "or renamed in Odoo 19, causing ParseError: Cannot update missing record."
+    ),
+    suggestion="Remove or retarget the <record> update to a valid Odoo 19 XMLID.",
+    observation_kinds=("XML_RECORD_UPDATE_EXT",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION, EvidenceRequirement.TARGET_XMLID_ABSENT_CERTAIN),
+    evaluator_id="xml_record_update_missing",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/incidents/inc_015_xml_record_update_missing/before/views/menu.xml",),
+    negative_fixtures=("tests/fixtures/incidents/inc_015_xml_record_update_missing/after/views/menu.xml",),
+)
+
+XML19_ACT_WINDOW_SHORTCUT = RuleDefinition(
+    rule_id="XML19-ACT-WINDOW-SHORTCUT-001",
+    title="Deprecated <act_window> XML shortcut tag removed in Odoo 19",
+    explanation=(
+        "The <act_window/> XML shortcut element was removed from Odoo 19's RelaxNG import schema, "
+        "causing AssertionError: Element odoo has extra content: record during XML loading."
+    ),
+    suggestion=(
+        "Convert <act_window/> to <record id='...' model='ir.actions.act_window'> with explicit "
+        "<field name='...'/> elements (mapping binding_model to binding_model_id ref)."
+    ),
+    observation_kinds=("XML_ACT_WINDOW_SHORTCUT",),
+    packs=("18_to_19", "target_19"),
+    from_min=16,
+    from_max=18,
+    to_min=19,
+    to_max=19,
+    scopes=(Scope.RUNTIME,),
+    impact=Impact.BLOCKER,
+    confidence=Confidence.CONFIRMED,
+    fix_policy=FixPolicy.MANUAL,
+    fix_risk=FixRisk.SEMANTIC,
+    evidence_requirements=(EvidenceRequirement.SOURCE_OBSERVATION,),
+    evaluator_id="xml_act_window_shortcut",
+    lifecycle=RuleLifecycle.PROMOTED,
+    positive_fixtures=("tests/fixtures/incidents/inc_016_xml_act_window_shortcut/before/views/action.xml",),
+    negative_fixtures=("tests/fixtures/incidents/inc_016_xml_act_window_shortcut/after/views/action.xml",),
 )
 
 
@@ -5575,6 +6072,12 @@ STARTER_RULES: tuple[RuleDefinition, ...] = (
     MAN19_DEP_XML_INHERIT,
     PY19_CREATE_MODEL_MULTI,
     PY19_IR_SEQUENCE_GET,
+    CSV19_ACL_DUPLICATE_ID,
+    PY19_RELATIONAL_MISSING_COMODEL,
+    XML19_VIEW_EXPR_FIELD_MISSING,
+    CSV19_ACL_REMOVED_MODEL,
+    XML19_RECORD_UPDATE_MISSING,
+    XML19_ACT_WINDOW_SHORTCUT,
 )
 
 CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
@@ -5648,6 +6151,12 @@ CUSTOM_EVALUATOR_BINDINGS: dict[str, Any] = {
     "manifest_xml_inherit_depend": _eval_manifest_xml_inherit_depend,
     "py_create_model_multi": _eval_py_create_model_multi,
     "py_ir_sequence_get": _eval_py_ir_sequence_get,
+    "csv_duplicate_xmlid": _eval_csv_duplicate_xmlid,
+    "py_relational_missing_comodel": _eval_py_relational_missing_comodel,
+    "xml_view_expr_field_missing": _eval_xml_view_expr_field_missing,
+    "csv_removed_model_ref": _eval_csv_removed_model_ref,
+    "xml_record_update_missing": _eval_xml_record_update_missing,
+    "xml_act_window_shortcut": _eval_xml_act_window_shortcut,
 }
 
 
