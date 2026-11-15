@@ -87,8 +87,16 @@ def _match_findings_to_event(
 ) -> list[Finding]:
     matched: list[Finding] = []
     for f in findings:
-        f_mod = f.file_path.split("/")[0] if "/" in f.file_path else ""
-        if event.relative_file and f.file_path == event.relative_file:
+        f_mod = (
+            str((f.metadata or {}).get("module") or (f.target_context or {}).get("source_provider") or "")
+            or (f.file_path.split("/")[0] if "/" in f.file_path else "")
+        )
+        f_rel_file = (
+            f"{f_mod}/{f.file_path}"
+            if f_mod and not f.file_path.startswith(f"{f_mod}/")
+            else f.file_path
+        )
+        if event.relative_file and (f.file_path == event.relative_file or f_rel_file == event.relative_file):
             if event.line_number == 0 or abs(f.start_line - event.line_number) <= 25:
                 matched.append(f)
                 continue
