@@ -56,11 +56,9 @@ function ThemeToggle() {
         aria-label="Toggle theme"
         title={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
         onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+        renderIcon={resolvedTheme === "dark" ? Sun : Moon}
       >
-        <span style={{ marginRight: "0.35rem", color: "#000" }}>
-          {resolvedTheme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-        </span>
-        <span>{resolvedTheme === "dark" ? "Light" : "Dark"}</span>
+        {resolvedTheme === "dark" ? "Light" : "Dark"}
       </Button>
 
       {/* Hidden select for test automation compatibility */}
@@ -107,16 +105,6 @@ function Navigation({ close }: { close?: () => void }) {
                   className={`nav-link-btn ${active ? "is-active" : ""}`}
                 >
                   <span className="nav-link-content">{icon}{title}</span>
-                  {active && (
-                    <span
-                      style={{
-                        width: "6px",
-                        height: "6px",
-                        borderRadius: "50%",
-                        backgroundColor: "var(--cds-interactive-01)",
-                      }}
-                    />
-                  )}
                 </NavLink>
               )
             })}
@@ -181,7 +169,7 @@ export default function App() {
   }, [pid])
 
   useEffect(() => {
-    const currentTheme = resolvedTheme === "dark" ? "g100" : "white"
+    const currentTheme = resolvedTheme === "dark" ? "g100" : "g10"
     document.documentElement.setAttribute("data-carbon-theme", currentTheme)
   }, [resolvedTheme])
 
@@ -219,7 +207,7 @@ export default function App() {
   }
 
   const active = runs.find((r) => ["running", "queued"].includes(r.state))
-  const carbonTheme = resolvedTheme === "dark" ? "g100" : "white"
+  const carbonTheme = resolvedTheme === "dark" ? "g100" : "g10"
 
   // Shared Add Project Modal Component
   const addProjectDialog = (
@@ -316,16 +304,18 @@ export default function App() {
             {/* Logo / Brand Header */}
             <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", padding: "0 0.25rem", flexShrink: 0 }}>
               <div
+                className="app-brand-mark"
                 style={{
-                  width: "1.75rem",
-                  height: "1.75rem",
-                  backgroundColor: "var(--cds-layer-accent-01)",
-                  border: "1px solid var(--cds-border-subtle-01)",
+                  width: "1.875rem",
+                  height: "1.875rem",
+                  borderRadius: "6px",
+                  backgroundColor: "var(--cds-layer-selected-01, var(--cds-layer-accent-01))",
+                  color: "var(--cds-interactive-01)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontWeight: "bold",
-                  fontSize: "0.8125rem",
+                  fontWeight: 700,
+                  fontSize: "0.875rem",
                   fontFamily: "var(--app-font-mono)",
                 }}
               >
@@ -400,7 +390,7 @@ export default function App() {
 
                   <Button
                     size="sm"
-                    kind="tertiary"
+                    kind="ghost"
                     onClick={() => setNewOpen(true)}
                     style={{ flexShrink: 0 }}
                   >
@@ -678,7 +668,7 @@ function Dashboard() {
             </Tag>
           }
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+          <div style={{ display: "flex", flexDirection: "column" }}>
             {[
               ["Configure", "Project paths & target Odoo version", 0],
               ["Target Index", "Target upstream Odoo symbol definitions", 1],
@@ -687,7 +677,7 @@ function Dashboard() {
               ["Review & Fix", "Safe mechanical codemod previews & diffs", 4],
               ["Validate", "Syntax, manifest, and idempotence verify", 5],
               ["Final Report", "Audit reports & baseline delta comparison", 6],
-            ].map(([name, desc, idx]) => {
+            ].map(([name, desc, idx], rowIdx, arr) => {
               const isPast = step > (idx as number)
               const isCurrent = step === idx
               return (
@@ -697,9 +687,11 @@ function Dashboard() {
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
-                    padding: "0.5rem 0.75rem",
-                    backgroundColor: isCurrent ? "var(--cds-layer-accent-01)" : "var(--cds-layer-01)",
-                    border: `1px solid ${isCurrent ? "var(--cds-interactive-01)" : "var(--cds-border-subtle-01)"}`,
+                    padding: "0.55rem 0.75rem",
+                    borderRadius: isCurrent ? "4px" : 0,
+                    backgroundColor: isCurrent ? "var(--cds-layer-selected-01, var(--cds-layer-02))" : "transparent",
+                    borderLeft: `3px solid ${isCurrent ? "var(--cds-interactive-01)" : "transparent"}`,
+                    borderBottom: rowIdx < arr.length - 1 ? "1px solid var(--cds-border-subtle-01)" : "none",
                   }}
                 >
                   <div style={{ minWidth: 0, flex: 1, marginRight: "0.5rem" }}>
@@ -724,7 +716,7 @@ function Dashboard() {
           title="Environment Readiness"
           subtitle="Preflight tooling & upstream source health"
           actions={
-            <Link to="/environment" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+            <Link to="/environment" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
               Open environment checks
             </Link>
           }
@@ -734,21 +726,21 @@ function Dashboard() {
               Environment readiness confirms local execution capability. Passing environment checks does <strong>not</strong> clear migration blockers in your custom code.
             </span>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+            <div style={{ display: "flex", flexDirection: "column", borderRadius: "6px", overflow: "hidden", backgroundColor: "var(--cds-layer-02)" }}>
               {[
                 { name: "Target Odoo symbol definitions (Index)", run: indexRun, cmd: "index" },
                 { name: "Python runtime & dependencies (Doctor)", run: doctorRun, cmd: "doctor" },
                 { name: "Source syntax & import sanity (Validate)", run: validateRun, cmd: "validate" },
-              ].map((item) => (
+              ].map((item, rowIdx, arr) => (
                 <div
                   key={item.cmd}
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
-                    padding: "0.5rem 0.625rem",
-                    backgroundColor: "var(--cds-layer-accent-01)",
-                    border: "1px solid var(--cds-border-subtle-01)",
+                    padding: "0.625rem 0.75rem",
+                    backgroundColor: "var(--cds-layer-02)",
+                    borderBottom: rowIdx < arr.length - 1 ? "1px solid var(--cds-border-subtle-01)" : "none",
                   }}
                 >
                   <span style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--cds-text-primary)" }}>
@@ -772,7 +764,7 @@ function Dashboard() {
         title="Recent operations"
         subtitle="Audit log of background CLI invocations for this project"
         actions={
-          <Link to="/runs" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+          <Link to="/runs" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
             View all {runs.length} runs
           </Link>
         }
@@ -814,7 +806,7 @@ function RunList({
 
   return (
     <TableContainer style={{ padding: 0 }}>
-      <Table size="sm" useZebraStyles>
+      <Table size="sm">
         <TableHead>
           <TableRow>
             {["Operation", "Started", "Status", "Exit", ""].map((s) => (
@@ -847,13 +839,13 @@ function RunList({
                 {r.exit_code !== undefined ? `exit ${r.exit_code}` : "—"}
               </TableCell>
               <TableCell style={{ verticalAlign: "middle", textAlign: "right" }}>
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.35rem" }}>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.25rem" }}>
                   {onSelect ? (
-                    <Button size="sm" kind="tertiary" onClick={() => onSelect(r)}>
+                    <Button size="sm" kind="ghost" onClick={() => onSelect(r)}>
                       View
                     </Button>
                   ) : (
-                    <Link to="/runs" className="cds--btn cds--btn--sm cds--btn--tertiary" style={{ textDecoration: "none" }}>
+                    <Link to="/runs" className="cds--btn cds--btn--sm cds--btn--ghost" style={{ textDecoration: "none" }}>
                       View runs
                     </Link>
                   )}

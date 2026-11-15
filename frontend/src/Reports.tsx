@@ -68,7 +68,7 @@ export function Reports() {
             display: "grid",
             gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
             gap: "0.75rem",
-            alignItems: "end",
+            alignItems: "start",
           }}
         >
           <div>

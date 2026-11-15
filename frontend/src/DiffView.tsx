@@ -265,9 +265,9 @@ export function DiffView({ items }: { items: Data[] }) {
           <div className="diff-file-list">
             <div
               style={{
-                padding: "0.5rem 0.625rem",
+                padding: "0.5rem 0.75rem",
                 borderBottom: "1px solid var(--cds-border-subtle-01)",
-                backgroundColor: "var(--cds-layer-accent-01)",
+                backgroundColor: "var(--cds-layer-02)",
                 fontSize: "0.75rem",
                 fontWeight: 600,
                 color: "var(--cds-text-secondary)",

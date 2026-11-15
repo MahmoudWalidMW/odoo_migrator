@@ -196,6 +196,7 @@ export function Findings({
   const projectId = appCtx?.project?.id
   const [query, setQuery] = useState("")
   const [filters, setFilters] = useState<Record<string, string>>({})
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [groupBy, setGroupBy] = useState<string>("")
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [page, setPage] = useState(0)
@@ -316,56 +317,27 @@ export function Findings({
   const highlightTokens = useMemo(() => (selected ? extractHighlightTokens(selected) : []), [selected])
   const keyFacts = useMemo(() => (selected ? extractKeyFacts(selected, highlightTokens) : []), [selected, highlightTokens])
 
-  const hasActiveFilters = Boolean(query || Object.values(filters).some(Boolean))
+  const activeFilterCount = Object.values(filters).filter(Boolean).length
+  const hasActiveFilters = Boolean(query || activeFilterCount > 0)
   const blockerCount = findings.filter((f) => f.impact === "blocker" && f.confidence === "confirmed").length
 
   const content = (
     <>
         {/* Search & Multi-Attribute Filter Bar */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-          <TextField
-            label="Search findings (rule ID, file, or keyword)"
-            value={query}
-            onChange={(v) => {
-              setQuery(v)
-              setPage(0)
-            }}
-          />
-
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
-              gap: "0.5rem",
-            }}
-          >
-            {[
-              ["module", "Module"],
-              ["file_path", "File"],
-              ["rule_id", "Rule ID"],
-              ["group", "Group / Category"],
-              ["confidence", "Confidence"],
-              ["fix_policy", "Fix policy"],
-              ["status", "Waiver Status"],
-            ].map(([key, label]) => (
-              <SelectField
-                key={key}
-                label={label}
-                value={filters[key] || ""}
-                onChange={(v) => {
-                  setFilters({ ...filters, [key]: v })
-                  setPage(0)
-                }}
-                options={[
-                  ["", key === "status" ? "Active findings" : "All " + label],
-                  ...Array.from(new Set(findings.map((f) => String(value(f, key)))))
-                    .sort()
-                    .map((v) => [v, v.replaceAll("_", " ")] as [string, string]),
-                ]}
-              />
-            ))}
+        <div className="findings-toolbar">
+          <div className="findings-toolbar-primary">
+            <TextField
+              label="Search findings (rule ID, file, or keyword)"
+              size="sm"
+              value={query}
+              onChange={(v) => {
+                setQuery(v)
+                setPage(0)
+              }}
+            />
             <SelectField
               label="Group by"
+              size="sm"
               value={groupBy}
               onChange={(v) => {
                 setGroupBy(v)
@@ -381,10 +353,63 @@ export function Findings({
                 ["impact", "Impact"],
               ]}
             />
+            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+              <Button
+                size="sm"
+                kind={filtersOpen || activeFilterCount > 0 ? "tertiary" : "ghost"}
+                onClick={() => setFiltersOpen((v) => !v)}
+              >
+                {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : filtersOpen ? "Hide filters" : "Filters"}
+              </Button>
+              {hasActiveFilters && (
+                <Button
+                  size="sm"
+                  kind="ghost"
+                  onClick={() => {
+                    setQuery("")
+                    setFilters({})
+                    setPage(0)
+                  }}
+                >
+                  Reset
+                </Button>
+              )}
+            </div>
           </div>
+
+          {filtersOpen && (
+            <div className="findings-filter-grid">
+              {[
+                ["module", "Module"],
+                ["file_path", "File"],
+                ["rule_id", "Rule ID"],
+                ["group", "Group / Category"],
+                ["confidence", "Confidence"],
+                ["fix_policy", "Fix policy"],
+                ["status", "Waiver Status"],
+              ].map(([key, label]) => (
+                <SelectField
+                  key={key}
+                  label={label}
+                  size="sm"
+                  value={filters[key] || ""}
+                  onChange={(v) => {
+                    setFilters({ ...filters, [key]: v })
+                    setPage(0)
+                  }}
+                  options={[
+                    ["", key === "status" ? "Active findings" : "All " + label],
+                    ...Array.from(new Set(findings.map((f) => String(value(f, key)))))
+                      .sort()
+                      .map((v) => [v, v.replaceAll("_", " ")] as [string, string]),
+                  ]}
+                />
+              ))}
+            </div>
+          )}
         </div>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "0.5rem", flexWrap: "wrap", gap: "0.5rem" }}>
+        <div className="findings-status-bar">
           <span style={{ fontSize: "0.8125rem", color: "var(--cds-text-secondary)" }}>
             Showing <strong style={{ color: "var(--cds-text-primary)" }}>{filtered.length}</strong> matching issues
             {groupBy ? ` in ${grouped.length} groups` : ""}
@@ -485,7 +510,7 @@ export function Findings({
                       <TableCell style={{ verticalAlign: "middle", textAlign: "right" }}>
                         <Button
                           size="sm"
-                          kind="tertiary"
+                          kind="ghost"
                           onClick={(e) => {
                             e.stopPropagation()
                             setSelected(f)
@@ -569,7 +594,7 @@ export function Findings({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
       {embedded ? (
-        <div className="findings-embedded">{content}</div>
+        <div className="findings-embedded" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>{content}</div>
       ) : (
         <Panel
           className="findings-panel"

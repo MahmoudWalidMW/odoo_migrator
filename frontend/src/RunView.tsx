@@ -113,7 +113,7 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
             gap: "1rem",
             alignItems: "center",
             paddingBottom: "0.75rem",
-            borderBottom: "1px solid var(--cds-border-subtle)",
+            borderBottom: "1px solid var(--cds-border-subtle-01)",
           }}
         >
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
@@ -267,7 +267,7 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
                         maxHeight: "14rem",
                         overflowY: "auto",
                         padding: "0.625rem",
-                        backgroundColor: "var(--cds-layer-accent-01)",
+                        backgroundColor: "var(--cds-layer-02)",
                         border: "1px solid var(--cds-border-subtle-01)",
                       }}
                     >
@@ -360,15 +360,15 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
             subtitle={`${outcome.label} · ${seconds}s`}
             badge={<Status value={outcome.label} />}
             actions={
-              <div style={{ display: "flex", gap: "0.5rem" }}>
-                <Button size="sm" kind="tertiary" onClick={copyCommand} renderIcon={Copy}>
+              <div style={{ display: "flex", gap: "0.25rem" }}>
+                <Button size="sm" kind="ghost" onClick={copyCommand} renderIcon={Copy}>
                   {copied ? "Copied!" : "Copy CLI command"}
                 </Button>
                 {result && (
                   <a
                     href={`/api/v1/runs/${run.id}/download`}
                     download
-                    className="cds--btn cds--btn--sm cds--btn--tertiary"
+                    className="cds--btn cds--btn--sm cds--btn--ghost"
                     style={{ textDecoration: "none" }}
                   >
                     Download JSON

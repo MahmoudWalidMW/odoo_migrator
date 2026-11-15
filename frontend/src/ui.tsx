@@ -138,14 +138,14 @@ export function Panel({
         <div
           className="panel-header"
           style={{
-            padding: compact ? "0.5rem 0.875rem" : "0.75rem 1rem",
+            padding: compact ? "0.625rem 0.875rem" : "0.75rem 1rem",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", minWidth: 0, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0, flexWrap: "wrap" }}>
             <h3
               style={{
                 margin: 0,
-                fontSize: compact ? "0.875rem" : "1rem",
+                fontSize: compact ? "0.875rem" : "0.9375rem",
                 fontWeight: 600,
                 color: "var(--cds-text-primary)",
                 lineHeight: 1.25,
@@ -160,7 +160,7 @@ export function Panel({
               </span>
             )}
           </div>
-          {actions && <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>{actions}</div>}
+          {actions && <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexShrink: 0 }}>{actions}</div>}
         </div>
       )}
       <div
@@ -191,17 +191,6 @@ export function StatTile({
   subtext?: string
   onClick?: () => void
 }) {
-  const dotColor =
-    status === "danger"
-      ? "var(--cds-support-error)"
-      : status === "warning"
-      ? "var(--cds-support-warning)"
-      : status === "success"
-      ? "var(--cds-support-success)"
-      : status === "info"
-      ? "var(--cds-support-info)"
-      : "var(--cds-border-subtle-01)"
-
   return (
     <div
       className={`stat-tile stat-tile--${status} ${onClick ? "is-clickable" : ""}`}
@@ -212,15 +201,6 @@ export function StatTile({
     >
       <div className="stat-label">
         <span>{label}</span>
-        <span
-          style={{
-            width: "8px",
-            height: "8px",
-            borderRadius: "50%",
-            backgroundColor: dotColor,
-            display: "inline-block",
-          }}
-        />
       </div>
       <div className="stat-value">{value}</div>
       {subtext && <div className="stat-subtext">{subtext}</div>}
@@ -298,6 +278,7 @@ export function TextField({
   help,
   multiline = false,
   type = "text",
+  size = "md",
 }: {
   label: string
   value: string
@@ -305,6 +286,7 @@ export function TextField({
   help?: string
   multiline?: boolean
   type?: string
+  size?: "sm" | "md" | "lg"
 }) {
   const id = "field-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
 
@@ -330,7 +312,7 @@ export function TextField({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       helperText={help}
-      size="md"
+      size={size}
     />
   )
 }
@@ -340,11 +322,13 @@ export function SelectField({
   value,
   onChange,
   options,
+  size = "md",
 }: {
   label: string
   value: string
   onChange: (v: string) => void
   options: [string, string][]
+  size?: "sm" | "md" | "lg"
 }) {
   const id = "select-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
 
@@ -354,7 +338,7 @@ export function SelectField({
       labelText={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      size="md"
+      size={size}
     >
       {options.map(([v, l]) => (
         <SelectItem key={v} value={v} text={l} />
@@ -372,7 +356,7 @@ export function DataTable({
 }) {
   return (
     <TableContainer style={{ padding: 0 }}>
-      <Table size="sm" useZebraStyles>
+      <Table size="sm">
         <TableHead>
           <TableRow>
             {columns.map(([key, label]) => (
@@ -436,7 +420,7 @@ export function PathField({
       >
         {label}
       </label>
-      <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
         <input
           id={inputId}
           aria-label={label}
@@ -444,13 +428,13 @@ export function PathField({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           className="cds--text-input cds--text-input--md"
-          style={{ flex: 1, backgroundColor: "var(--cds-field-01)" }}
+          style={{ flex: 1, height: "2.5rem", backgroundColor: "var(--cds-field-01)" }}
         />
         <Button
           size="md"
           kind="tertiary"
           onClick={() => void handleBrowse()}
-          style={{ flexShrink: 0 }}
+          style={{ flexShrink: 0, height: "2.5rem", minHeight: "2.5rem" }}
         >
           Browse…
         </Button>

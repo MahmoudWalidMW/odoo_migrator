@@ -185,6 +185,7 @@ export function Operation({
             <div className="operation-results-picker">
               <SelectField
                 label="Results"
+                size="sm"
                 value={id || ""}
                 onChange={setSelected}
                 options={relevant.map((r) => [
@@ -366,8 +367,8 @@ export function Operation({
                     display: "flex",
                     flexDirection: "column",
                     gap: "0.75rem",
-                    padding: "0.75rem",
-                    backgroundColor: "var(--cds-layer-accent-01)",
+                    padding: "0.875rem",
+                    backgroundColor: "var(--cds-layer-02)",
                     border: "1px solid var(--cds-border-subtle-01)",
                     marginTop: "0.5rem",
                   }}
@@ -391,7 +392,7 @@ export function Operation({
           <div
             style={{
               padding: "0.75rem",
-              backgroundColor: "var(--cds-layer-accent-01)",
+              backgroundColor: "var(--cds-layer-02)",
               border: "1px solid var(--cds-border-subtle-01)",
             }}
           >
@@ -503,8 +504,8 @@ export function Operation({
               display: "flex",
               flexDirection: "column",
               gap: "0.75rem",
-              padding: "0.75rem",
-              backgroundColor: "var(--cds-layer-accent-01)",
+              padding: "0.875rem",
+              backgroundColor: "var(--cds-layer-02)",
               border: "1px solid var(--cds-border-subtle-01)",
             }}
           >
