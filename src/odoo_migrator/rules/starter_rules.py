@@ -750,6 +750,12 @@ def _eval_removed_core_field(
         exists, _, _ = target_index.model_has_field(resolved_owner, name)
         if exists:
             return RuleEvaluationResult(state=EvaluationState.NO_MATCH, reason="Target field is present in target.")
+    project_fields = context.get("project_fields") or {}
+    if resolved_owner and name and name in project_fields.get(resolved_owner, ()):
+        return RuleEvaluationResult(
+            state=EvaluationState.NO_MATCH,
+            reason=f"Field '{name}' is explicitly declared on '{resolved_owner}' in custom project addons.",
+        )
     return RuleEvaluationResult(
         state=EvaluationState.MATCH,
         reason=f"{resolved_owner}.{name} is a removed or replaced Odoo 19 core field.",
