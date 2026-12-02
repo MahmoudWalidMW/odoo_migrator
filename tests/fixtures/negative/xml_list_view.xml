@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_list_custom" model="ir.ui.view">
+        <field name="name">res.partner.list.custom</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <list string="Partners">
+                <field name="name"/>
+                <field name="email"/>
+            </list>
+        </field>
+    </record>
+</odoo>

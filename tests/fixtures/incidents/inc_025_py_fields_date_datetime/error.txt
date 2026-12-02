@@ -1,0 +1,1 @@
+AttributeError: module 'odoo.fields' has no attribute 'date'

@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "odoo-migrator"
+dynamic = ["version"]
+description = "Deterministic offline migration assistant for Odoo custom addons."
+readme = "README.md"
+license = { text = "GPL-3.0-only" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Mahmoud Walid" }
+]
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+]
+dependencies = [
+    "lxml>=5.0.0",
+    "libcst>=1.1.0",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+    "tomlkit>=0.13,<1",
+]
+
+[project.optional-dependencies]
+web = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "tomlkit>=0.13,<1"]
+web-test = ["httpx>=0.27,<1"]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+odoo-migrator = "odoo_migrator.web:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "odoo_migrator.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/integration"]
+norecursedirs = [".*", "fixtures", "dist", "build"]
+python_files = ["test_*.py"]
+pythonpath = ["."]
+markers = [
+    "odoo_source: tests that run against real local Odoo target source trees",
+]
+
+[tool.setuptools.package-data]
+"odoo_migrator.web" = ["static/**/*", "static/*"]
+"odoo_migrator.target_index.bundled" = ["*.json.gz"]

@@ -1,0 +1,13 @@
+id = "inc_009_res_config_settings_data_key"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "odoo.tools.convert.ParseError"
+root_cause = "Inherited res.config.settings XPath '//div[@data-key=\"account\"]' without 'app_settings_block' was missed by XML19-RES-CONFIG-SETTINGS-001 and failed in Odoo 19 where settings apps use <app name='...'>."
+verified_on_real_upgrade = true
+expected_findings = ["XML19-RES-CONFIG-SETTINGS-001"]
+expected_non_findings = []
+expected_safe_fix = true
+error_provenance = "campaign_runtime"
+notes = "Sanitized reproduction of //div[@data-key='account'] XPath rewrite to //app[@name='account']."

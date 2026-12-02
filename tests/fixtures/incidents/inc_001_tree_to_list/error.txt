@@ -1,0 +1,6 @@
+odoo.exceptions.ValidationError: Error while validating view near:
+<tree string="Partner Records">
+    <field name="name"/>
+    <field name="email"/>
+</tree>
+Field 'arch' invalid: Unknown tag 'tree' in view arch. Did you mean 'list'?

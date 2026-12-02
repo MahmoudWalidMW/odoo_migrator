@@ -1,0 +1,1 @@
+TypeError: Many2one.__init__() missing comodel_name

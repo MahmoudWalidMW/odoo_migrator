@@ -1,0 +1,13 @@
+include README.md
+include pyproject.toml
+recursive-include src/odoo_migrator *.py
+recursive-include src/odoo_migrator/target_index/bundled *.json.gz
+recursive-include tests *.py *.toml *.txt *.xml *.js *.json *.csv *.html *.scss *.sql
+prune .odoo-migrator
+global-exclude *.py[cod]
+global-exclude __pycache__
+global-exclude .git*
+global-exclude .venv*
+global-exclude .pytest_cache*
+
+recursive-include src/odoo_migrator/web/static *

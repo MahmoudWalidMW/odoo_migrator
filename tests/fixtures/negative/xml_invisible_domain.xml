@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_form_domain_invisible" model="ir.ui.view">
+        <field name="name">res.partner.form.domain.invisible</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <field name="amount" invisible="state not in ('draft', 'open')"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+</odoo>

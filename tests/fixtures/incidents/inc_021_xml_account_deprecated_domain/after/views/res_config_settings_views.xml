@@ -1,0 +1,14 @@
+<odoo>
+    <record id="res_config_settings_view_form_demo" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.demo</field>
+        <field name="model">res.config.settings</field>
+        <field name="arch" type="xml">
+            <form string="Settings Demo">
+                <group>
+                    <field name="custom_account_id"
+                           domain="[('active', '=', True), ('account_type', '!=', 'off_balance')]"/>
+                </group>
+            </form>
+        </field>
+    </record>
+</odoo>

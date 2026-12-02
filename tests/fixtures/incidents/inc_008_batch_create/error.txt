@@ -1,0 +1,4 @@
+TypeError: SaleOrder.create() missing 1 required positional argument: 'vals_list'
+Traceback (most recent call last):
+  File "odoo/models.py", line 4520, in create
+    return self._create(vals_list)

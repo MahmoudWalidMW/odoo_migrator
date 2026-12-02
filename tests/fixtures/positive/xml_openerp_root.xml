@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<openerp>
+    <data>
+        <record id="view_legacy_openerp" model="ir.ui.view">
+            <field name="name">x.legacy.form</field>
+            <field name="model">x.legacy</field>
+            <field name="arch" type="xml">
+                <form><field name="name"/></form>
+            </field>
+        </record>
+    </data>
+</openerp>

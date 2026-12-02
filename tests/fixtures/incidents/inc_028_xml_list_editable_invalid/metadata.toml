@@ -1,0 +1,12 @@
+id = "inc_028_xml_list_editable_invalid"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 17
+target_version = 19
+kind = "odoo.tools.convert.ParseError"
+root_cause = "List/tree view uses invalid editable attribute value (not 'top' or 'bottom'), failing Odoo 19 view validation."
+verified_on_real_upgrade = true
+expected_findings = ["XML19-LIST-EDITABLE-INVALID-001"]
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "campaign_runtime"

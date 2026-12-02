@@ -1,0 +1,13 @@
+id = "inc_007_missing_xmlid"
+provenance = "SYNTHETIC_REGRESSION"
+capability = "TARGET_INDEX_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "view"
+root_cause = "Inherited view references parent view XML ID 'account.invoice_form' which does not exist in target Odoo 19 (renamed to 'account.view_move_form')."
+verified_on_real_upgrade = false
+expected_findings = []
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "synthetic_reproduction"
+notes = "Tests TargetSourceIndex xmlids resolution without promoting candidate rule to production finding."

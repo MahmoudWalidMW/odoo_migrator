@@ -1,0 +1,1 @@
+odoo.tools.convert.ParseError: External ID not found in the system: stock_account.model_stock_valuation_layer

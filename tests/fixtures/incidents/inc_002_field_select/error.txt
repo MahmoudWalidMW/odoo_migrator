@@ -1,0 +1,6 @@
+TypeError: Char.__init__() got an unexpected keyword argument 'select'
+Traceback (most recent call last):
+  File "odoo/models.py", line 3240, in _setup_fields
+    field = cls._fields[name]
+  File "odoo/fields.py", line 340, in __init__
+    super().__init__(**kwargs)

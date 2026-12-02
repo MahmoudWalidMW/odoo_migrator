@@ -1,0 +1,12 @@
+id = "inc_012_py_relational_missing_comodel"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "TypeError"
+root_cause = "Relational field declaration without comodel_name argument fails in Odoo 19."
+verified_on_real_upgrade = true
+expected_findings = ["PY19-RELATIONAL-MISSING-COMODEL-001"]
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "campaign_runtime"

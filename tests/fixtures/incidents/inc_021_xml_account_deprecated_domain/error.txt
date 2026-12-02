@@ -1,0 +1,2 @@
+odoo.tools.convert.ParseError: while parsing views/res_config_settings_views.xml:4
+Unknown field "account.account.deprecated" in domain of <field name="custom_account_id"> ([('deprecated', '=', False), ('account_type', '!=', 'off_balance')])

@@ -1,0 +1,6 @@
+<odoo>
+    <record id="legacy_hidden_group" model="res.groups">
+        <field name="name">Legacy Hidden Group</field>
+        <field name="category_id" ref="base.module_category_hidden"/>
+    </record>
+</odoo>

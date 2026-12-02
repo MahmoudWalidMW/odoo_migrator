@@ -1,0 +1,13 @@
+id = "inc_001_tree_to_list"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "view"
+root_cause = "Odoo 18 replaced <tree> view architecture tag with <list>. In Odoo 19, views defining <tree> fail to load."
+verified_on_real_upgrade = true
+expected_findings = ["XML18-VIEW-TREE-LIST-001"]
+expected_non_findings = []
+expected_safe_fix = true
+error_provenance = "historical"
+notes = "Minimized from real customer addon upgrading from 16.0 to 19.0."

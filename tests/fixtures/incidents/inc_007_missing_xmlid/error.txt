@@ -1,0 +1,6 @@
+ValueError: External ID not found in the system: account.invoice_form
+Traceback (most recent call last):
+  File "odoo/tools/convert.py", line 593, in _tag_record
+    f_val = self.id_get(f_ref)
+  File "odoo/tools/convert.py", line 681, in id_get
+    res = self.model_id_get(id_str, raise_if_not_found)

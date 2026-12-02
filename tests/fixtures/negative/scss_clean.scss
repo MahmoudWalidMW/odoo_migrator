@@ -1,0 +1,9 @@
+$custom-accent: #0077cc;
+
+.o_custom_card {
+    color: $custom-accent;
+    &:hover,
+    &:focus {
+        opacity: 0.9;
+    }
+}

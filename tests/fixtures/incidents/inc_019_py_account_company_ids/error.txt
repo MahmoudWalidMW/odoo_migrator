@@ -1,0 +1,2 @@
+odoo.tools.convert.ParseError: while parsing views/account_holder_views.xml:10
+Unknown field "account.account.company_id" in domain of python field 'custom_account_id' ([('company_id', '=', company_id), ('account_type', '!=', 'off_balance')])

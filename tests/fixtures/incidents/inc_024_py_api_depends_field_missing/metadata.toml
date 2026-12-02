@@ -1,0 +1,12 @@
+id = "inc_024_py_api_depends_field_missing"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "TARGET_INDEX_REGRESSION"
+source_version = 17
+target_version = 19
+kind = "builtins.ValueError"
+root_cause = "@api.depends references a field absent from the target model in Odoo 18+ (e.g. line_ids on account.payment after _inherits removal)."
+verified_on_real_upgrade = true
+expected_findings = []
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "campaign_runtime"

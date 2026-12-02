@@ -1,0 +1,12 @@
+id = "inc_019_py_account_company_ids"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 17
+target_version = 18
+kind = "ParseError"
+root_cause = "account.account.company_id was replaced by company_ids in Odoo 18, breaking Python relational field domains filtering on company_id during view validation."
+verified_on_real_upgrade = true
+expected_findings = ["PY18-ACCOUNT-COMPANY-IDS-001"]
+expected_non_findings = []
+expected_safe_fix = true
+error_provenance = "campaign_runtime"

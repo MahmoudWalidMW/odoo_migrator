@@ -1,0 +1,11 @@
+<odoo>
+    <record id="view_payment_form" model="ir.ui.view">
+        <field name="name">account.payment.form.legacy</field>
+        <field name="model">account.payment</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="payment_date"/>
+            </form>
+        </field>
+    </record>
+</odoo>

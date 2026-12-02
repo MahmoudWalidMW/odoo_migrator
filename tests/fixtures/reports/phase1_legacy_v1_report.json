@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "migration": {
+    "from": 16,
+    "to": 19
+  },
+  "summary": {
+    "total": 2,
+    "confirmed_blockers": 1,
+    "high_confidence_review": 1,
+    "deprecations": 0,
+    "test_only": 0,
+    "demo_only": 0,
+    "vendor_ignored": 0,
+    "safe_fixes_available": 0
+  },
+  "diagnostics": [],
+  "findings": [
+    {
+      "id": "fp-1",
+      "rule_id": "RULE-TEST-01",
+      "file_path": "legacy_mod/models/partner.py",
+      "start_line": 10,
+      "end_line": 10,
+      "fingerprint": "fp-1",
+      "impact": "blocker",
+      "confidence": "confirmed",
+      "scope": "runtime",
+      "title": "Removed Field",
+      "message": "Field removed in target",
+      "suggestion": "Remove reference",
+      "fix_policy": "none",
+      "fix_risk": "forbidden",
+      "status": "detected",
+      "evidence": [],
+      "target_context": {},
+      "metadata": {}
+    },
+    {
+      "id": "fp-2",
+      "rule_id": "RULE-TEST-02",
+      "file_path": "legacy_mod/models/sale.py",
+      "start_line": 20,
+      "end_line": 20,
+      "fingerprint": "fp-2",
+      "impact": "behavior",
+      "confidence": "high",
+      "scope": "runtime",
+      "title": "Behavioral shift",
+      "message": "Method signature changed",
+      "suggestion": "Review call site",
+      "fix_policy": "none",
+      "fix_risk": "forbidden",
+      "status": "detected",
+      "evidence": [],
+      "target_context": {},
+      "metadata": {}
+    }
+  ]
+}

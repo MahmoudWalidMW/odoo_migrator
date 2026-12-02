@@ -1,0 +1,80 @@
+"""Backward-compatible re-export facade for XML migration rewriters."""
+
+from .xml.actions_reports import (
+    _CORE_MODEL_MODULE_MAP,
+    _KNOWN_XML_REF_REMAPS,
+    _resolve_binding_model_ref,
+    generate_xml_act_window_shortcut_patch,
+    generate_xml_act_window_target_inline_patch,
+    generate_xml_record_ref_patch,
+    generate_xml_report_tag_patch,
+    generate_xml_unqualified_view_action_ref_patch,
+    generate_xml_view_id_eval_ref_patch,
+)
+from .xml.chatter_cron import (
+    _STANDARD_CHATTER_FIELDS,
+    _find_matching_div_end,
+    generate_xml_chatter_patch,
+    generate_xml_cron_doall_patch,
+    generate_xml_cron_numbercall_patch,
+    generate_xml_kanban_box_patch,
+    generate_xml_search_group_patch,
+)
+from .xml.groups_security import (
+    generate_xml_field_groups_id_patch,
+    generate_xml_res_groups_category_hidden_patch,
+    generate_xml_res_groups_category_patch,
+    generate_xml_res_groups_users_patch,
+)
+from .xml.models_fields import (
+    generate_xml_account_company_ids_patch,
+    generate_xml_account_deprecated_domain_patch,
+    generate_xml_view_context_active_id_patch,
+    generate_xml_product_type_storable_patch,
+    generate_xml_qweb_partner_mobile_patch,
+    generate_xml_stock_valuation_layer_patch,
+    generate_xml_uom_category_field_patch,
+    generate_xml_view_field_rename_patch,
+    generate_xml_view_model_patch,
+)
+from .xml.views_xpath import (
+    _KNOWN_VIEW_INHERIT_REMAPS,
+    _candidate_xpath_replacements,
+    _convert_setting_box_element,
+    _hasclass,
+    _resolve_parent_view_root,
+    _transform_res_config_arch_node,
+    generate_xml_res_config_settings_patch,
+    generate_xml_view_inherit_remap_patch,
+    generate_xml_xpath_remap_patch,
+)
+
+__all__ = [
+    "generate_xml_act_window_shortcut_patch",
+    "generate_xml_act_window_target_inline_patch",
+    "generate_xml_account_company_ids_patch",
+    "generate_xml_account_deprecated_domain_patch",
+    "generate_xml_view_context_active_id_patch",
+    "generate_xml_chatter_patch",
+    "generate_xml_cron_doall_patch",
+    "generate_xml_cron_numbercall_patch",
+    "generate_xml_field_groups_id_patch",
+    "generate_xml_kanban_box_patch",
+    "generate_xml_product_type_storable_patch",
+    "generate_xml_qweb_partner_mobile_patch",
+    "generate_xml_record_ref_patch",
+    "generate_xml_report_tag_patch",
+    "generate_xml_res_config_settings_patch",
+    "generate_xml_res_groups_category_hidden_patch",
+    "generate_xml_res_groups_category_patch",
+    "generate_xml_res_groups_users_patch",
+    "generate_xml_search_group_patch",
+    "generate_xml_stock_valuation_layer_patch",
+    "generate_xml_unqualified_view_action_ref_patch",
+    "generate_xml_uom_category_field_patch",
+    "generate_xml_view_field_rename_patch",
+    "generate_xml_view_id_eval_ref_patch",
+    "generate_xml_view_inherit_remap_patch",
+    "generate_xml_view_model_patch",
+    "generate_xml_xpath_remap_patch",
+]

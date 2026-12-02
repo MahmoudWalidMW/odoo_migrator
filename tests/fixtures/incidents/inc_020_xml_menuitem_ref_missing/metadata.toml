@@ -1,0 +1,12 @@
+id = "inc_020_xml_menuitem_ref_missing"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "TARGET_INDEX_REGRESSION"
+source_version = 17
+target_version = 19
+kind = "odoo.tools.convert.ParseError"
+root_cause = "XML <menuitem parent='...'> references a core Odoo menuitem XMLID removed in Odoo 19."
+verified_on_real_upgrade = true
+expected_findings = []
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "campaign_runtime"

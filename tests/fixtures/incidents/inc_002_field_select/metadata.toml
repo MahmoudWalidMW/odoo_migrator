@@ -1,0 +1,13 @@
+id = "inc_002_field_select"
+provenance = "SYNTHETIC_REGRESSION"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "field"
+root_cause = "The 'select=True' attribute on ORM field definitions was removed in favor of 'index=True'. Passing select=True raises TypeError in Odoo 19."
+verified_on_real_upgrade = false
+expected_findings = ["PY16-FIELD-PARAM-SELECT-001"]
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "synthetic_reproduction"
+notes = "Synthetic reproduction fixture for PY16-FIELD-PARAM-SELECT-001."

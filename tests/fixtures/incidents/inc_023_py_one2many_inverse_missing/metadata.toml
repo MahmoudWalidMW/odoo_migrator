@@ -1,0 +1,12 @@
+id = "inc_023_py_one2many_inverse_missing"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "TARGET_INDEX_REGRESSION"
+source_version = 17
+target_version = 19
+kind = "builtins.ValueError"
+root_cause = "One2many inverse_name absent on target comodel (e.g. account.payment removed _inherits={'account.move': 'move_id'} in Odoo 18+)."
+verified_on_real_upgrade = true
+expected_findings = []
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "campaign_runtime"

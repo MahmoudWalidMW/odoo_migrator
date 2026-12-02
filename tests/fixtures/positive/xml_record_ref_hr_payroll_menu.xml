@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_allowance" name="Allowance"
+              parent="hr_work_entry_contract_enterprise.menu_hr_payroll_root"/>
+</odoo>

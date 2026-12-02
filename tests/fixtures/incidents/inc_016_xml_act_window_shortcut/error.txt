@@ -1,0 +1,1 @@
+AssertionError: Element odoo has extra content: record

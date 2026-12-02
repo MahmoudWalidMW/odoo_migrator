@@ -1,0 +1,3 @@
+ValueError: External ID not found in the system: account.account_banks_menu
+odoo.tools.convert.ParseError: while parsing views/menu.xml:5, somewhere inside
+<menuitem id="menu_demo_line" name="Demo Line" parent="account.account_banks_menu"/>

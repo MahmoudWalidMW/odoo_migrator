@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_form_states" model="ir.ui.view">
+        <field name="name">res.partner.form.states</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <field name="ref" states="draft,open"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+</odoo>

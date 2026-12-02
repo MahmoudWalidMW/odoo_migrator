@@ -1,0 +1,12 @@
+id = "inc_025_py_fields_date_datetime"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 17
+target_version = 19
+kind = "builtins.AttributeError"
+root_cause = "odoo.fields no longer exposes lowercase date/datetime modules in Odoo 18+; use fields.Date / fields.Datetime."
+verified_on_real_upgrade = true
+expected_findings = ["PY19-FIELDS-DATE-DATETIME-001"]
+expected_non_findings = []
+expected_safe_fix = true
+error_provenance = "campaign_runtime"

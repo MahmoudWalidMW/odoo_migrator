@@ -1,0 +1,9 @@
+from odoo import fields, models
+
+
+class DemoWizard(models.TransientModel):
+    _name = "demo.wizard"
+    _description = "Demo Wizard"
+
+    date = fields.Date(string="Date", default=fields.Date.today(), required=True)
+    dt = fields.Datetime(string="Datetime", default=fields.Datetime.now())

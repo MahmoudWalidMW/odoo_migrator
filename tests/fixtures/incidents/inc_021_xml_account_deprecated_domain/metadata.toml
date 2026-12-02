@@ -1,0 +1,12 @@
+id = "inc_021_xml_account_deprecated_domain"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 17
+target_version = 19
+kind = "ParseError"
+root_cause = "account.account.deprecated was replaced by active in Odoo 19, breaking XML field domains filtering on deprecated."
+verified_on_real_upgrade = true
+expected_findings = ["XML19-ACCOUNT-DEPRECATED-DOMAIN-001"]
+expected_non_findings = []
+expected_safe_fix = true
+error_provenance = "campaign_runtime"

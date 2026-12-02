@@ -1,0 +1,12 @@
+id = "inc_014_csv_acl_removed_model"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "odoo.tools.convert.ParseError"
+root_cause = "ACL CSV row references a removed Odoo 19 model (e.g. stock.valuation.layer)."
+verified_on_real_upgrade = true
+expected_findings = ["CSV19-ACL-REMOVED-MODEL-001"]
+expected_non_findings = []
+expected_safe_fix = false
+error_provenance = "campaign_runtime"

@@ -1,0 +1,12 @@
+id = "inc_026_py_tools_misc_xlsxwriter"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 17
+target_version = 19
+kind = "builtins.ImportError"
+root_cause = "odoo.tools.misc no longer re-exports xlsxwriter in Odoo 19; use 'import xlsxwriter' directly."
+verified_on_real_upgrade = true
+expected_findings = ["PY19-IMPORT-TOOLS-MISC-XLSXWRITER-001"]
+expected_non_findings = []
+expected_safe_fix = true
+error_provenance = "campaign_runtime"

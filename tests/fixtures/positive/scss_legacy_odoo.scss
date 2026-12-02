@@ -1,0 +1,7 @@
+.o_custom_card {
+    background-color: $o-btn-light-bg;
+    @include o-kanban-dropdown;
+    @include hover-focus {
+        opacity: 0.9;
+    }
+}

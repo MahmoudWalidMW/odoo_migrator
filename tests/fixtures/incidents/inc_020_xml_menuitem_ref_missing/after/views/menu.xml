@@ -1,0 +1,5 @@
+<odoo>
+    <menuitem id="menu_demo_line"
+              name="Demo Line"
+              parent="account.menu_finance_configuration"/>
+</odoo>

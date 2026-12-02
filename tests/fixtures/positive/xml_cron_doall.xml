@@ -1,0 +1,6 @@
+<odoo>
+    <record id="cron_legacy" model="ir.cron">
+        <field name="name">Legacy Cron</field>
+        <field name="doall">True</field>
+    </record>
+</odoo>

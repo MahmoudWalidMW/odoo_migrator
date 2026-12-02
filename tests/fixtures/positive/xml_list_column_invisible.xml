@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_example_list_col_inv" model="ir.ui.view">
+        <field name="name">x.example.list</field>
+        <field name="model">x.example</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="company_id" invisible="1"/>
+            </list>
+        </field>
+    </record>
+</odoo>

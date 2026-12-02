@@ -1,0 +1,12 @@
+id = "inc_017_py_payment_ref_memo"
+provenance = "MINIMIZED_FROM_REAL_INCIDENT"
+capability = "PRODUCTION_RULE_REGRESSION"
+source_version = 16
+target_version = 19
+kind = "AttributeError"
+root_cause = "account.payment.ref was renamed to account.payment.memo in Odoo 19."
+verified_on_real_upgrade = true
+expected_findings = ["PY19-PAYMENT-REF-MEMO-001"]
+expected_non_findings = []
+expected_safe_fix = true
+error_provenance = "campaign_runtime"

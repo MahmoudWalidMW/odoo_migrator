@@ -1,0 +1,8 @@
+<odoo>
+    <act_window id="action_sample_wizard"
+                name="Sample Wizard"
+                res_model="sample.wizard"
+                binding_model="sale.order"
+                view_mode="form"
+                target="new"/>
+</odoo>

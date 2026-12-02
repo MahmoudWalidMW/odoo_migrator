@@ -1,0 +1,11 @@
+<odoo>
+    <record id="view_partner_missing_field" model="ir.ui.view">
+        <field name="name">res.partner.form.missing</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="field_removed_in_target"/>
+            </form>
+        </field>
+    </record>
+</odoo>
