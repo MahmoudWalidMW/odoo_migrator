@@ -23,8 +23,8 @@ FORBIDDEN_LEAK_PATTERNS = (
 
 
 def test_single_source_version() -> None:
-    """Canonical version is single-sourced at 0.1.0 from odoo_migrator.__version__."""
-    assert odoo_migrator.__version__ == "0.1.0"
+    """Canonical version is single-sourced from odoo_migrator.__version__."""
+    assert odoo_migrator.__version__ == "0.1.1"
 
     pyproject_text = Path("pyproject.toml").read_text(encoding="utf-8")
     parsed = tomllib.loads(pyproject_text)
@@ -55,8 +55,9 @@ def _build_artifacts(dist_dir: Path) -> tuple[Path, Path]:
     )
     assert res.returncode == 0, f"Subprocess build failed: {res.stderr}"
 
-    wheel_path = dist_dir / "odoo_migrator-0.1.0-py3-none-any.whl"
-    sdist_path = dist_dir / "odoo_migrator-0.1.0.tar.gz"
+    ver = odoo_migrator.__version__
+    wheel_path = dist_dir / f"odoo_migrator-{ver}-py3-none-any.whl"
+    sdist_path = dist_dir / f"odoo_migrator-{ver}.tar.gz"
     assert wheel_path.exists()
     assert sdist_path.exists()
     return wheel_path, sdist_path
@@ -64,6 +65,7 @@ def _build_artifacts(dist_dir: Path) -> tuple[Path, Path]:
 
 def test_packaging_build_and_contents(tmp_path: Path) -> None:
     """Wheel contains only runtime code; sdist contains complete source and test regression corpus."""
+    ver = odoo_migrator.__version__
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
     wheel_path, sdist_path = _build_artifacts(dist_dir)
@@ -72,7 +74,7 @@ def test_packaging_build_and_contents(tmp_path: Path) -> None:
     with zipfile.ZipFile(wheel_path, "r") as zf:
         namelist = zf.namelist()
         for name in namelist:
-            assert name.startswith("odoo_migrator/") or name.startswith("odoo_migrator-0.1.0.dist-info/"), (
+            assert name.startswith("odoo_migrator/") or name.startswith(f"odoo_migrator-{ver}.dist-info/"), (
                 f"Unexpected entry in wheel: {name}"
             )
             assert not name.startswith("tests/"), f"Test files leaked into wheel: {name}"
@@ -83,15 +85,15 @@ def test_packaging_build_and_contents(tmp_path: Path) -> None:
             assert not name.startswith(".venv"), f"Venv leaked into wheel: {name}"
 
         # Entry points
-        ep = zf.read("odoo_migrator-0.1.0.dist-info/entry_points.txt").decode("utf-8")
+        ep = zf.read(f"odoo_migrator-{ver}.dist-info/entry_points.txt").decode("utf-8")
         assert "odoo-migrator = odoo_migrator.web:main" in ep
         assert "devtools" not in ep
         assert "campaign" not in ep.lower()
 
         # Metadata checks
-        meta = zf.read("odoo_migrator-0.1.0.dist-info/METADATA").decode("utf-8")
+        meta = zf.read(f"odoo_migrator-{ver}.dist-info/METADATA").decode("utf-8")
         assert "Name: odoo-migrator" in meta
-        assert "Version: 0.1.0" in meta
+        assert f"Version: {ver}" in meta
         assert "Requires-Python: >=3.11" in meta
         assert "Requires-Dist: fastapi" in meta
         assert "Requires-Dist: lxml" in meta
@@ -140,7 +142,7 @@ def test_packaging_build_and_contents(tmp_path: Path) -> None:
         assert f is not None
         pkg_info = f.read().decode("utf-8")
         assert "Name: odoo-migrator" in pkg_info
-        assert "Version: 0.1.0" in pkg_info
+        assert f"Version: {ver}" in pkg_info
 
 
 def test_sdist_self_test_extraction(tmp_path: Path) -> None:

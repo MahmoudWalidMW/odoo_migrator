@@ -80,12 +80,14 @@ def test_wheel_smoke_tier1_isolated_install(built_wheel: Path, tmp_path: Path) -
     assert pkg_dir.is_dir(), f"Package directory not found in site-packages: {pkg_dir}"
     assert (pkg_dir / "__init__.py").exists()
 
+    import odoo_migrator
+    ver = odoo_migrator.__version__
     # Verify package metadata in isolation without executing dependencies
     check_meta = (
         "import importlib.metadata\n"
         "v = importlib.metadata.version('odoo-migrator')\n"
         "print('TIER1_VERSION:', v)\n"
-        "assert v == '0.1.0', f'Expected 0.1.0, got {v}'\n"
+        f"assert v == {ver!r}, f'Expected {ver}, got {{v}}'\n"
         "files = importlib.metadata.files('odoo-migrator')\n"
         "assert files is not None and len(files) > 0\n"
     )
@@ -115,6 +117,8 @@ def test_wheel_smoke_tier2_functional_cli(built_wheel: Path, tmp_path: Path) -> 
     )
     assert res.returncode == 0, f"pip install failed: {res.stderr}"
 
+    import odoo_migrator as _host_migrator
+    ver = _host_migrator.__version__
     # Verify runtime location and metadata version
     check_code = (
         "import importlib.metadata\n"
@@ -123,8 +127,8 @@ def test_wheel_smoke_tier2_functional_cli(built_wheel: Path, tmp_path: Path) -> 
         "print('METADATA_VERSION:', importlib.metadata.version('odoo-migrator'))\n"
         "assert 'site-packages' in odoo_migrator.__file__\n"
         "assert '/src/odoo_migrator' not in odoo_migrator.__file__\n"
-        "assert odoo_migrator.__version__ == '0.1.0'\n"
-        "assert importlib.metadata.version('odoo-migrator') == '0.1.0'\n"
+        f"assert odoo_migrator.__version__ == {ver!r}\n"
+        f"assert importlib.metadata.version('odoo-migrator') == {ver!r}\n"
     )
     res_import = subprocess.run([str(py_bin), "-c", check_code], capture_output=True, text=True, check=False)
     assert res_import.returncode == 0, f"Import verification failed: {res_import.stderr}"
@@ -159,7 +163,7 @@ def test_wheel_smoke_tier2_functional_cli(built_wheel: Path, tmp_path: Path) -> 
             f"STDOUT:\n{res_cmd.stdout}\nSTDERR:\n{res_cmd.stderr}"
         )
         if cmd == ["--version"]:
-            assert "0.1.0" in res_cmd.stdout
+            assert ver in res_cmd.stdout
 
     # Verify core operations execute cleanly from the installed wheel
     op_check = subprocess.run(
