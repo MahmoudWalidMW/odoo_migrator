@@ -77,8 +77,12 @@ class Store:
 
     @contextmanager
     def connection(self):
-        with sqlite3.connect(self.root / "web.sqlite3", timeout=30) as db:
-            yield db
+        db = sqlite3.connect(self.root / "web.sqlite3", timeout=30)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def put(self, kind: str, data: dict[str, Any]) -> dict[str, Any]:
         data = dict(data)

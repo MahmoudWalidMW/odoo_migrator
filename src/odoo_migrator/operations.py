@@ -383,6 +383,9 @@ def _apply_prepared_fixes(
             for r in results
         )
     failed = any(r.status in (FixStatus.FAILED_WRITE, FixStatus.FAILED_VALIDATION) for r in results)
+    if not options.get("safe") and diffs:
+        # In preview mode, partial validation failures should not block applying valid diffs.
+        failed = False
     payload: dict[str, Any] = {
         "exit_code": 4 if failed else 0,
         "results": [r.to_dict() for r in results],

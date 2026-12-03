@@ -21,10 +21,14 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
   const [forceRollback, setForceRollback] = useState(false)
   const [rollingBack, setRollingBack] = useState(false)
   const [rolledBackLocal, setRolledBackLocal] = useState(false)
+  const [errorLogOpen, setErrorLogOpen] = useState(false)
+  const [copiedErrors, setCopiedErrors] = useState(false)
   useEffect(() => {
     setRolledBackLocal(false)
     setRollbackOpen(false)
     setForceRollback(false)
+    setErrorLogOpen(false)
+    setCopiedErrors(false)
   }, [run.id])
   const isRolledBack = Boolean(run.rolled_back || rolledBackLocal)
 
@@ -61,6 +65,11 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
   }
 
   const accounting = result?.summary || result?.accounting
+  const failedItems: Data[] = Array.isArray(result?.results)
+    ? result.results.filter(
+        (r: Data) => r.status === "failed_validation" || r.status === "failed_write",
+      )
+    : []
   const isThresholdBlocked = run.command === "scan" && run.exit_code === 2 && Boolean(result?.report?.findings?.length)
   const isExecutionFailed = run.state === "failed" || (run.exit_code !== undefined && run.exit_code !== 0 && !isThresholdBlocked)
   const isExecutionClean = run.state === "completed" && run.exit_code === 0
@@ -143,7 +152,12 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
         <ActionBanner
           kind="error"
           title="Operation Execution Failed"
-          description={result?.error || `Command exited with non-zero status code ${run.exit_code}. Review technical logs below.`}
+          description={result?.error || `Command exited with non-zero status code ${run.exit_code}.`}
+          actionLink={
+            <Button size="sm" kind="tertiary" onClick={() => setErrorLogOpen(true)}>
+              View error log
+            </Button>
+          }
         />
       ) : !embedded && isThresholdBlocked ? (
         <div className="run-status-strip is-error">
@@ -203,6 +217,17 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
             }
           />
         )
+      ) : isExecutionClean && run.command === "fix" && !run.options?.safe && !run.applied && failedItems.length > 0 ? (
+        <ActionBanner
+          kind="warning"
+          title={`${failedItems.length} patch(es) failed validation and were excluded`}
+          description="Valid fixes are ready to apply. Click View error log for details."
+          actionLink={
+            <Button size="sm" kind="tertiary" onClick={() => setErrorLogOpen(true)}>
+              View error log
+            </Button>
+          }
+        />
       ) : !embedded && isExecutionClean ? (
         <div className="run-status-strip is-success">
           <strong>{run.command.toUpperCase()} completed</strong>
@@ -536,6 +561,66 @@ export function RunView({ run, rules, embedded = false }: { run: Run; rules: Dat
             onChange={(e) => setForceRollback(e.target.checked)}
           />
         </div>
+      </Modal>
+
+      <Modal
+        open={errorLogOpen}
+        onRequestClose={() => setErrorLogOpen(false)}
+        modalHeading="Error Log"
+        passiveModal
+        size="lg"
+      >
+        {(() => {
+          const rawLog = result?.error || result?.traceback || (result ? pretty(result) : `Exit code: ${run.exit_code}`)
+          const errorSummaryText = failedItems.length > 0
+            ? failedItems.map((item) => `[${item.status}] ${item.rule_id} | ${item.file_path}\n  Reason: ${item.reason}`).join("\n\n")
+            : String(rawLog)
+          const copyErrors = () => {
+            void navigator.clipboard.writeText(errorSummaryText)
+            setCopiedErrors(true)
+            setTimeout(() => setCopiedErrors(false), 2000)
+          }
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                <span style={{ fontSize: "0.8125rem", color: "var(--om-text-secondary)" }}>
+                  Exit code: <code>{String(run.exit_code ?? "unknown")}</code>
+                  {failedItems.length > 0 ? ` · ${failedItems.length} failed item(s)` : ""}
+                </span>
+                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                  <Button size="sm" kind="secondary" renderIcon={Copy} onClick={copyErrors}>
+                    {copiedErrors ? "Copied" : "Copy errors"}
+                  </Button>
+                  {result && (
+                    <a
+                      href={`/api/v1/runs/${run.id}/download`}
+                      download
+                      className="om--btn om--btn--sm om--btn--ghost"
+                      style={{ textDecoration: "none" }}
+                    >
+                      Download JSON
+                    </a>
+                  )}
+                </div>
+              </div>
+              {failedItems.length > 0 ? (
+                <DataTable
+                  rows={failedItems}
+                  columns={[
+                    ["rule_id", "Rule"],
+                    ["file_path", "File"],
+                    ["status", "Status"],
+                    ["reason", "Reason"],
+                  ]}
+                />
+              ) : (
+                <CodeSnippet type="multi">
+                  {String(rawLog)}
+                </CodeSnippet>
+              )}
+            </div>
+          )
+        })()}
       </Modal>
     </div>
   )

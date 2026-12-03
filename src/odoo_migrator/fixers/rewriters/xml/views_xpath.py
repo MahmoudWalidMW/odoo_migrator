@@ -483,6 +483,26 @@ def _transform_res_config_arch_node(arch_el: etree._Element, inherit_id: str) ->
                 block_wrapper.append(setting_el)
                 parent.insert(p_idx, block_wrapper)
 
+    # 6. Clean up any remaining legacy o_setting_left_pane / o_setting_right_pane divs
+    for pane_div in list(arch_el.xpath(".//div[contains(@class, 'o_setting_left_pane') or contains(@class, 'o_setting_right_pane')]")):
+        parent = pane_div.getparent()
+        if parent is None:
+            continue
+        rem_cls = " ".join(
+            c for c in pane_div.get("class", "").split()
+            if c not in ("o_setting_left_pane", "o_setting_right_pane")
+        )
+        if rem_cls:
+            pane_div.set("class", rem_cls)
+        else:
+            pane_div.attrib.pop("class", None)
+        if not pane_div.attrib:
+            idx = list(parent).index(pane_div)
+            for child in list(pane_div):
+                parent.insert(idx, child)
+                idx += 1
+            parent.remove(pane_div)
+
 
 def generate_xml_res_config_settings_patch(
     finding: Finding,
