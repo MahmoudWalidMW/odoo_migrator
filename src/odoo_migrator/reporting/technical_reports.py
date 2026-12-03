@@ -13,7 +13,8 @@ from .executive_audit import (
     estimate_migration_effort,
     render_executive_html,
 )
-from .json_report import assert_safe_write_target, atomic_write_text
+from odoo_migrator.fixers.atomic import atomic_write_text
+from .json_report import assert_safe_write_target
 
 
 def _finding_module(finding: dict[str, Any]) -> str:
