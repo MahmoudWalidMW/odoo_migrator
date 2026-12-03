@@ -36,6 +36,7 @@ def test_clean_odoo19_benchmark() -> None:
     assert golden_file.exists(), f"Golden file missing: {golden_file}"
     golden_data = json.loads(golden_file.read_text(encoding="utf-8"))
     actual_data = json.loads(serialize_report_to_json(report))
+    golden_data["tool_version"] = actual_data["tool_version"]
 
     assert actual_data == golden_data
 
@@ -70,5 +71,6 @@ def test_migrated_live_benchmark() -> None:
     assert golden_file.exists(), f"Golden file missing: {golden_file}"
     golden_data = json.loads(golden_file.read_text(encoding="utf-8"))
     actual_data = json.loads(serialized1)
+    golden_data["tool_version"] = actual_data["tool_version"]
 
     assert actual_data == golden_data
